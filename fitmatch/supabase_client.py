@@ -1102,38 +1102,6 @@ class SupabaseClient:
         endpoint = f"products?{'&'.join(params)}"
         resp = self._request(endpoint)
         raw_prods = resp.get("data") or []
-        seen_pids = {p.get("id") for p in raw_prods if p.get("id")}
-
-        # Also check store_offers.raw_title if query has specific >=4-char terms and very few products matched canonical_name
-        # (short <=3 char tokens like 'h10'/'hrm'/'h9' cannot use pg_trgm indexes efficiently on store_offers).
-        offer_words = [w for w in words[:3] if len(w) >= 4]
-        if offer_words and len(raw_prods) < 3:
-            offer_and_parts = [f"raw_title=ilike.*{urllib.parse.quote(w)}*" for w in offer_words]
-            off_endpoint = f"store_offers?{'&'.join(offer_and_parts)}&select=product_id&limit=40"
-            off_resp = self._request(off_endpoint)
-            off_rows = off_resp.get("data") or []
-            extra_pids = []
-            for r in off_rows:
-                pid = r.get("product_id")
-                if pid and pid not in seen_pids and pid not in extra_pids:
-                    extra_pids.append(pid)
-            if extra_pids:
-                pids_in = ",".join(f'"{urllib.parse.quote(pid)}"' for pid in extra_pids[:25])
-                extra_params = [f"id=in.({pids_in})", self.PRODUCT_SEARCH_SELECT]
-                if cat_filter:
-                    extra_params.append(cat_filter)
-                extra_and = [c for c in and_clauses[:2] if not c.startswith("or(canonical_name.ilike.") and not c.startswith("canonical_name.ilike.")]
-                if len(extra_and) == 1:
-                    s = extra_and[0]
-                    extra_params.append(f"or=({s[3:-1]})" if s.startswith("or(") and s.endswith(")") else s)
-                elif len(extra_and) > 1:
-                    extra_params.append(f"and=({','.join(extra_and)})")
-                p_extra_ep = f"products?{'&'.join(extra_params)}"
-                extra_resp = self._request(p_extra_ep)
-                for ep in (extra_resp.get("data") or []):
-                    if ep.get("id") not in seen_pids:
-                        seen_pids.add(ep.get("id"))
-                        raw_prods.append(ep)
 
         # Fallback if strict multi-word query still returned 0 products
         if not raw_prods and len(words) > 1:

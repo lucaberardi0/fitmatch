@@ -2518,6 +2518,7 @@ export interface SearchCatalogOptions {
   semanticQuery?: string | null;
   allowSemantic?: boolean;
   limit?: number;
+  onRpcError?: (error: { code?: string; message?: string }) => void;
 }
 
 interface SemanticRpcRow extends Omit<RpcProductRow, "lexical_score"> {
@@ -2684,7 +2685,7 @@ export async function searchCatalogOffers(
   const runFilteredSemantic = async (queryText: string, threshold: number, count: number): Promise<SemanticRpcRow[]> => {
     const emb = await getQueryEmbedding(queryText);
     if (!emb) return [];
-    const { data: semRows } = await supabase.rpc("match_products_semantic_v2", {
+    const { data: semRows, error: semError } = await supabase.rpc("match_products_semantic_v2", {
       query_embedding: emb,
       match_threshold: threshold,
       match_count: count,
@@ -2703,7 +2704,48 @@ export async function searchCatalogOffers(
       min_discount_filter: opts.minDiscount ?? null,
       exclude_product_ids: excludeIds,
     });
+    if (semError) {
+      console.error("[catalog] RPC error: match_products_semantic_v2", semError.code, semError.message);
+      opts.onRpcError?.(semError);
+      return [];
+    }
     return Array.isArray(semRows) ? (semRows as SemanticRpcRow[]) : [];
+  };
+
+  const runLexicalSearch = async (
+    terms: string[],
+    brandFilter: string | null,
+    allowedCats: string[] | null,
+    resLimit: number,
+  ): Promise<RpcProductRow[] | null> => {
+    const { data, error } = await supabase.rpc("search_products_catalog_v4", {
+      ...rpcBaseParams,
+      search_terms: terms.length > 0 ? terms : null,
+      brand_filter: brandFilter,
+      allowed_categories: allowedCats,
+      result_limit: resLimit,
+    });
+    if (error) {
+      console.error("[catalog] RPC error: search_products_catalog_v4", error.code, error.message);
+      if (error.code === "57014" && terms.length > 3) {
+        const { data: retryData, error: retryError } = await supabase.rpc("search_products_catalog_v4", {
+          ...rpcBaseParams,
+          search_terms: terms.slice(0, 3),
+          brand_filter: brandFilter,
+          allowed_categories: allowedCats,
+          result_limit: resLimit,
+        });
+        if (!retryError) {
+          return (retryData as RpcProductRow[] | null) ?? null;
+        }
+        console.error("[catalog] RPC retry error: search_products_catalog_v4", retryError.code, retryError.message);
+        opts.onRpcError?.(retryError);
+        return null;
+      }
+      opts.onRpcError?.(error);
+      return null;
+    }
+    return (data as RpcProductRow[] | null) ?? null;
   };
 
   const rpcResultLimit = opts.sortBy === "price_asc"
@@ -2711,13 +2753,7 @@ export async function searchCatalogOffers(
     : Math.min(Math.max(limit * 2, 48), 110);
 
   const lexicalPromise = (searchTerms.length > 0 || brand || browseAllowedCategories)
-    ? supabase.rpc("search_products_catalog_v4", {
-        ...rpcBaseParams,
-        search_terms: searchTerms.length > 0 ? searchTerms : null,
-        brand_filter: brand,
-        allowed_categories: browseAllowedCategories,
-        result_limit: rpcResultLimit,
-      }).then((r) => (r.data as RpcProductRow[] | null) ?? null)
+    ? runLexicalSearch(searchTerms, brand, browseAllowedCategories, rpcResultLimit)
     : Promise.resolve<RpcProductRow[] | null>(null);
 
   const parallelSemanticPromise = isParallelHybrid
@@ -2730,14 +2766,8 @@ export async function searchCatalogOffers(
 
   // 2. If brand + exact entity tokens returned 0 (e.g. brand spelled differently in DB), retry without brand_filter
   if (candidateMap.size === 0 && entityTokens.length > 0 && brand) {
-    const { data: rpcRows } = await supabase.rpc("search_products_catalog_v4", {
-      ...rpcBaseParams,
-      search_terms: searchTerms,
-      brand_filter: null,
-      allowed_categories: null,
-      result_limit: 80,
-    });
-    ingestRpcRows(rpcRows as RpcProductRow[] | null);
+    const rpcRows = await runLexicalSearch(searchTerms, null, null, 80);
+    ingestRpcRows(rpcRows);
   }
 
   // 3. Fallback Semantic pgvector Search when parallel hybrid didn't run (e.g. non-digit entity query with < 6 lexical hits)
@@ -2819,6 +2849,7 @@ export interface MultiQuerySearchResult {
   executedLabels: string[];
   hasMore: boolean;
   generationFallbackUsed: boolean;
+  hadRpcError: boolean;
 }
 
 /**
@@ -2902,6 +2933,10 @@ export async function searchCatalogMultiQuery(
   // Ensure at most ONE sub-query fires the pgvector embedding call per multi-query fan-out,
   // and ONLY on a sub-query matching the user's brand scope (never restricting a brandless query's vector search to 1 LLM-picked brand!)
   let semanticAssigned = false;
+  let hadRpcError = false;
+  const onRpcError = () => {
+    hadRpcError = true;
+  };
   const perQueryResults = await Promise.all(
     specs.map(async (sq) => {
       const sqBrand = sq.brand !== undefined ? sq.brand : (opts.brand ?? null);
@@ -2939,6 +2974,7 @@ export async function searchCatalogMultiQuery(
         semanticQuery: shouldUseSemantic ? (opts.rawQuery || sq.terms.slice(0, 2).join(" ")) : null,
         allowSemantic: shouldUseSemantic,
         limit: sq.limit ?? (sq.role === "primary" ? 28 : 18),
+        onRpcError,
       });
 
       // Graceful generation fallback: if an exact known-brand version is sold out (e.g. "Asics Nimbus 26", "Garmin Forerunner 245"),
@@ -2981,6 +3017,7 @@ export async function searchCatalogMultiQuery(
             semanticQuery: null,
             allowSemantic: false,
             limit: sq.limit ?? 14,
+            onRpcError,
           });
           if (items.length > 0) {
             usedGenFallback = true;
@@ -3146,6 +3183,7 @@ export async function searchCatalogMultiQuery(
     executedLabels,
     hasMore,
     generationFallbackUsed,
+    hadRpcError,
   };
 }
 

@@ -1318,6 +1318,7 @@ Deno.serve(async (req: Request) => {
 
     let finalResults = multiRes.products;
     let generationFallbackUsed = multiRes.generationFallbackUsed;
+    let hadRpcError = multiRes.hadRpcError;
     const roleById: Record<string, "primary" | "variant" | "complementary"> = { ...multiRes.roleById };
 
     // Graceful color relaxation: if strict SQL color matching yielded 0 results, retry without requiring color
@@ -1349,6 +1350,7 @@ Deno.serve(async (req: Request) => {
         diversifyModels: !isExactModel && !isComparison,
         totalLimit: totalLimitRequested,
       });
+      if (noColorRes.hadRpcError) hadRpcError = true;
       if (noColorRes.products.length > 0) {
         multiRes = noColorRes;
         finalResults = noColorRes.products;
@@ -1388,6 +1390,9 @@ Deno.serve(async (req: Request) => {
           semanticQuery: normalizedQ,
           allowSemantic: !colorConstraint && !effectiveStore && excludedBrands.length === 0 && !sortBy,
           limit: 20,
+          onRpcError: () => {
+            hadRpcError = true;
+          },
         });
         finalResults = relaxed;
         for (const p of relaxed) roleById[p.id] = "primary";
@@ -1420,6 +1425,9 @@ Deno.serve(async (req: Request) => {
             semanticQuery: null,
             allowSemantic: false,
             limit: 16,
+            onRpcError: () => {
+              hadRpcError = true;
+            },
           });
           if (genRelaxed.length > 0) {
             finalResults = sortBy ? genRelaxed : sortByGenerationProximity(genRelaxed, digitTokens);
@@ -1562,6 +1570,7 @@ Deno.serve(async (req: Request) => {
         relaxDiversity: false,
         totalLimit: Math.min(totalLimitRequested, 24),
       });
+      if (noSizeRes.hadRpcError) hadRpcError = true;
 
       const unverifiedCandidates: MatchedProductOut[] = [];
       for (const p of noSizeRes.products) {
@@ -2258,7 +2267,7 @@ Deno.serve(async (req: Request) => {
     }
 
     // Store in server-side cache when eligible and backed by LLM plan OR verified fast-path results
-    if (isCacheEligible && cacheKey && (llmPlan || (fastPath.skipStage1 && finalResults.length > 0))) {
+    if (isCacheEligible && cacheKey && (llmPlan || (fastPath.skipStage1 && finalResults.length > 0)) && !(finalResults.length === 0 && hadRpcError)) {
       try {
         const ttlMs = finalResults.length > 0 ? CACHE_TTL_RESULTS_MS : CACHE_TTL_EMPTY_MS;
         const now = Date.now();
