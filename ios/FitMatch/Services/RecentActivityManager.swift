@@ -97,6 +97,20 @@ struct RecentActivityItem: Identifiable, Codable, Hashable {
         )
     }
 
+    private static let sameYearFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "it_IT")
+        f.dateFormat = "d MMM"
+        return f
+    }()
+
+    private static let otherYearFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "it_IT")
+        f.dateFormat = "d MMM yyyy"
+        return f
+    }()
+
     var formattedDate: String {
         let calendar = Calendar.current
         let now = Date()
@@ -121,14 +135,11 @@ struct RecentActivityItem: Identifiable, Codable, Hashable {
             return "\(max(2, days)) giorni fa"
         }
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "it_IT")
         if calendar.component(.year, from: timestamp) == calendar.component(.year, from: now) {
-            formatter.dateFormat = "d MMM"
+            return Self.sameYearFormatter.string(from: timestamp).lowercased()
         } else {
-            formatter.dateFormat = "d MMM yyyy"
+            return Self.otherYearFormatter.string(from: timestamp).lowercased()
         }
-        return formatter.string(from: timestamp).lowercased()
     }
 }
 
@@ -138,6 +149,8 @@ class RecentActivityManager: ObservableObject {
 
     @Published var activities: [RecentActivityItem] = []
     @Published var isSyncingDatabase: Bool = true
+
+    private let ioQueue = DispatchQueue(label: "com.fitmatch.recent.io", qos: .utility)
 
     private let saveFileName = "fitmatch_recent_activity.json"
     private let pendingDeletesKey = "fitmatch_recent_pending_deletes_v1"
@@ -719,14 +732,17 @@ class RecentActivityManager: ObservableObject {
     }
 
     private func saveActivities() {
-        do {
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted]
-            let data = try encoder.encode(activities)
-            try data.write(to: fileURL, options: [.atomicWrite, .completeFileProtection])
-        } catch {
-            print("Errore salvataggio cronologia: \(error)")
+        let snapshot = activities
+        let targetURL = fileURL
+        ioQueue.async {
+            do {
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                let data = try encoder.encode(snapshot)
+                try data.write(to: targetURL, options: [.atomicWrite, .completeFileProtection])
+            } catch {
+                print("Errore salvataggio cronologia: \(error)")
+            }
         }
     }
 }

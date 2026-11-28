@@ -1771,6 +1771,35 @@ class APIService: ObservableObject {
         return try JSONDecoder().decode(CatalogStatsResponse.self, from: data)
     }
 
+    /// Prewarms home showcases and highlights disk caches off the main thread at app startup.
+    func prewarmDiskCaches() {
+        let showcasesURL = homeCacheFileURL
+        let highlightsURL = homeHighlightsCacheFileURL
+        Task.detached(priority: .userInitiated) {
+            async let scDecoded: [StoreShowcase]? = {
+                guard let data = try? Data(contentsOf: showcasesURL),
+                      let decoded = try? JSONDecoder().decode([StoreShowcase].self, from: data),
+                      !decoded.isEmpty else { return nil }
+                return decoded
+            }()
+            async let hlDecoded: DiskHomeHighlightsEnvelope? = {
+                guard let data = try? Data(contentsOf: highlightsURL),
+                      let env = try? JSONDecoder().decode(DiskHomeHighlightsEnvelope.self, from: data),
+                      !env.bundle.isEmpty else { return nil }
+                return env
+            }()
+            let (sc, hl) = await (scDecoded, hlDecoded)
+            await MainActor.run {
+                if self.homeShowcasesCache == nil, let sc {
+                    self.homeShowcasesCache = (sc, Date().addingTimeInterval(120))
+                }
+                if let hl, self.homeHighlightsCache[hl.key] == nil {
+                    self.homeHighlightsCache[hl.key] = (hl.bundle, Date().addingTimeInterval(120))
+                }
+            }
+        }
+    }
+
     /// Returns memory-cached or disk-cached home showcases synchronously for zero-skeleton cold starts.
     func cachedHomeShowcases() -> [StoreShowcase]? {
         if let mem = homeShowcasesCache, !mem.showcases.isEmpty {

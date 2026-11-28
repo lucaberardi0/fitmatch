@@ -8,21 +8,21 @@ extension Color {
     static let shopSkeletonHighlight = Color(red: 248/255, green: 249/255, blue: 251/255)
 }
 
-// MARK: - High-Performance 60/120fps Shimmer Modifier
+// MARK: - High-Performance 120fps Single-Pass Shimmer Modifier & Primitives
 
 public struct ShimmerModifier: ViewModifier {
     @State private var phase: CGFloat = -1.2
     var isAnimating: Bool = true
-    var duration: Double = 1.35
+    var duration: Double = 1.25
 
     public func body(content: Content) -> some View {
         content
             .overlay(
                 GeometryReader { geo in
                     if isAnimating {
-                        let w = geo.size.width
-                        let h = geo.size.height
-                        let bandWidth = max(w * 1.1, 160)
+                        let w = max(geo.size.width, 40)
+                        let h = max(geo.size.height, 40)
+                        let bandWidth = max(w * 0.9, 140)
 
                         LinearGradient(
                             stops: [
@@ -33,14 +33,14 @@ public struct ShimmerModifier: ViewModifier {
                             startPoint: .leading,
                             endPoint: .trailing
                         )
-                        .frame(width: bandWidth, height: max(h * 1.8, 100))
+                        .frame(width: bandWidth, height: max(h * 1.6, 100))
                         .rotationEffect(.degrees(15))
                         .offset(x: phase * (w + bandWidth) - (bandWidth * 0.4))
-                        .blendMode(.screen)
-                        .mask(content)
                     }
                 }
+                .allowsHitTesting(false)
             )
+            .clipped()
             .onAppear {
                 guard isAnimating else { return }
                 withAnimation(
@@ -54,12 +54,52 @@ public struct ShimmerModifier: ViewModifier {
 }
 
 public extension View {
-    func shimmering(active: Bool = true, duration: Double = 1.35) -> some View {
+    func shimmering(active: Bool = true, duration: Double = 1.25) -> some View {
         self.modifier(ShimmerModifier(isAnimating: active, duration: duration))
     }
 }
 
-// MARK: - Reusable Skeleton Primitives
+// MARK: - Reusable Single-Pass Clipped Skeleton Primitives
+
+private struct ShopShimmerShapeView<S: Shape>: View {
+    let shape: S
+    @State private var phase: CGFloat = -1.2
+
+    var body: some View {
+        shape
+            .fill(Color.shopSkeleton)
+            .overlay(
+                GeometryReader { geo in
+                    let w = max(geo.size.width, 40)
+                    let h = max(geo.size.height, 40)
+                    let bandWidth = max(w * 0.95, 140)
+
+                    LinearGradient(
+                        stops: [
+                            .init(color: Color.white.opacity(0.0), location: 0.0),
+                            .init(color: Color.white.opacity(0.62), location: 0.5),
+                            .init(color: Color.white.opacity(0.0), location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: bandWidth, height: max(h * 1.6, 100))
+                    .rotationEffect(.degrees(15))
+                    .offset(x: phase * (w + bandWidth) - (bandWidth * 0.4))
+                }
+                .allowsHitTesting(false)
+            )
+            .clipShape(shape)
+            .onAppear {
+                withAnimation(
+                    .linear(duration: 1.25)
+                    .repeatForever(autoreverses: false)
+                ) {
+                    phase = 1.3
+                }
+            }
+    }
+}
 
 struct ShopSkeletonBlock: View {
     var cornerRadius: CGFloat = 20
@@ -67,10 +107,8 @@ struct ShopSkeletonBlock: View {
     var height: CGFloat? = nil
 
     var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(Color.shopSkeleton)
+        ShopShimmerShapeView(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .frame(width: width, height: height)
-            .shimmering()
     }
 }
 
@@ -79,10 +117,8 @@ struct ShopSkeletonCapsule: View {
     var height: CGFloat = 36
 
     var body: some View {
-        Capsule()
-            .fill(Color.shopSkeleton)
+        ShopShimmerShapeView(shape: Capsule())
             .frame(width: width, height: height)
-            .shimmering()
     }
 }
 
@@ -90,10 +126,8 @@ struct ShopSkeletonCircle: View {
     var size: CGFloat = 40
 
     var body: some View {
-        Circle()
-            .fill(Color.shopSkeleton)
+        ShopShimmerShapeView(shape: Circle())
             .frame(width: size, height: size)
-            .shimmering()
     }
 }
 
@@ -103,10 +137,8 @@ struct ShopSkeletonTextLine: View {
     var cornerRadius: CGFloat = 6
 
     var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .fill(Color.shopSkeleton)
+        ShopShimmerShapeView(shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .frame(width: width, height: height)
-            .shimmering()
     }
 }
 

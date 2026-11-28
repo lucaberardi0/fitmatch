@@ -103,10 +103,17 @@ struct StoreRatingHelper {
     }
 }
 
-private struct PrimaryCTAMaxYKey: PreferenceKey {
-    static var defaultValue: CGFloat = .infinity
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+private struct PrimaryCTAPassedKey: PreferenceKey {
+    static var defaultValue: Bool = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+private struct TitlePassedKey: PreferenceKey {
+    static var defaultValue: Bool = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
     }
 }
 
@@ -138,6 +145,7 @@ struct ProductDetailView: View {
     @State private var isDescriptionExpanded: Bool = false
     @State private var isDeliveryExpanded: Bool = false
     @State private var showStickyCTA: Bool = false
+    @State private var showCompactHeaderTitle: Bool = false
 
     // Sheets & Navigation
     @State private var showingAlertSheet: Bool = false
@@ -458,29 +466,27 @@ struct ProductDetailView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            // Background Navigation Links (Hidden)
-            if let offer = currentOffer {
-                NavigationLink(
-                    destination: StoreDetailView(storeId: offer.store_id, initialStoreName: offer.store_name),
-                    isActive: $navigateToStore
-                ) { EmptyView() }
-            }
-
-            VStack(spacing: 0) {
-                // Top Fixed Navigation Bar
-                topNavigationBar
+            ScrollViewReader { scrollProxy in
+                VStack(spacing: 0) {
+                    // Top Fixed Navigation Bar (morphs into compact title + price on scroll)
+                    topNavigationBar(onScrollToTop: {
+                        ShopHaptics.tap()
+                        withAnimation(ShopMotion.gallerySpring) {
+                            scrollProxy.scrollTo("product_detail_top", anchor: .top)
+                        }
+                    })
                     .shopHeaderBarPadding()
                     .background(Color.white)
 
-                Divider()
-                    .background(Color.shopBorder)
+                    Divider()
+                        .background(Color.shopBorder)
 
-                // Main Scrollable Page (Comparator-First Architecture)
-                ScrollViewReader { scrollProxy in
+                    // Main Scrollable Page (Comparator-First Architecture)
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 0) {
                             // 1. Store Header Profile Row
                             storeHeaderRow
+                                .id("product_detail_top")
                                 .padding(.horizontal, ShopLayout.screenPadding)
                                 .padding(.top, 14)
                                 .padding(.bottom, 12)
@@ -495,8 +501,16 @@ struct ProductDetailView: View {
                                     .padding(.bottom, ShopLayout.cardSpacing)
                             }
 
-                            // 3. Product Title & Wishlist Heart
+                            // 3. Product Title & Wishlist Heart (tracked for collapsing compact header)
                             titleAndActionRow
+                                .background(
+                                    GeometryReader { geo in
+                                        Color.clear.preference(
+                                            key: TitlePassedKey.self,
+                                            value: geo.frame(in: .named("productDetailScroll")).maxY < 12
+                                        )
+                                    }
+                                )
                                 .padding(.horizontal, ShopLayout.screenPadding)
                                 .padding(.bottom, ShopLayout.tightSpacing)
 
@@ -506,7 +520,7 @@ struct ProductDetailView: View {
 
                             // 5. Price, Real Shipping Summary & Quick Jump to Comparison
                             priceAndShippingSection(onJumpToOffers: {
-                                withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
+                                withAnimation(ShopMotion.gallerySpring) {
                                     scrollProxy.scrollTo("partner_offers_section", anchor: .top)
                                 }
                             })
@@ -532,8 +546,8 @@ struct ProductDetailView: View {
                                 .background(
                                     GeometryReader { geo in
                                         Color.clear.preference(
-                                            key: PrimaryCTAMaxYKey.self,
-                                            value: geo.frame(in: .named("productDetailScroll")).maxY
+                                            key: PrimaryCTAPassedKey.self,
+                                            value: geo.frame(in: .named("productDetailScroll")).maxY < 10
                                         )
                                     }
                                 )
@@ -564,11 +578,17 @@ struct ProductDetailView: View {
                         }
                     }
                     .coordinateSpace(name: "productDetailScroll")
-                    .onPreferenceChange(PrimaryCTAMaxYKey.self) { maxY in
-                        let shouldShow = maxY < 10
+                    .onPreferenceChange(PrimaryCTAPassedKey.self) { shouldShow in
                         if shouldShow != showStickyCTA {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            withAnimation(ShopMotion.stickyChrome) {
                                 showStickyCTA = shouldShow
+                            }
+                        }
+                    }
+                    .onPreferenceChange(TitlePassedKey.self) { passed in
+                        if passed != showCompactHeaderTitle {
+                            withAnimation(ShopMotion.stickyChrome) {
+                                showCompactHeaderTitle = passed
                             }
                         }
                     }
@@ -611,12 +631,19 @@ struct ProductDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(isPresented: $navigateToStore) {
+            if let offer = currentOffer {
+                ShopLazyView(StoreDetailView(storeId: offer.store_id, initialStoreName: offer.store_name))
+            }
+        }
         .sheet(isPresented: $showingAlertSheet) {
             PriceAlertSheet(product: wishlistProductSnapshot)
+                .shopSheetStyle()
         }
         .sheet(isPresented: $showingMoveToCollection) {
             if let item = wishlistItem {
                 MoveToCollectionSheet(item: item)
+                    .shopSheetStyle()
             }
         }
         .sheet(isPresented: $showingShareSheet) {
@@ -626,12 +653,14 @@ struct ProductDetailView: View {
                 "Guarda \(product.cleanTitle) su FitMatch a \(priceText):",
                 shareUrl
             ])
+            .shopSheetStyle()
         }
         .sheet(isPresented: $showingReturnPolicySheet) {
             ReturnPolicySheetView(
                 storeId: currentOffer?.store_id,
                 storeName: currentOffer?.store_name ?? "Partner Store"
             )
+            .shopSheetStyle()
         }
         .sheet(isPresented: $showingShippingInfoSheet) {
             ShippingInfoSheetView(
@@ -639,6 +668,7 @@ struct ProductDetailView: View {
                 storeName: currentOffer?.store_name ?? "Partner Store",
                 offer: currentOffer
             )
+            .shopSheetStyle()
         }
         .fullScreenCover(isPresented: $showingFullScreenGallery) {
             FullScreenProductGalleryView(
@@ -650,7 +680,6 @@ struct ProductDetailView: View {
         }
         .onAppear {
             TabBarVisibilityManager.shared.hide(for: "product_detail")
-            RecentActivityManager.shared.recordProductView(wishlistProductSnapshot)
         }
         .onDisappear {
             TabBarVisibilityManager.shared.show(for: "product_detail")
@@ -667,18 +696,24 @@ struct ProductDetailView: View {
             let galleryUrls = displayedImages.compactMap { URL(string: $0) }
             ImageCacheManager.shared.prefetch(urls: galleryUrls, maxPixelSize: 1200)
             async let historyTask: Void = loadPriceHistory()
+            async let recentTask: Void = {
+                try? await Task.sleep(for: .milliseconds(380))
+                guard !Task.isCancelled else { return }
+                RecentActivityManager.shared.recordProductView(wishlistProductSnapshot)
+            }()
             await hydrateMultiStoreOffersIfNeeded()
             await loadRelatedProducts()
-            _ = await historyTask
+            _ = await (historyTask, recentTask)
         }
     }
 
-    // MARK: - 1. Top Navigation Bar (Back Button, Search Pill & Share Button)
+    // MARK: - 1. Top Navigation Bar (Back Button, Collapsing Title / Search Pill & Share Button)
 
-    private var topNavigationBar: some View {
+    private func topNavigationBar(onScrollToTop: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
             // Circular Back Button
             Button(action: {
+                ShopHaptics.tap()
                 dismiss()
             }) {
                 Circle()
@@ -693,46 +728,67 @@ struct ProductDetailView: View {
                             .foregroundColor(.shopDark)
                     )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.icon)
 
-            // Pill Search Bar (Tapping navigates cleanly to Search tab or dismisses if already from Search)
-            Button(action: {
-                let gen = UIImpactFeedbackGenerator(style: .light)
-                gen.impactOccurred()
-                if openedFromSearch {
-                    dismiss()
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                        NotificationCenter.default.post(name: NSNotification.Name("FitMatchFocusSearch"), object: nil)
+            if showCompactHeaderTitle {
+                Button(action: onScrollToTop) {
+                    VStack(spacing: 1) {
+                        Text(product.cleanTitle)
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundColor(.shopDark)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+
+                        Text(currentOffer?.formattedPrice ?? product.formattedBestPrice)
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundColor(.shopPurple)
+                            .contentTransition(.numericText())
                     }
-                } else {
-                    TabCoordinator.shared.selectTab(1, focusSearch: true, fromSource: "product_detail")
+                    .frame(maxWidth: .infinity)
+                    .frame(height: ShopLayout.navButtonSize)
+                    .contentShape(Rectangle())
                 }
-            }) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundColor(.shopTextMuted)
+                .buttonStyle(ShopCardPressStyle.row)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            } else {
+                // Pill Search Bar (Tapping navigates cleanly to Search tab or dismisses if already from Search)
+                Button(action: {
+                    ShopHaptics.tap()
+                    if openedFromSearch {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                            NotificationCenter.default.post(name: NSNotification.Name("FitMatchFocusSearch"), object: nil)
+                        }
+                    } else {
+                        TabCoordinator.shared.selectTab(1, focusSearch: true, fromSource: "product_detail")
+                    }
+                }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(.shopTextMuted)
 
-                    Text("Cerca")
-                        .font(.system(size: 14.5, weight: .regular))
-                        .foregroundColor(.shopTextMuted)
+                        Text("Cerca")
+                            .font(.system(size: 14.5, weight: .regular))
+                            .foregroundColor(.shopTextMuted)
 
-                    Spacer()
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: ShopLayout.navButtonSize)
+                    .background(Color.shopSurface)
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule().stroke(Color.shopBorder, lineWidth: 1)
+                    )
                 }
-                .padding(.horizontal, 14)
-                .frame(height: ShopLayout.navButtonSize)
-                .background(Color.shopSurface)
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule().stroke(Color.shopBorder, lineWidth: 1)
-                )
+                .buttonStyle(ShopCardPressStyle.pill)
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
-            .buttonStyle(.plain)
 
             // Quick Share Button
             Button(action: {
-                let gen = UIImpactFeedbackGenerator(style: .light)
-                gen.impactOccurred()
+                ShopHaptics.tap()
                 showingShareSheet = true
             }) {
                 Circle()
@@ -747,7 +803,7 @@ struct ProductDetailView: View {
                             .foregroundColor(.shopDark)
                     )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.icon)
         }
     }
 
@@ -1131,34 +1187,21 @@ struct ProductDetailView: View {
                 .lineSpacing(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Heart Wishlist Toggle Button
-            Button(action: {
-                let impact = UIImpactFeedbackGenerator(style: .medium)
-                impact.impactOccurred()
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.55)) {
-                    wishlist.toggleFavorite(product: wishlistProductSnapshot, selectedSize: selectedSize)
+            // Heart Wishlist Toggle Button (isolated leaf)
+            ShopWishlistHeartButton(
+                product: wishlistProductSnapshot,
+                size: selectedSize,
+                style: .detailLarge,
+                onToggled: { willFavorite in
+                    cartToastMessage = willFavorite ? "Salvato nei tuoi preferiti" : "Rimosso dai preferiti"
+                    withAnimation(ShopMotion.stickyChrome) {
+                        showCartToast = true
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                        withAnimation(ShopMotion.stickyChrome) { showCartToast = false }
+                    }
                 }
-                cartToastMessage = isWishlisted ? "Salvato nei tuoi preferiti" : "Rimosso dai preferiti"
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
-                    showCartToast = true
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                    withAnimation { showCartToast = false }
-                }
-            }) {
-                Circle()
-                    .stroke(Color(red: 230/255, green: 231/255, blue: 235/255), lineWidth: 1)
-                    .background(Circle().fill(Color.white))
-                    .frame(width: 42, height: 42)
-                    .overlay(
-                        Image(systemName: isWishlisted ? "heart.fill" : "heart")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(isWishlisted ? Color(red: 235/255, green: 40/255, blue: 60/255) : Color.shopDark)
-                            .scaleEffect(isWishlisted ? 1.15 : 1.0)
-                    )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isWishlisted ? "Rimuovi dai preferiti" : "Salva nei preferiti")
+            )
         }
     }
 
@@ -1240,7 +1283,7 @@ struct ProductDetailView: View {
             if distinctStoreCount > 1, let best = bestMarketOffer {
                 let savings = product.cross_store_savings ?? 0
                 Button(action: {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    ShopHaptics.tap()
                     onJumpToOffers()
                 }) {
                     HStack(spacing: 6) {
@@ -1275,7 +1318,7 @@ struct ProductDetailView: View {
                             .stroke(Color.shopPurple.opacity(0.18), lineWidth: 1)
                     )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ShopCardPressStyle.pill)
                 .padding(.top, 2)
             }
         }
@@ -1328,7 +1371,7 @@ struct ProductDetailView: View {
                     let isPref = (userPreferredSize == sz)
 
                     Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        ShopHaptics.tick()
                         selectSize(sz)
                     }) {
                         HStack(spacing: 3) {
@@ -1352,7 +1395,7 @@ struct ProductDetailView: View {
                             )
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ShopCardPressStyle.pill)
                 }
 
                 // Expand / Collapse Pill Button
@@ -1445,8 +1488,8 @@ struct ProductDetailView: View {
                     ForEach(options) { opt in
                         let isSel = (activeOption?.id == opt.id)
                         Button(action: {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
+                            ShopHaptics.tick()
+                            withAnimation(ShopMotion.pillSlide) {
                                 selectedVariant = opt.label
                                 selectedOfferIndex = opt.bestOfferIndex
                             }
@@ -1518,7 +1561,7 @@ struct ProductDetailView: View {
                                 }
                             }
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ShopCardPressStyle.pill)
                     }
                 }
                 .padding(.vertical, 2)
@@ -1565,12 +1608,13 @@ struct ProductDetailView: View {
                         .clipShape(Capsule())
                         .shadow(color: Color.shopPurple.opacity(0.28), radius: 8, x: 0, y: 4)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ShopCardPressStyle.cta)
                 } else if let sz = selectedSize, let altOffer = product.bestOffer(for: sz), altOffer.hasSize(sz) {
                     // Current store does not have size, but partner store has it!
                     Button(action: {
+                        ShopHaptics.tap()
                         if let idx = product.offers.firstIndex(where: { $0.id == altOffer.id }) {
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                            withAnimation(ShopMotion.pillSlide) {
                                 selectedOfferIndex = idx
                             }
                         }
@@ -1590,7 +1634,7 @@ struct ProductDetailView: View {
                         .clipShape(Capsule())
                         .shadow(color: Color.shopGreen.opacity(0.28), radius: 8, x: 0, y: 4)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ShopCardPressStyle.cta)
                 } else if let sz = selectedSize {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.circle.fill")
@@ -1608,7 +1652,7 @@ struct ProductDetailView: View {
 
             // 2. Secondary High-Value Comparator CTA: "Avvisami quando il prezzo scende"
             Button(action: {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                ShopHaptics.tap()
                 showingAlertSheet = true
             }) {
                 HStack(spacing: 8) {
@@ -1627,7 +1671,7 @@ struct ProductDetailView: View {
                     Capsule().stroke(Color.shopBorder, lineWidth: 1)
                 )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.cta)
         }
     }
 
@@ -1663,7 +1707,7 @@ struct ProductDetailView: View {
             Spacer(minLength: 6)
 
             Button(action: {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                ShopHaptics.tap()
                 showingAlertSheet = true
             }) {
                 Image(systemName: "bell.badge")
@@ -1674,7 +1718,7 @@ struct ProductDetailView: View {
                     .clipShape(Circle())
                     .overlay(Circle().stroke(Color.shopBorder, lineWidth: 1))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.icon)
             .accessibilityLabel("Avviso prezzo")
 
             if hasSize {
@@ -1693,11 +1737,12 @@ struct ProductDetailView: View {
                     .clipShape(Capsule())
                     .shadow(color: Color.shopPurple.opacity(0.25), radius: 6, x: 0, y: 2)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ShopCardPressStyle.cta)
             } else if let sz = selectedSize, let altOffer = product.bestOffer(for: sz), altOffer.hasSize(sz) {
                 Button(action: {
+                    ShopHaptics.tap()
                     if let idx = product.offers.firstIndex(where: { $0.id == altOffer.id }) {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
+                        withAnimation(ShopMotion.pillSlide) {
                             selectedOfferIndex = idx
                         }
                     }
@@ -1711,7 +1756,7 @@ struct ProductDetailView: View {
                         .background(Color.shopGreen)
                         .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ShopCardPressStyle.cta)
             }
         }
         .padding(.horizontal, ShopLayout.screenPadding)
@@ -1728,7 +1773,8 @@ struct ProductDetailView: View {
     private var descriptionAccordion: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                ShopHaptics.tap()
+                withAnimation(ShopMotion.gallerySpring) {
                     isDescriptionExpanded.toggle()
                 }
             }) {
@@ -1744,8 +1790,9 @@ struct ProductDetailView: View {
                         .foregroundColor(.shopDark)
                 }
                 .padding(.vertical, 18)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.row)
 
             if isDescriptionExpanded {
                 VStack(alignment: .leading, spacing: 10) {
@@ -1847,7 +1894,8 @@ struct ProductDetailView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             Button(action: {
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                ShopHaptics.tap()
+                withAnimation(ShopMotion.gallerySpring) {
                     isDeliveryExpanded.toggle()
                 }
             }) {
@@ -1870,8 +1918,9 @@ struct ProductDetailView: View {
                         .foregroundColor(.shopDark)
                 }
                 .padding(.vertical, 18)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.row)
 
             if isDeliveryExpanded {
                 VStack(alignment: .leading, spacing: 16) {
@@ -2313,18 +2362,18 @@ struct ProductDetailView: View {
                     .shadow(color: Color.black.opacity(0.02), radius: 4, x: 0, y: 1)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                        withAnimation(ShopMotion.pillSlide) {
                             selectedOfferIndex = index
                         }
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        ShopHaptics.tick()
                     }
                 }
 
                 // Expand / Collapse Button for large multi-variant clusters (> 5 offers)
                 if totalOfferCount > 5 {
                     Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        ShopHaptics.tap()
+                        withAnimation(ShopMotion.gallerySpring) {
                             isExpandedOffers.toggle()
                         }
                     }) {
@@ -2344,7 +2393,7 @@ struct ProductDetailView: View {
                         .background(Color.shopPurpleLight.opacity(0.5))
                         .clipShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ShopCardPressStyle.pill)
                 }
             }
             .padding(.bottom, 4)
@@ -2399,10 +2448,10 @@ struct ProductDetailView: View {
                 } else {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 18) {
                         ForEach(relatedProducts) { item in
-                            NavigationLink(destination: ProductDetailView(product: item)) {
+                            NavigationLink(destination: ShopLazyView(ProductDetailView(product: item))) {
                                 ShopRelatedProductCard(product: item)
                             }
-                            .buttonStyle(ShopCardPressStyle())
+                            .buttonStyle(ShopCardPressStyle.card)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -2576,11 +2625,6 @@ struct ProductDetailView: View {
 
 struct ShopRelatedProductCard: View {
     let product: MatchedProduct
-    @ObservedObject private var wishlist = WishlistManager.shared
-
-    private var isFavorite: Bool {
-        wishlist.isFavorite(product.canonical_name)
-    }
 
     private var discountPct: Double? {
         product.bestOffer?.discount_pct
@@ -2613,25 +2657,9 @@ struct ShopRelatedProductCard: View {
                 .frame(maxWidth: .infinity)
                 .cornerRadius(18)
 
-                // Heart Button on bottom-right of image (Screenshot 4)
-                Button(action: {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) {
-                        wishlist.toggleFavorite(product: product)
-                    }
-                }) {
-                    Circle()
-                        .fill(Color.white.opacity(0.88))
-                        .frame(width: 32, height: 32)
-                        .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1)
-                        .overlay(
-                            Image(systemName: isFavorite ? "heart.fill" : "heart")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(isFavorite ? Color(red: 235/255, green: 40/255, blue: 60/255) : Color.shopDark)
-                        )
-                }
-                .buttonStyle(.plain)
-                .padding(10)
+                // Isolated Heart Button on bottom-right of image
+                ShopWishlistHeartButton(product: product, style: .whiteRing)
+                    .padding(10)
             }
 
             // Info rows
@@ -2674,6 +2702,15 @@ struct PriceHistorySectionView: View {
     let history: PriceHistoryResponse
     var onRequestPriceAlert: (() -> Void)? = nil
 
+    @State private var selectedChartDate: Date? = nil
+
+    private static let scrubDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "it_IT")
+        f.dateFormat = "d MMM yyyy"
+        return f
+    }()
+
     /// Real distinct-day observations only (never fabricates a synthetic "Listino" drop point).
     var realDailyTrendPoints: [PriceHistoryPoint] {
         var byDay: [String: PriceHistoryPoint] = [:]
@@ -2693,6 +2730,17 @@ struct PriceHistorySectionView: View {
         }
 
         return byDay.values.sorted(by: { $0.parsedDate < $1.parsedDate })
+    }
+
+    private var activeScrubPoint: PriceHistoryPoint? {
+        guard let target = selectedChartDate else { return nil }
+        return realDailyTrendPoints.min {
+            abs($0.parsedDate.timeIntervalSince(target)) < abs($1.parsedDate.timeIntervalSince(target))
+        }
+    }
+
+    private func formattedScrubDate(_ date: Date) -> String {
+        Self.scrubDateFormatter.string(from: date)
     }
 
     private var hasRealChartData: Bool {
@@ -2784,14 +2832,20 @@ struct PriceHistorySectionView: View {
                         }
 
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(history.formattedLowestPrice)
+                            Text(activeScrubPoint?.formattedPrice ?? history.formattedLowestPrice)
                                 .font(.system(size: 24, weight: .heavy, design: .rounded))
-                                .foregroundColor(.shopDark)
+                                .foregroundColor(activeScrubPoint != nil ? .shopPurple : .shopDark)
+                                .contentTransition(.numericText(value: activeScrubPoint?.price ?? history.lowest_price))
+                                .animation(ShopMotion.stickyChrome, value: activeScrubPoint?.id)
 
-                            Text("\(realDailyTrendPoints.count) rilevazioni reali")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(.shopTextMuted)
-                                .lineLimit(1)
+                            Text(
+                                activeScrubPoint.map {
+                                    "\(formattedScrubDate($0.parsedDate)) · \($0.store_name)"
+                                } ?? "\(realDailyTrendPoints.count) rilevazioni reali"
+                            )
+                            .font(.system(size: 12, weight: activeScrubPoint != nil ? .semibold : .medium))
+                            .foregroundColor(activeScrubPoint != nil ? .shopDark : .shopTextMuted)
+                            .lineLimit(1)
                         }
                     }
 
@@ -2885,6 +2939,32 @@ struct PriceHistorySectionView: View {
                                     .foregroundColor(.secondary)
                                     .padding(.trailing, 4)
                             }
+
+                        if let active = activeScrubPoint {
+                            RuleMark(x: .value("Data", active.parsedDate))
+                                .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+                                .foregroundStyle(Color.shopPurple.opacity(0.65))
+
+                            PointMark(
+                                x: .value("Data", active.parsedDate),
+                                y: .value("Prezzo", active.price)
+                            )
+                            .foregroundStyle(Color.shopPurple.opacity(0.22))
+                            .symbolSize(160)
+
+                            PointMark(
+                                x: .value("Data", active.parsedDate),
+                                y: .value("Prezzo", active.price)
+                            )
+                            .foregroundStyle(Color.shopPurple)
+                            .symbolSize(64)
+                        }
+                    }
+                    .chartXSelection(value: $selectedChartDate)
+                    .onChange(of: activeScrubPoint?.id) { _, newId in
+                        if newId != nil {
+                            ShopHaptics.tick()
+                        }
                     }
                     .chartYScale(domain: chartMinPrice...chartMaxPrice)
                     .chartXAxis {
@@ -2911,7 +2991,6 @@ struct PriceHistorySectionView: View {
                     }
                     .frame(height: 155)
                     .padding(.top, 4)
-                    .allowsHitTesting(false)
                 }
 
                 // 4. Market Advice Insight + Quick Price Alert Action

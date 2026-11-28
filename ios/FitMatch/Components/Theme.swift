@@ -395,17 +395,21 @@ struct ShopStoreLogo: View {
 
 enum ShopMotion {
     /// Tab bar and major root view switches
-    static let tabSwitch = Animation.spring(response: 0.34, dampingFraction: 0.88)
+    static let tabSwitch = Animation.spring(response: 0.28, dampingFraction: 0.88, blendDuration: 0.08)
     /// Horizontal sub-tab pill and filter indicator glide
-    static let pillSlide = Animation.spring(response: 0.32, dampingFraction: 0.82)
+    static let pillSlide = Animation.spring(response: 0.26, dampingFraction: 0.84, blendDuration: 0.06)
     /// Tactile card & CTA press response
-    static let cardPress = Animation.interactiveSpring(response: 0.24, dampingFraction: 0.78)
+    static let cardPress = Animation.interactiveSpring(response: 0.20, dampingFraction: 0.78, blendDuration: 0.04)
     /// Async image cross-dissolve reveal
-    static let imageFade = Animation.easeOut(duration: 0.26)
+    static let imageFade = Animation.easeOut(duration: 0.18)
     /// Gallery paging, thumbnail sync, and expandable sections
-    static let gallerySpring = Animation.spring(response: 0.38, dampingFraction: 0.85)
+    static let gallerySpring = Animation.spring(response: 0.32, dampingFraction: 0.86, blendDuration: 0.06)
     /// Interactive grid reflow when filtering or sorting
-    static let gridReflow = Animation.spring(response: 0.36, dampingFraction: 0.86)
+    static let gridReflow = Animation.spring(response: 0.30, dampingFraction: 0.86, blendDuration: 0.06)
+    /// Collapsing navigation chrome & scrubbing callouts
+    static let stickyChrome = Animation.spring(response: 0.26, dampingFraction: 0.88)
+    /// Tactile heart bounce
+    static let heartPop = Animation.spring(response: 0.28, dampingFraction: 0.62)
 }
 
 /// Tactile micro-scale press feedback for cards and navigation links.
@@ -413,11 +417,41 @@ struct ShopCardPressStyle: ButtonStyle {
     var scale: CGFloat = 0.968
     var pressedOpacity: Double = 0.94
 
+    static let card = ShopCardPressStyle(scale: 0.968, pressedOpacity: 0.94)
+    static let pill = ShopCardPressStyle(scale: 0.95, pressedOpacity: 0.90)
+    static let cta = ShopCardPressStyle(scale: 0.965, pressedOpacity: 0.92)
+    static let icon = ShopCardPressStyle(scale: 0.88, pressedOpacity: 0.82)
+    static let row = ShopCardPressStyle(scale: 0.985, pressedOpacity: 0.92)
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? scale : 1.0)
             .opacity(configuration.isPressed ? pressedOpacity : 1.0)
             .animation(ShopMotion.cardPress, value: configuration.isPressed)
+    }
+}
+
+/// Defers destination view creation until NavigationLink is actually pushed, preventing scroll-time allocations.
+struct ShopLazyView<Content: View>: View {
+    private let build: () -> Content
+
+    init(_ build: @autoclosure @escaping () -> Content) {
+        self.build = build
+    }
+
+    var body: some View {
+        build()
+    }
+}
+
+private struct ShopZoomNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+extension EnvironmentValues {
+    var shopZoomNamespace: Namespace.ID? {
+        get { self[ShopZoomNamespaceKey.self] }
+        set { self[ShopZoomNamespaceKey.self] = newValue }
     }
 }
 
@@ -439,6 +473,13 @@ extension View {
                 removal: .opacity
             )
         )
+    }
+
+    /// Unified crisp Revolut-style sheet presentation corner radius & grabber.
+    func shopSheetStyle() -> some View {
+        self
+            .presentationCornerRadius(28)
+            .presentationDragIndicator(.visible)
     }
 
     /// Safe wrapper for iOS 18+ hero zoom transition source; no-op on iOS 17.

@@ -8,7 +8,7 @@ struct AccountView: View {
     @ObservedObject private var notifManager = NotificationManager.shared
     @ObservedObject private var recentManager = RecentActivityManager.shared
     @ObservedObject private var supabase = SupabaseManager.shared
-    @StateObject private var api = APIService.shared
+    private let api = APIService.shared
 
     @State private var showingEditNameAlert = false
     @State private var tempName = ""

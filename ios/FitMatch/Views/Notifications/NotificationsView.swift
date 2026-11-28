@@ -70,8 +70,7 @@ struct NotificationsView: View {
                                     NotificationCard(
                                         notification: notif,
                                         onTap: {
-                                            let gen = UIImpactFeedbackGenerator(style: .light)
-                                            gen.impactOccurred()
+                                            ShopHaptics.tap()
                                             notifManager.markAsRead(id: notif.id)
                                             handleNotificationAction(notif)
                                         },
@@ -93,13 +92,14 @@ struct NotificationsView: View {
             .navigationBarHidden(true)
             .sheet(item: $selectedProduct) { prod in
                 ProductDetailView(product: prod)
+                    .shopSheetStyle()
             }
             .navigationDestination(isPresented: Binding(
                 get: { navigatingStoreId != nil },
                 set: { if !$0 { navigatingStoreId = nil } }
             )) {
                 if let sId = navigatingStoreId {
-                    StoreDetailView(storeId: sId, initialStoreName: navigatingStoreName ?? "Negozio Partner")
+                    ShopLazyView(StoreDetailView(storeId: sId, initialStoreName: navigatingStoreName ?? "Negozio Partner"))
                 }
             }
         }
@@ -110,7 +110,10 @@ struct NotificationsView: View {
     private var headerBar: some View {
         HStack(spacing: 12) {
             // Dismiss Button ("✕")
-            Button(action: { dismiss() }) {
+            Button(action: {
+                ShopHaptics.tap()
+                dismiss()
+            }) {
                 ZStack {
                     Circle()
                         .fill(Color.white)
@@ -126,7 +129,7 @@ struct NotificationsView: View {
                         .foregroundColor(Color.shopDark)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.icon)
 
             // Title & Unread Count Pill
             HStack(spacing: 8) {
@@ -138,6 +141,7 @@ struct NotificationsView: View {
                     Text("\(notifManager.unreadCount)")
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
+                        .contentTransition(.numericText())
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(Color.shopPurple)
@@ -150,8 +154,7 @@ struct NotificationsView: View {
             // Mark All As Read
             if notifManager.unreadCount > 0 {
                 Button(action: {
-                    let gen = UIImpactFeedbackGenerator(style: .light)
-                    gen.impactOccurred()
+                    ShopHaptics.tap()
                     notifManager.markAllAsRead()
                 }) {
                     HStack(spacing: 4) {
@@ -166,7 +169,7 @@ struct NotificationsView: View {
                     .background(Color.shopPurple.opacity(0.1))
                     .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ShopCardPressStyle.pill)
             }
         }
     }
@@ -187,9 +190,8 @@ struct NotificationsView: View {
                     }()
 
                     Button(action: {
-                        let gen = UIImpactFeedbackGenerator(style: .light)
-                        gen.impactOccurred()
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
+                        ShopHaptics.tap()
+                        withAnimation(ShopMotion.pillSlide) {
                             selectedFilter = filter
                         }
                     }) {
@@ -218,7 +220,7 @@ struct NotificationsView: View {
                             isSelected ? nil : Capsule().stroke(Color.black.opacity(0.06), lineWidth: 1)
                         )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ShopCardPressStyle.pill)
                 }
             }
             .padding(.horizontal, 16)

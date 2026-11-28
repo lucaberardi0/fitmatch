@@ -8,7 +8,7 @@ struct StoreShowcaseCard: View {
         VStack(alignment: .leading, spacing: 14) {
             // 1. Store Header (Shop Merchant Style) - Tap to Open Dedicated Store View
             HStack(spacing: 12) {
-                NavigationLink(destination: StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name)) {
+                NavigationLink(destination: ShopLazyView(StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name))) {
                     HStack(spacing: 12) {
                         // Store Avatar with Official Logo
                         ShopStoreLogo(storeName: showcase.store_name, showVerified: false, showLabel: false, size: 38, logoURL: showcase.logo_url)
@@ -30,11 +30,11 @@ struct StoreShowcaseCard: View {
                         }
                     }
                 }
-                .buttonStyle(PlainButtonStyle())
+                .buttonStyle(ShopCardPressStyle.row)
 
                 Spacer()
 
-                NavigationLink(destination: StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name)) {
+                NavigationLink(destination: ShopLazyView(StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name))) {
                     HStack(spacing: 3) {
                         Text("Vedi tutto")
                             .font(.system(size: 12.5, weight: .bold))
@@ -47,7 +47,7 @@ struct StoreShowcaseCard: View {
                     .background(Color.shopPurpleLight)
                     .cornerRadius(12)
                 }
-                .buttonStyle(PlainButtonStyle())
+                .buttonStyle(ShopCardPressStyle.pill)
             }
 
             Divider()
@@ -55,14 +55,14 @@ struct StoreShowcaseCard: View {
 
             // 2. Horizontal Product Carousel Inside the Store Card
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                LazyHStack(spacing: 12) {
                     ForEach(showcase.products) { item in
                         let matched = item.toMatchedProduct(
                             storeId: showcase.store_id,
                             storeName: showcase.store_name
                         )
 
-                        NavigationLink(destination: ProductDetailView(product: matched)) {
+                        NavigationLink(destination: ShopLazyView(ProductDetailView(product: matched))) {
                             VStack(alignment: .leading, spacing: 6) {
                                 // Product Image Box
                                 ZStack(alignment: .topTrailing) {

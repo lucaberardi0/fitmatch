@@ -14,9 +14,17 @@ struct FollowedStoreItem: Identifiable, Codable, Hashable {
 class FollowedStoresManager: ObservableObject {
     static let shared = FollowedStoresManager()
 
-    @Published var followedStores: [FollowedStoreItem] = []
+    @Published var followedStores: [FollowedStoreItem] = [] {
+        didSet {
+            followedIdSet = Set(followedStores.map { $0.store_id.lowercased() })
+        }
+    }
     @Published var hiddenStoreIds: Set<String> = []
     @Published var isLoading: Bool = false
+
+    private var followedIdSet: Set<String> = []
+    private let ioQueue = DispatchQueue(label: "com.fitmatch.followed.io", qos: .utility)
+    private static let isoFormatter = ISO8601DateFormatter()
 
     private let storageKey = "fitmatch_followed_stores_cache"
     private let hiddenStorageKey = "fitmatch_hidden_stores_cache"
@@ -78,8 +86,12 @@ class FollowedStoresManager: ObservableObject {
     }
 
     private func saveHiddenStoresToCache() {
-        if let encoded = try? JSONEncoder().encode(Array(hiddenStoreIds)) {
-            UserDefaults.standard.set(encoded, forKey: hiddenStorageKey)
+        let snapshot = Array(hiddenStoreIds)
+        let key = hiddenStorageKey
+        ioQueue.async {
+            if let encoded = try? JSONEncoder().encode(snapshot) {
+                UserDefaults.standard.set(encoded, forKey: key)
+            }
         }
     }
 
@@ -93,8 +105,12 @@ class FollowedStoresManager: ObservableObject {
     }
 
     private func saveToCache() {
-        if let encoded = try? JSONEncoder().encode(followedStores) {
-            UserDefaults.standard.set(encoded, forKey: storageKey)
+        let snapshot = followedStores
+        let key = storageKey
+        ioQueue.async {
+            if let encoded = try? JSONEncoder().encode(snapshot) {
+                UserDefaults.standard.set(encoded, forKey: key)
+            }
         }
     }
 
@@ -102,7 +118,7 @@ class FollowedStoresManager: ObservableObject {
 
     func isFollowing(storeId: String) -> Bool {
         let cleanId = storeId.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        return followedStores.contains { $0.store_id.lowercased() == cleanId }
+        return followedIdSet.contains(cleanId)
     }
 
     func isStoreHidden(storeId: String) -> Bool {
@@ -183,7 +199,7 @@ class FollowedStoresManager: ObservableObject {
             store_id: cleanId,
             store_name: storeName,
             store_logo: resolvedLogo,
-            created_at: ISO8601DateFormatter().string(from: Date())
+            created_at: Self.isoFormatter.string(from: Date())
         )
 
         withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {

@@ -1,11 +1,13 @@
 import SwiftUI
 
 struct FollowingView: View {
+    var isActiveTab: Bool = true
     var onGoShopping: (() -> Void)? = nil
 
     @ObservedObject private var followedManager = FollowedStoresManager.shared
     @ObservedObject private var prefsManager = UserPreferencesManager.shared
-    @StateObject private var api = APIService.shared
+    private let api = APIService.shared
+    @Namespace private var modeFilterNamespace
 
     @State private var feedBundle: FollowingFeedBundle
     @State private var fallbackShowcases: [StoreShowcase]
@@ -52,7 +54,8 @@ struct FollowingView: View {
         return f
     }()
 
-    init(onGoShopping: (() -> Void)? = nil) {
+    init(isActiveTab: Bool = true, onGoShopping: (() -> Void)? = nil) {
+        self.isActiveTab = isActiveTab
         self.onGoShopping = onGoShopping
 
         let followed = FollowedStoresManager.shared.followedStores
@@ -447,8 +450,8 @@ struct FollowingView: View {
                     await refreshAll(forceRefresh: true)
                 }
                 .onReceive(TabCoordinator.shared.$scrollToTopEvent) { event in
-                    guard let event, event.tab == 0 else { return }
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                    guard let event, event.tab == 0, isActiveTab else { return }
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                         scrollProxy.scrollTo("following_top", anchor: .top)
                     }
                 }
@@ -470,7 +473,7 @@ struct FollowingView: View {
 
                     if let storeToRestore = undoUnfollowedStore {
                         Button(action: {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            ShopHaptics.tap()
                             followedManager.followStore(
                                 storeId: storeToRestore.store_id,
                                 storeName: storeToRestore.store_name,
@@ -484,7 +487,7 @@ struct FollowingView: View {
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 4)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ShopCardPressStyle.pill)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -498,7 +501,7 @@ struct FollowingView: View {
             }
         }
         .navigationDestination(item: $navigatingStore) { target in
-            StoreDetailView(storeId: target.id, initialStoreName: target.name)
+            ShopLazyView(StoreDetailView(storeId: target.id, initialStoreName: target.name))
         }
         .sheet(isPresented: $showingManageStoresSheet) {
             ManageFollowedStoresSheet(
@@ -510,6 +513,7 @@ struct FollowingView: View {
                     }
                 }
             )
+            .shopSheetStyle()
         }
         .task {
             if fallbackShowcases.isEmpty {
@@ -677,7 +681,7 @@ struct FollowingView: View {
                 ForEach(FollowingFeedMode.allCases) { mode in
                     let active = selectedMode == mode
                     Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        ShopHaptics.tap()
                         withAnimation(ShopMotion.pillSlide) {
                             selectedMode = mode
                         }
@@ -691,19 +695,27 @@ struct FollowingView: View {
                         .foregroundColor(active ? .white : .shopDark)
                         .padding(.horizontal, 12.5)
                         .frame(height: 33)
-                        .background(active ? Color.shopDark : Color.white)
-                        .clipShape(Capsule())
+                        .background(
+                            ZStack {
+                                Capsule().fill(Color.white)
+                                if active {
+                                    Capsule()
+                                        .fill(Color.shopDark)
+                                        .matchedGeometryEffect(id: "following_mode_pill", in: modeFilterNamespace)
+                                }
+                            }
+                        )
                         .overlay(
                             Capsule()
                                 .stroke(active ? Color.clear : Color.shopBorder, lineWidth: 1)
                         )
                     }
-                    .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.92))
+                    .buttonStyle(ShopCardPressStyle.pill)
                 }
 
                 if hasPreferredSize {
                     Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        ShopHaptics.tap()
                         withAnimation(ShopMotion.pillSlide) {
                             onlyMySize.toggle()
                         }
@@ -768,7 +780,7 @@ struct FollowingView: View {
             .padding(.horizontal, ShopLayout.screenPadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                LazyHStack(spacing: 12) {
                     ForEach(feedBundle.highlights) { prod in
                         let sId = prod.store_id ?? ""
                         let sName = prod.store_name ?? "Partner Store"
@@ -991,7 +1003,7 @@ struct FollowingView: View {
                         .padding(.horizontal, ShopLayout.screenPadding)
                     } else {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 12) {
+                            LazyHStack(spacing: 12) {
                                 ForEach(section.products) { prod in
                                     let matched = prod.toMatchedProduct(storeId: sid, storeName: section.store_name)
                                     FollowingProductCard(
@@ -1397,8 +1409,8 @@ struct FollowingProductCard: View {
     var showStoreEyebrow: Bool = false
     var cardWidth: CGFloat? = 160
 
-    @ObservedObject private var wishlist = WishlistManager.shared
     @ObservedObject private var prefsManager = UserPreferencesManager.shared
+    @Environment(\.shopZoomNamespace) private var zoomNamespace
 
     private var imageHeight: CGFloat {
         cardWidth == nil ? 168 : 152
@@ -1432,7 +1444,12 @@ struct FollowingProductCard: View {
     }
 
     var body: some View {
-        NavigationLink(destination: ProductDetailView(product: matchedProduct)) {
+        let zoomId = "following_\(showStoreEyebrow ? "hl" : "st")_\(product.id)"
+
+        return NavigationLink(destination:
+            ShopLazyView(ProductDetailView(product: matchedProduct))
+                .shopZoomNavigationTransition(sourceID: zoomId, in: zoomNamespace)
+        ) {
             VStack(alignment: .leading, spacing: 5.5) {
                 // Centered Crisp Product Image Box with Standardized Overlays
                 ZStack {
@@ -1539,28 +1556,11 @@ struct FollowingProductCard: View {
 
                         Spacer(minLength: 4)
 
-                        Button(action: {
-                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
-                                wishlist.toggleFavorite(product: matchedProduct)
-                            }
-                        }) {
-                            let isFav = wishlist.isFavorite(matchedProduct.canonical_name)
-                            ZStack {
-                                Circle()
-                                    .fill(Color.white.opacity(0.94))
-                                    .frame(width: 30, height: 30)
-                                    .overlay(Circle().stroke(Color.shopBorder.opacity(0.85), lineWidth: 0.7))
-
-                                Image(systemName: isFav ? "heart.fill" : "heart")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundColor(isFav ? .shopRed : .shopDark)
-                            }
-                        }
-                        .buttonStyle(.plain)
+                        ShopWishlistHeartButton(product: matchedProduct, style: .whiteRing)
                     }
                     .padding(8)
                 }
+                .shopMatchedTransitionSource(id: zoomId, in: zoomNamespace)
 
                 // Optional Store/Brand Eyebrow (used in cross-store highlights)
                 if let eyebrow = eyebrowText {

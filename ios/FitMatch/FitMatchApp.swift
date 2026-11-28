@@ -17,6 +17,10 @@ class AppDelegate: NSObject, UIApplicationDelegate {
 
         NotificationManager.shared.checkAuthorization()
         registerBackgroundTasks()
+        Task { @MainActor in
+            ShopHaptics.prepare()
+            APIService.shared.prewarmDiskCaches()
+        }
         return true
     }
 
@@ -564,7 +568,9 @@ struct FitMatchApp: App {
             #endif
         }
         .onChange(of: scenePhase) { newPhase in
-            if newPhase == .background {
+            if newPhase == .active {
+                ShopHaptics.prepare()
+            } else if newPhase == .background {
                 appDelegate.scheduleAppRefresh()
             }
         }

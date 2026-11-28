@@ -13,14 +13,20 @@ targets:
     sources:
       - path: FitMatch
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: com.lucaberardi06.frontend
-      INFOPLIST_FILE: FitMatch/Info.plist
-      CODE_SIGN_ENTITLEMENTS: FitMatch/FitMatch.entitlements
-      GENERATE_INFOPLIST_FILE: false
-      TARGETED_DEVICE_FAMILY: "1"
-      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
-      DEVELOPMENT_TEAM: 6F8J3B65D7
-      CODE_SIGN_STYLE: Automatic
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lucaberardi06.frontend
+        INFOPLIST_FILE: FitMatch/Info.plist
+        CODE_SIGN_ENTITLEMENTS: FitMatch/FitMatch.entitlements
+        GENERATE_INFOPLIST_FILE: false
+        TARGETED_DEVICE_FAMILY: "1"
+        DEVELOPMENT_TEAM: 6F8J3B65D7
+        CODE_SIGN_STYLE: Automatic
+      configs:
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: "-O"
+          SWIFT_COMPILATION_MODE: wholemodule
 
   FitMatchAdmin:
     type: application
@@ -29,10 +35,16 @@ targets:
     sources:
       - path: FitMatchAdmin
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: com.lucaberardi06.admin
-      INFOPLIST_FILE: FitMatchAdmin/Info.plist
-      GENERATE_INFOPLIST_FILE: false
-      TARGETED_DEVICE_FAMILY: "1"
-      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
-      DEVELOPMENT_TEAM: 6F8J3B65D7
-      CODE_SIGN_STYLE: Automatic
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lucaberardi06.admin
+        INFOPLIST_FILE: FitMatchAdmin/Info.plist
+        GENERATE_INFOPLIST_FILE: false
+        TARGETED_DEVICE_FAMILY: "1"
+        DEVELOPMENT_TEAM: 6F8J3B65D7
+        CODE_SIGN_STYLE: Automatic
+      configs:
+        Debug:
+          SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: "-O"
+          SWIFT_COMPILATION_MODE: wholemodule

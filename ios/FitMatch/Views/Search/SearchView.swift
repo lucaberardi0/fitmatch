@@ -3,7 +3,7 @@ import PhotosUI
 import AVFoundation
 
 struct SearchView: View {
-    @StateObject private var api = APIService.shared
+    private let api = APIService.shared
     @StateObject private var keyboardObserver = KeyboardObserver.shared
     @ObservedObject private var tabVisibility = TabBarVisibilityManager.shared
     @ObservedObject private var tabCoordinator = TabCoordinator.shared
@@ -249,7 +249,7 @@ struct SearchView: View {
             }
             .animation(ShopMotion.tabSwitch, value: hasSearched || !searchResults.isEmpty)
             .navigationDestination(item: $selectedRecentProduct) { prod in
-                ProductDetailView(product: prod, openedFromSearch: true)
+                ShopLazyView(ProductDetailView(product: prod, openedFromSearch: true))
             }
             .sheet(isPresented: $showVisualSearch) {
                 ShopVisualSearchSheet(
@@ -353,15 +353,19 @@ struct SearchView: View {
             .navigationBarTitleDisplayMode(.inline)
             .navigationBarHidden(true)
             .onAppear {
+                consumePendingCoordinatorIntents()
                 if tabCoordinator.selectedTab == 1 && !hasAutoFocused && !hasSearched {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
-                        isSearchFieldFocused = true
-                        hasAutoFocused = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                        if !hasSearched && tabCoordinator.selectedTab == 1 {
+                            isSearchFieldFocused = true
+                            hasAutoFocused = true
+                        }
                     }
                 }
             }
             .onChange(of: tabCoordinator.selectedTab) { newTab in
                 if newTab == 1 {
+                    consumePendingCoordinatorIntents()
                     Task {
                         await recentManager.syncFromDatabase()
                     }
@@ -434,6 +438,30 @@ struct SearchView: View {
                     executeSearch()
                 }
             }
+        }
+    }
+
+    private func consumePendingCoordinatorIntents() {
+        if let quickQuery = tabCoordinator.pendingQuickSearchQuery,
+           !quickQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            tabCoordinator.pendingQuickSearchQuery = nil
+            tabCoordinator.pendingFocusSearch = false
+            hideAllKeyboards()
+            searchText = quickQuery
+            executeSearch(isFollowUp: false, ignorePriorContext: true)
+            return
+        }
+        if tabCoordinator.pendingOpenVisualSearch {
+            tabCoordinator.pendingOpenVisualSearch = false
+            tabCoordinator.pendingFocusSearch = false
+            hideAllKeyboards()
+            showVisualSearch = true
+            return
+        }
+        if tabCoordinator.pendingFocusSearch {
+            tabCoordinator.pendingFocusSearch = false
+            hasAutoFocused = true
+            isSearchFieldFocused = true
         }
     }
 
@@ -580,7 +608,7 @@ struct SearchView: View {
     // MARK: - Section 1: Visti di recente >
     private var recentlyViewedSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            NavigationLink(destination: RecentlyViewedView()) {
+            NavigationLink(destination: ShopLazyView(RecentlyViewedView())) {
                 HStack(spacing: 5) {
                     Text("Visti di recente")
                         .font(.system(size: 19, weight: .bold))
@@ -593,11 +621,11 @@ struct SearchView: View {
                     Spacer()
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.row)
             .padding(.horizontal, ShopLayout.screenPadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ShopLayout.compactSpacing) {
+                LazyHStack(spacing: ShopLayout.compactSpacing) {
                     ForEach(recentManager.recentlyViewedProducts) { prod in
                         RecentlyViewedCard(product: prod) {
                             selectedRecentProduct = prod
@@ -4713,7 +4741,7 @@ struct ShopOfficialProductCard: View {
     }
 
     var body: some View {
-        NavigationLink(destination: ProductDetailView(product: product, openedFromSearch: true)) {
+        NavigationLink(destination: ShopLazyView(ProductDetailView(product: product, openedFromSearch: true))) {
             HStack(alignment: .top, spacing: 14) {
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -4869,37 +4897,16 @@ struct ShopOfficialProductCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(ShopCardPressStyle.row)
     }
 }
 
-// MARK: - Translucent Wishlist Heart Button
+// MARK: - Translucent Wishlist Heart Button (Isolated Leaf)
 struct ShopTranslucentHeartButton: View {
     let product: MatchedProduct
-    @ObservedObject private var wishlist = WishlistManager.shared
-
-    private var isFavorite: Bool {
-        wishlist.isFavorite(product.canonical_name)
-    }
 
     var body: some View {
-        Button(action: {
-            let impact = UIImpactFeedbackGenerator(style: .light)
-            impact.impactOccurred()
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.6)) {
-                wishlist.toggleFavorite(product: product)
-            }
-        }) {
-            Circle()
-                .fill(Color.black.opacity(0.32))
-                .frame(width: 30, height: 30)
-                .overlay(
-                    Image(systemName: isFavorite ? "heart.fill" : "heart")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(isFavorite ? Color(red: 235/255, green: 40/255, blue: 60/255) : .white)
-                )
-        }
-        .buttonStyle(PlainButtonStyle())
+        ShopWishlistHeartButton(product: product, style: .translucentDark)
     }
 }
 

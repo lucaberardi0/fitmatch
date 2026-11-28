@@ -5,11 +5,42 @@ import CryptoKit
 
 // MARK: - Production-Grade Ultra-Fast Two-Tier Image Cache (Memory + Disk + Off-Thread Decoding)
 
+private actor PrefetchLimiter {
+    private let maxConcurrent: Int
+    private var running: Int = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(maxConcurrent: Int = 4) {
+        self.maxConcurrent = maxConcurrent
+    }
+
+    func acquire() async {
+        if running < maxConcurrent {
+            running += 1
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func release() {
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.resume()
+        } else {
+            running = max(0, running - 1)
+        }
+    }
+}
+
 public final class ImageCacheManager {
     public static let shared = ImageCacheManager()
 
     // L1: In-Memory Fast Cache
     private let memoryCache = NSCache<NSString, UIImage>()
+    private let keyCache = NSCache<NSString, NSString>()
+    private let prefetchLimiter = PrefetchLimiter(maxConcurrent: 4)
 
     // L2: Persistent Disk Cache Directory
     private let diskCacheURL: URL
@@ -25,6 +56,7 @@ public final class ImageCacheManager {
         // Configure Memory Cache Limits (160 MB, up to 600 images)
         memoryCache.totalCostLimit = 160 * 1024 * 1024
         memoryCache.countLimit = 600
+        keyCache.countLimit = 2000
 
         // Configure Disk Cache Path
         let fileManager = FileManager.default
@@ -48,6 +80,20 @@ public final class ImageCacheManager {
             name: UIApplication.didReceiveMemoryWarningNotification,
             object: nil
         )
+    }
+
+    private func sizeBucket(for maxPixelSize: CGFloat) -> String {
+        if maxPixelSize <= 360 { return "sm" }
+        if maxPixelSize <= 800 { return "md" }
+        return "lg"
+    }
+
+    private func bucketTargetPixels(for bucket: String, requested: CGFloat) -> CGFloat {
+        switch bucket {
+        case "sm": return min(max(requested, 240), 360)
+        case "md": return max(requested, 520)
+        default: return max(requested, 1200)
+        }
     }
 
     @objc public func clearMemoryCache() {
@@ -100,11 +146,18 @@ public final class ImageCacheManager {
     public func cachedImage(for url: URL?, maxPixelSize: CGFloat = 800) -> UIImage? {
         guard let url = url else { return nil }
         let baseKey = cacheKey(for: url)
-        if maxPixelSize > 1200,
-           let hiRes = memoryCache.object(forKey: "\(baseKey)_hi" as NSString) {
-            return hiRes
+        let bucket = sizeBucket(for: maxPixelSize)
+        if let exact = memoryCache.object(forKey: "\(baseKey)_\(bucket)" as NSString) {
+            return exact
         }
-        return memoryCache.object(forKey: baseKey as NSString)
+        // Fallback to already-decoded higher-resolution buckets in L1 so thumbnails render in 0ms
+        if bucket == "sm" {
+            if let md = memoryCache.object(forKey: "\(baseKey)_md" as NSString) { return md }
+            if let lg = memoryCache.object(forKey: "\(baseKey)_lg" as NSString) { return lg }
+        } else if bucket == "md" {
+            if let lg = memoryCache.object(forKey: "\(baseKey)_lg" as NSString) { return lg }
+        }
+        return nil
     }
 
     // MARK: - Asynchronous Load (Memory -> Disk -> Network with Background Decompression)
@@ -112,11 +165,12 @@ public final class ImageCacheManager {
     public func loadImage(for url: URL?, maxPixelSize: CGFloat = 800) async -> UIImage? {
         guard let url = url else { return nil }
         let baseKey = cacheKey(for: url)
-        let memKey = maxPixelSize > 1200 ? "\(baseKey)_hi" : baseKey
+        let bucket = sizeBucket(for: maxPixelSize)
+        let memKey = "\(baseKey)_\(bucket)"
         let keyNs = memKey as NSString
 
-        // 1. Check L1 Memory Cache
-        if let memoryHit = memoryCache.object(forKey: keyNs) {
+        // 1. Check L1 Memory Cache (including higher-res buckets)
+        if let memoryHit = cachedImage(for: url, maxPixelSize: maxPixelSize) {
             return memoryHit
         }
 
@@ -127,14 +181,16 @@ public final class ImageCacheManager {
             return await existingTask.value
         }
 
-        // 3. Create Fetch & Decode Task
-        let task = Task<UIImage?, Never>(priority: .userInitiated) { [weak self] in
+        let targetPixels = bucketTargetPixels(for: bucket, requested: maxPixelSize)
+        let diskPath = self.diskCacheURL.appendingPathComponent(baseKey)
+
+        // 3. Create Off-Main-Actor Fetch & Decode Task
+        let task = Task.detached(priority: .userInitiated) { [weak self] () -> UIImage? in
             guard let self = self else { return nil }
 
             // Check L2 Disk Cache (stores raw untouched image bytes so high-res zoom decodes locally)
-            let diskPath = self.diskCacheURL.appendingPathComponent(baseKey)
             if let data = try? Data(contentsOf: diskPath),
-               let image = self.decodeAndDecompress(data: data, maxPixelSize: maxPixelSize) {
+               let image = self.decodeAndDecompress(data: data, maxPixelSize: targetPixels) {
                 let cost = Int(image.size.width * image.size.height * 4)
                 self.memoryCache.setObject(image, forKey: keyNs, cost: cost)
                 return image
@@ -150,8 +206,8 @@ public final class ImageCacheManager {
                     return nil
                 }
 
-                // Off-Thread Decode and Thumbnail Generation (Zero Main-Thread Hitching!)
-                guard let decodedImage = self.decodeAndDecompress(data: data, maxPixelSize: maxPixelSize) else {
+                // Off-Thread Decode, Thumbnail Generation & GPU Preparation (Zero Main-Thread Hitching!)
+                guard let decodedImage = self.decodeAndDecompress(data: data, maxPixelSize: targetPixels) else {
                     return nil
                 }
 
@@ -182,43 +238,60 @@ public final class ImageCacheManager {
         return result
     }
 
-    // MARK: - Proactive Batch Prefetching
+    // MARK: - Proactive Batch Prefetching (Concurrency-Bounded)
 
     public func prefetch(urls: [URL?], maxPixelSize: CGFloat = 800) {
-        for url in urls.compactMap({ $0 }) {
+        let validUrls = urls.compactMap { $0 }
+        guard !validUrls.isEmpty else { return }
+        for url in validUrls {
             if cachedImage(for: url, maxPixelSize: maxPixelSize) == nil {
-                Task(priority: .utility) {
+                Task.detached(priority: .utility) { [weak self] in
+                    guard let self = self else { return }
+                    await self.prefetchLimiter.acquire()
+                    defer {
+                        Task { await self.prefetchLimiter.release() }
+                    }
                     _ = await self.loadImage(for: url, maxPixelSize: maxPixelSize)
                 }
             }
         }
     }
 
-    // MARK: - Off-Thread Decompression & Downsampling Helper
+    // MARK: - Off-Thread Decompression, Downsampling & GPU Upload Helper
 
     private func decodeAndDecompress(data: Data, maxPixelSize: CGFloat) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
-            return UIImage(data: data)
+            guard let fallback = UIImage(data: data) else { return nil }
+            return fallback.preparingForDisplay() ?? fallback
         }
 
         let options: [CFString: Any] = [
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
         ]
 
         if let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
-            return UIImage(cgImage: cgThumb)
+            let uiImage = UIImage(cgImage: cgThumb)
+            return uiImage.preparingForDisplay() ?? uiImage
         }
 
-        return UIImage(data: data)
+        guard let fallback = UIImage(data: data) else { return nil }
+        return fallback.preparingForDisplay() ?? fallback
     }
 
-    // MARK: - Safe Deterministic Cache Key (SHA256)
+    // MARK: - Safe Deterministic Cache Key (SHA256 + L1 Key Memoization)
 
     private func cacheKey(for url: URL) -> String {
+        let raw = url.absoluteString as NSString
+        if let memoized = keyCache.object(forKey: raw) {
+            return memoized as String
+        }
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
-        return digest.map { String(format: "%02x", $0) }.joined()
+        let hashed = digest.map { String(format: "%02x", $0) }.joined()
+        keyCache.setObject(hashed as NSString, forKey: raw)
+        return hashed
     }
 }
 
@@ -256,7 +329,7 @@ public struct ShopAsyncImage<Content: View, Placeholder: View>: View {
         ZStack {
             if let image = uiImage {
                 content(Image(uiImage: image))
-                    .transition(.opacity.combined(with: .scale(scale: 0.985)))
+                    .transition(.opacity)
             } else if hasFailed {
                 placeholder()
                     .transition(.opacity)
@@ -265,7 +338,6 @@ public struct ShopAsyncImage<Content: View, Placeholder: View>: View {
                     .transition(.opacity)
             }
         }
-        .animation(ShopMotion.imageFade, value: loadedURL?.absoluteString ?? (hasFailed ? "failed" : "loading"))
         .task(id: url) {
             guard let url = url else {
                 uiImage = nil
@@ -276,11 +348,9 @@ public struct ShopAsyncImage<Content: View, Placeholder: View>: View {
             if loadedURL == url, uiImage != nil { return }
 
             if let cached = ImageCacheManager.shared.cachedImage(for: url, maxPixelSize: maxPixelSize) {
-                withAnimation(ShopMotion.imageFade) {
-                    self.uiImage = cached
-                    self.loadedURL = url
-                    self.hasFailed = false
-                }
+                self.uiImage = cached
+                self.loadedURL = url
+                self.hasFailed = false
                 return
             }
 
@@ -293,7 +363,7 @@ public struct ShopAsyncImage<Content: View, Placeholder: View>: View {
                 }
             } else {
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.18)) {
+                withAnimation(.easeOut(duration: 0.16)) {
                     self.hasFailed = true
                 }
             }
@@ -330,22 +400,8 @@ public struct ShopCachedAsyncImage<Content: View>: View {
         }
     }
 
-    private var animationKey: String {
-        switch phase {
-        case .success:
-            return "success-\(loadedURL?.absoluteString ?? "")"
-        case .failure:
-            return "failure-\(url?.absoluteString ?? "")"
-        case .empty:
-            return "empty-\(url?.absoluteString ?? "")"
-        @unknown default:
-            return "unknown"
-        }
-    }
-
     public var body: some View {
         content(phase)
-            .animation(ShopMotion.imageFade, value: animationKey)
             .task(id: url) {
                 guard let url = url else {
                     phase = .empty
@@ -354,12 +410,10 @@ public struct ShopCachedAsyncImage<Content: View>: View {
                 }
                 if loadedURL == url, case .success = phase { return }
 
-                // Instant L1 check on URL updates (e.g. reused views or variant switches)
+                // Instant 0ms L1 check on URL updates (e.g. reused views or variant switches)
                 if let cached = ImageCacheManager.shared.cachedImage(for: url, maxPixelSize: maxPixelSize) {
-                    withAnimation(ShopMotion.imageFade) {
-                        self.phase = .success(Image(uiImage: cached))
-                        self.loadedURL = url
-                    }
+                    self.phase = .success(Image(uiImage: cached))
+                    self.loadedURL = url
                     return
                 }
 
@@ -375,7 +429,7 @@ public struct ShopCachedAsyncImage<Content: View>: View {
                     }
                 } else {
                     guard !Task.isCancelled else { return }
-                    withAnimation(.easeOut(duration: 0.18)) {
+                    withAnimation(.easeOut(duration: 0.16)) {
                         self.phase = .failure(URLError(.cannotDecodeContentData))
                         self.loadedURL = url
                     }

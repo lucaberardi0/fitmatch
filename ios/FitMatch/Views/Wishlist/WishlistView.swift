@@ -36,12 +36,19 @@ enum WishlistQuickFilter: String, CaseIterable, Identifiable {
 struct WishlistView: View {
     @Binding var selectedTab: Int
     var embedded: Bool = false
+    var isActiveTab: Bool = true
     var onSelectPerTe: (() -> Void)? = nil
 
     @ObservedObject private var wishlist = WishlistManager.shared
     @ObservedObject private var notifManager = NotificationManager.shared
     @ObservedObject private var prefsManager = UserPreferencesManager.shared
     @ObservedObject private var supabase = SupabaseManager.shared
+    @Environment(\.shopZoomNamespace) private var envZoomNamespace
+    @Namespace private var localZoomNamespace
+
+    private var activeZoomNamespace: Namespace.ID {
+        envZoomNamespace ?? localZoomNamespace
+    }
 
     @State private var searchText: String = ""
     @State private var selectedCollectionFilter: String = "Tutti"
@@ -68,8 +75,9 @@ struct WishlistView: View {
     @State private var undoAction: (() -> Void)? = nil
     @State private var toastDismissTask: Task<Void, Never>? = nil
 
-    init(selectedTab: Binding<Int>? = nil, embedded: Bool = false, onSelectPerTe: (() -> Void)? = nil) {
+    init(selectedTab: Binding<Int>? = nil, embedded: Bool = false, isActiveTab: Bool = true, onSelectPerTe: (() -> Void)? = nil) {
         self.embedded = embedded
+        self.isActiveTab = isActiveTab
         self.onSelectPerTe = onSelectPerTe
         if let tab = selectedTab {
             self._selectedTab = tab
@@ -191,15 +199,19 @@ struct WishlistView: View {
         }
         .sheet(isPresented: $showingAccountSheet) {
             AccountView()
+                .shopSheetStyle()
         }
         .sheet(isPresented: $showingNotificationsSheet) {
             NotificationsView()
+                .shopSheetStyle()
         }
         .sheet(item: $itemToMoveInCollection) { item in
             MoveToCollectionSheet(item: item)
+                .shopSheetStyle()
         }
         .sheet(item: $itemForPriceAlert) { item in
             PriceAlertSheet(product: item.toMatchedProduct(), existingWishlistItem: item)
+                .shopSheetStyle()
         }
         .sheet(isPresented: $showingCreateCollectionSheet) {
             CreateCollectionSheet(
@@ -219,12 +231,14 @@ struct WishlistView: View {
                     }
                 }
             )
+            .shopSheetStyle()
         }
         .sheet(isPresented: $showingAddToCollectionSheet) {
             AddToCollectionSheet(
                 collectionName: collectionForAddSheet,
                 isPresented: $showingAddToCollectionSheet
             )
+            .shopSheetStyle()
         }
         .alert("Rinomina collezione", isPresented: $showingRenameAlert) {
             TextField("Nuovo nome", text: $newNameForRename)
@@ -332,8 +346,13 @@ struct WishlistView: View {
                 await wishlist.syncWithDatabase(force: true)
             }
             .onReceive(TabCoordinator.shared.$scrollToTopEvent) { event in
-                guard let event, event.tab == 2 else { return }
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                guard let event else { return }
+                if embedded {
+                    guard event.tab == 0, isActiveTab else { return }
+                } else {
+                    guard event.tab == 2 else { return }
+                }
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                     scrollProxy.scrollTo("wishlist_top", anchor: .top)
                 }
             }
@@ -856,6 +875,7 @@ struct WishlistView: View {
                 ShopSavedProductCard(
                     item: item,
                     activeCollectionFilter: selectedCollectionFilter,
+                    zoomNamespace: activeZoomNamespace,
                     onRemove: {
                         performRemoveItem(item)
                     },
@@ -973,7 +993,7 @@ struct WishlistView: View {
     private var headerBar: some View {
         HStack(spacing: 12) {
             Button(action: {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                ShopHaptics.tap()
                 showingAccountSheet = true
             }) {
                 ZStack {
@@ -986,7 +1006,7 @@ struct WishlistView: View {
                         .foregroundColor(.white)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.icon)
             .accessibilityLabel("Account")
 
             if wishlist.items.isEmpty {
@@ -999,7 +1019,7 @@ struct WishlistView: View {
             }
 
             Button(action: {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                ShopHaptics.tap()
                 showingNotificationsSheet = true
             }) {
                 ZStack(alignment: .topTrailing) {
@@ -1020,6 +1040,7 @@ struct WishlistView: View {
                         Text("\(min(notifManager.unreadCount, 99))")
                             .font(.system(size: 10, weight: .bold, design: .rounded))
                             .foregroundColor(.white)
+                            .contentTransition(.numericText())
                             .padding(.horizontal, 4.5)
                             .padding(.vertical, 2)
                             .background(Color.shopRed)
@@ -1028,7 +1049,7 @@ struct WishlistView: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.icon)
             .accessibilityLabel("Notifiche")
         }
     }
@@ -1289,6 +1310,7 @@ struct ShopCreateCollectionCard: View {
 struct ShopSavedProductCard: View {
     let item: WishlistItem
     let activeCollectionFilter: String
+    var zoomNamespace: Namespace.ID? = nil
     let onRemove: () -> Void
     let onOpenPriceAlert: () -> Void
     var onManageCollections: (() -> Void)? = nil
@@ -1569,10 +1591,16 @@ struct ShopSavedProductCard: View {
     }
 
     var body: some View {
-        NavigationLink(destination: ProductDetailView(product: item.toMatchedProduct(), initialSize: item.selectedSize)) {
+        let zoomId = "wishlist_\(item.id)"
+
+        return NavigationLink(destination:
+            ShopLazyView(ProductDetailView(product: item.toMatchedProduct(), initialSize: item.selectedSize))
+                .shopZoomNavigationTransition(sourceID: zoomId, in: zoomNamespace)
+        ) {
             cardContent
+                .shopMatchedTransitionSource(id: zoomId, in: zoomNamespace)
         }
-        .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.94))
+        .buttonStyle(ShopCardPressStyle.card)
         .contextMenu {
             Button(action: onOpenPriceAlert) {
                 Label(

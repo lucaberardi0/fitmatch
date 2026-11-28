@@ -6,13 +6,20 @@ import Combine
 class WishlistManager: ObservableObject {
     static let shared = WishlistManager()
 
-    @Published var items: [WishlistItem] = []
+    @Published var items: [WishlistItem] = [] {
+        didSet {
+            favoriteNamesLowercased = Set(items.map { $0.canonical_name.lowercased() })
+        }
+    }
     @Published var collections: [WishlistCollection] = []
     @Published var selectedCollection: String = "Tutti"
     @Published var isCheckingPrices: Bool = false
     @Published var isSyncingDatabase: Bool = false
     @Published var lastLiveSyncDate: Date? = nil
     @Published var lastCheckMessage: String? = nil
+
+    private var favoriteNamesLowercased: Set<String> = []
+    private let ioQueue = DispatchQueue(label: "com.fitmatch.wishlist.io", qos: .utility)
 
     private let saveFileName = "fitmatch_wishlist.json"
     private let collectionsFileName = "fitmatch_user_collections.json"
@@ -188,22 +195,23 @@ class WishlistManager: ObservableObject {
     }
 
     func saveCollections() {
-        do {
-            var seen = Set<String>()
-            var unique: [WishlistCollection] = []
-            for col in collections {
-                let clean = col.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !clean.isEmpty, clean.lowercased() != "tutti" else { continue }
-                if seen.insert(clean.lowercased()).inserted {
-                    unique.append(WishlistCollection(name: clean, item_count: col.item_count))
-                }
+        var seen = Set<String>()
+        var unique: [WishlistCollection] = []
+        for col in collections {
+            let clean = col.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty, clean.lowercased() != "tutti" else { continue }
+            if seen.insert(clean.lowercased()).inserted {
+                unique.append(WishlistCollection(name: clean, item_count: col.item_count))
             }
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted]
-            let data = try encoder.encode(unique)
-            try data.write(to: collectionsFileURL, options: [.atomicWrite, .completeFileProtection])
-        } catch {
-            print("Errore salvataggio collezioni: \(error)")
+        }
+        let targetURL = collectionsFileURL
+        ioQueue.async {
+            do {
+                let data = try JSONEncoder().encode(unique)
+                try data.write(to: targetURL, options: [.atomicWrite, .completeFileProtection])
+            } catch {
+                print("Errore salvataggio collezioni: \(error)")
+            }
         }
     }
 
@@ -229,21 +237,24 @@ class WishlistManager: ObservableObject {
     }
 
     func saveItems() {
-        do {
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted]
-            let data = try encoder.encode(items)
-            try data.write(to: fileURL, options: [.atomicWrite, .completeFileProtection])
-        } catch {
-            print("Errore salvataggio wishlist: \(error)")
+        let snapshot = items
+        let targetURL = fileURL
+        ioQueue.async {
+            do {
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                let data = try encoder.encode(snapshot)
+                try data.write(to: targetURL, options: [.atomicWrite, .completeFileProtection])
+            } catch {
+                print("Errore salvataggio wishlist: \(error)")
+            }
         }
     }
 
     // MARK: - Queries & Live Summary Stats
 
     func isFavorite(_ canonicalName: String) -> Bool {
-        items.contains { $0.canonical_name.caseInsensitiveCompare(canonicalName) == .orderedSame }
+        favoriteNamesLowercased.contains(canonicalName.lowercased())
     }
 
     func getItem(_ canonicalName: String) -> WishlistItem? {
@@ -275,11 +286,11 @@ class WishlistManager: ObservableObject {
     }
 
     func toggleFavorite(product: MatchedProduct, selectedSize: String? = nil, targetPrice: Double? = nil) {
-        ShopHaptics.impact(.medium)
-
         if isFavorite(product.canonical_name) {
+            ShopHaptics.impact(.soft, intensity: 0.7)
             removeFromWishlist(product.canonical_name)
         } else {
+            ShopHaptics.confirm()
             addToWishlist(product: product, selectedSize: selectedSize, targetPrice: targetPrice)
         }
     }
@@ -394,8 +405,7 @@ class WishlistManager: ObservableObject {
 
     /// Restores a previously removed item (used by Undo toast in WishlistView).
     func restoreItem(_ item: WishlistItem, at index: Int? = nil) {
-        let gen = UIImpactFeedbackGenerator(style: .light)
-        gen.impactOccurred()
+        ShopHaptics.tap()
 
         mutationGeneration += 1
         items.removeAll { $0.canonical_name.caseInsensitiveCompare(item.canonical_name) == .orderedSame }
@@ -411,9 +421,6 @@ class WishlistManager: ObservableObject {
 
     @discardableResult
     func removeFromWishlist(_ canonicalName: String) -> (item: WishlistItem, index: Int)? {
-        let gen = UIImpactFeedbackGenerator(style: .light)
-        gen.impactOccurred()
-
         guard let idx = items.firstIndex(where: { $0.canonical_name.caseInsensitiveCompare(canonicalName) == .orderedSame }) else {
             return nil
         }
@@ -480,7 +487,7 @@ class WishlistManager: ObservableObject {
             return
         }
 
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        ShopHaptics.tap()
         mutationGeneration += 1
 
         var cols = items[index].collectionNames
@@ -528,7 +535,7 @@ class WishlistManager: ObservableObject {
               let index = items.firstIndex(where: { $0.canonical_name.caseInsensitiveCompare(canonicalName) == .orderedSame }) else {
             return
         }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        ShopHaptics.tap()
         mutationGeneration += 1
         items[index].collectionNames.removeAll { $0.caseInsensitiveCompare(cleanCol) == .orderedSame }
         saveItems()

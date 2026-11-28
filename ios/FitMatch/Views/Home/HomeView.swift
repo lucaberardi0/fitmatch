@@ -24,23 +24,30 @@ private enum HomeStoreCardStyle {
     case white
 }
 
+private struct HomeFeedLayout {
+    var firstBatch: [StoreShowcase] = []
+    var secondBatch: [StoreShowcase] = []
+    var remainingBatch: [StoreShowcase] = []
+    var cardStyles: [HomeStoreCardStyle] = []
+    var hasMoreStores: Bool = false
+    var totalRankedCount: Int = 0
+}
+
 struct HomeView: View {
     @Binding var selectedTab: Int
     var initialSubTab: HomeSubTab = .perTe
     @State private var activeSubTab: HomeSubTab
+    @State private var mountedSubTabs: Set<HomeSubTab>
 
     init(selectedTab: Binding<Int>, initialSubTab: HomeSubTab = .perTe) {
         self._selectedTab = selectedTab
         self.initialSubTab = initialSubTab
         self._activeSubTab = State(initialValue: initialSubTab)
+        self._mountedSubTabs = State(initialValue: [initialSubTab])
 
         let cached = APIService.shared.cachedHomeShowcases() ?? []
         self._showcases = State(initialValue: cached)
         self._isLoading = State(initialValue: cached.isEmpty)
-        if !cached.isEmpty {
-            let initialRanked = Self.computeRankedShowcases(from: cached)
-            self._rankedShowcases = State(initialValue: initialRanked)
-        }
 
         let prefs = UserPreferencesManager.shared.preferences
         let hidden = Array(FollowedStoresManager.shared.hiddenStoreIds)
@@ -53,18 +60,27 @@ struct HomeView: View {
         )
         let cachedHL = APIService.shared.cachedHomeHighlights(for: hlKey) ?? .empty
         self._highlights = State(initialValue: cachedHL)
+
+        if !cached.isEmpty {
+            let initialRanked = Self.computeRankedShowcases(from: cached)
+            self._rankedShowcases = State(initialValue: initialRanked)
+            self._feedLayout = State(initialValue: Self.buildFeedLayout(
+                ranked: initialRanked,
+                highlights: cachedHL,
+                visibleCount: 8
+            ))
+        } else {
+            self._feedLayout = State(initialValue: HomeFeedLayout())
+        }
     }
 
-    @StateObject private var api = APIService.shared
-    @ObservedObject private var wishlist = WishlistManager.shared
+    private let api = APIService.shared
     @ObservedObject private var followedManager = FollowedStoresManager.shared
-    @ObservedObject private var recentManager = RecentActivityManager.shared
-    @ObservedObject private var notifManager = NotificationManager.shared
     @ObservedObject private var prefsManager = UserPreferencesManager.shared
-    @ObservedObject private var supabase = SupabaseManager.shared
 
     @State private var showcases: [StoreShowcase] = []
     @State private var rankedShowcases: [StoreShowcase] = []
+    @State private var feedLayout: HomeFeedLayout
     @State private var highlights: HomeHighlightsBundle = .empty
     @State private var isLoading = true
     @State private var loadError: String? = nil
@@ -78,8 +94,8 @@ struct HomeView: View {
     @State private var toastMessage: String? = nil
     @State private var hiddenStoreIdToUndo: String? = nil
     @State private var navigatingStore: StoreShowcase? = nil
-    @State private var subTabDirection: Int = 1
     @Namespace private var subTabNamespace
+    @Namespace private var productZoomNamespace
 
     private static let italianCountFormatter: NumberFormatter = {
         let f = NumberFormatter()
@@ -87,17 +103,6 @@ struct HomeView: View {
         f.locale = Locale(identifier: "it_IT")
         return f
     }()
-
-    private var userInitial: String {
-        let trimmed = prefsManager.preferences.userName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let first = trimmed.first, !trimmed.isEmpty, trimmed.lowercased() != "ospite" {
-            return String(first).uppercased()
-        }
-        if let emailFirst = supabase.currentUserEmail?.first {
-            return String(emailFirst).uppercased()
-        }
-        return "F"
-    }
 
     private var highlightsCacheKey: String {
         let p = prefsManager.preferences
@@ -127,63 +132,60 @@ struct HomeView: View {
                         subNavigationPills
                             .padding(.bottom, ShopLayout.compactSpacing)
 
-                        // MARK: - 3. Content Area based on Active Sub-Tab
+                        // MARK: - 3. Kept-Alive Sub-Tabs for 0ms Switching
                         ZStack {
-                            switch activeSubTab {
-                            case .perTe:
-                                perTeContent
-                                    .transition(
-                                        .asymmetric(
-                                            insertion: .move(edge: subTabDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
-                                            removal: .move(edge: subTabDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
-                                        )
-                                    )
-                            case .offerte:
-                                DealsView(embedded: true, onSelectPerTe: {
-                                    subTabDirection = -1
+                            perTeContent
+                                .opacity(activeSubTab == .perTe ? 1 : 0)
+                                .offset(x: activeSubTab == .perTe ? 0 : -14)
+                                .allowsHitTesting(activeSubTab == .perTe)
+                                .accessibilityHidden(activeSubTab != .perTe)
+
+                            if mountedSubTabs.contains(.offerte) {
+                                DealsView(embedded: true, isActiveTab: activeSubTab == .offerte, onSelectPerTe: {
                                     withAnimation(ShopMotion.pillSlide) {
                                         activeSubTab = .perTe
                                     }
                                 })
-                                .transition(
-                                    .asymmetric(
-                                        insertion: .move(edge: subTabDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
-                                        removal: .move(edge: subTabDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
-                                    )
-                                )
-                            case .seguiGia:
-                                FollowingView(onGoShopping: {
-                                    subTabDirection = -1
+                                .opacity(activeSubTab == .offerte ? 1 : 0)
+                                .offset(x: activeSubTab == .offerte ? 0 : (activeSubTab.rawValue > HomeSubTab.offerte.rawValue ? -14 : 14))
+                                .allowsHitTesting(activeSubTab == .offerte)
+                                .accessibilityHidden(activeSubTab != .offerte)
+                            }
+
+                            if mountedSubTabs.contains(.seguiGia) {
+                                FollowingView(isActiveTab: activeSubTab == .seguiGia, onGoShopping: {
                                     withAnimation(ShopMotion.pillSlide) {
                                         activeSubTab = .perTe
                                     }
                                 })
-                                .transition(
-                                    .asymmetric(
-                                        insertion: .move(edge: subTabDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
-                                        removal: .move(edge: subTabDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
-                                    )
-                                )
-                            case .salvati:
-                                WishlistView(selectedTab: $selectedTab, embedded: true, onSelectPerTe: {
-                                    subTabDirection = -1
+                                .opacity(activeSubTab == .seguiGia ? 1 : 0)
+                                .offset(x: activeSubTab == .seguiGia ? 0 : (activeSubTab.rawValue > HomeSubTab.seguiGia.rawValue ? -14 : 14))
+                                .allowsHitTesting(activeSubTab == .seguiGia)
+                                .accessibilityHidden(activeSubTab != .seguiGia)
+                            }
+
+                            if mountedSubTabs.contains(.salvati) {
+                                WishlistView(selectedTab: $selectedTab, embedded: true, isActiveTab: activeSubTab == .salvati, onSelectPerTe: {
                                     withAnimation(ShopMotion.pillSlide) {
                                         activeSubTab = .perTe
                                     }
                                 })
-                                .transition(
-                                    .asymmetric(
-                                        insertion: .move(edge: subTabDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
-                                        removal: .move(edge: subTabDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
-                                    )
-                                )
+                                .opacity(activeSubTab == .salvati ? 1 : 0)
+                                .offset(x: activeSubTab == .salvati ? 0 : 14)
+                                .allowsHitTesting(activeSubTab == .salvati)
+                                .accessibilityHidden(activeSubTab != .salvati)
                             }
                         }
                         .animation(ShopMotion.pillSlide, value: activeSubTab)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onChange(of: activeSubTab) { _, next in
+                            if !mountedSubTabs.contains(next) {
+                                mountedSubTabs.insert(next)
+                            }
+                        }
                     }
                 }
-                .animation(.easeOut(duration: 0.28), value: isLoading)
+                .animation(.easeOut(duration: 0.24), value: isLoading)
                 .background(Color.shopSurface.ignoresSafeArea())
 
                 // MARK: - Floating Toast Notification
@@ -203,7 +205,7 @@ struct HomeView: View {
                         if let undoId = hiddenStoreIdToUndo {
                             Button(action: {
                                 followedManager.unhideStore(storeId: undoId)
-                                withAnimation {
+                                withAnimation(ShopMotion.stickyChrome) {
                                     hiddenStoreIdToUndo = nil
                                     toastMessage = nil
                                 }
@@ -214,7 +216,7 @@ struct HomeView: View {
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(ShopCardPressStyle.pill)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -227,15 +229,18 @@ struct HomeView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+            .environment(\.shopZoomNamespace, productZoomNamespace)
             .navigationBarHidden(true)
             .navigationDestination(item: $navigatingStore) { sc in
-                StoreDetailView(storeId: sc.store_id, initialStoreName: sc.store_name)
+                ShopLazyView(StoreDetailView(storeId: sc.store_id, initialStoreName: sc.store_name))
             }
             .sheet(isPresented: $showingAccountSheet) {
                 AccountView()
+                    .shopSheetStyle()
             }
             .sheet(isPresented: $showingNotificationsSheet) {
                 NotificationsView()
+                    .shopSheetStyle()
             }
             .alert("Segnala Negozio", isPresented: $showingReportAlert, presenting: reportingStore) { store in
                 Button("Invia Segnalazione", role: .destructive) {
@@ -270,7 +275,7 @@ struct HomeView: View {
                 _ = await (showcasesTask, highlightsTask)
 
                 try? await Task.sleep(nanoseconds: 800_000_000)
-                await notifManager.checkIntelligentNotifications()
+                await NotificationManager.shared.checkIntelligentNotifications()
             }
             .onChange(of: personalizationSignature) { _ in
                 recomputeRankedShowcases()
@@ -287,23 +292,11 @@ struct HomeView: View {
 
     private var topHeaderBar: some View {
         HStack(spacing: 12) {
-            // Dynamic User Avatar
-            Button(action: {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            // Dynamic User Avatar (isolated leaf observer)
+            HomeUserAvatarButton {
+                ShopHaptics.tap()
                 showingAccountSheet = true
-            }) {
-                ZStack {
-                    Circle()
-                        .fill(Color(red: 196/255, green: 181/255, blue: 253/255))
-                        .frame(width: 42, height: 42)
-
-                    Text(userInitial)
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Account")
 
             // Search Bar Capsule (Balanced left search prompt + concentric right camera button)
             HStack(spacing: 6) {
@@ -326,10 +319,10 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ShopCardPressStyle.row)
 
                 Button(action: {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    ShopHaptics.tap()
                     TabCoordinator.shared.openVisualSearch(fromSource: "home_camera")
                 }) {
                     Image(systemName: "camera")
@@ -339,7 +332,7 @@ struct HomeView: View {
                         .background(Color.black.opacity(0.045))
                         .clipShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ShopCardPressStyle.icon)
                 .padding(.trailing, 6)
                 .accessibilityLabel("Ricerca visiva")
             }
@@ -352,39 +345,11 @@ struct HomeView: View {
             )
             .shadow(color: Color.black.opacity(0.06), radius: 8, x: 0, y: 2)
 
-            // Bell Notifications Button
-            Button(action: {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            // Bell Notifications Button (isolated leaf observer)
+            HomeNotificationBellButton {
+                ShopHaptics.tap()
                 showingNotificationsSheet = true
-            }) {
-                ZStack(alignment: .topTrailing) {
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 42, height: 42)
-                        .overlay(
-                            Circle()
-                                .stroke(Color.shopBorder, lineWidth: 1)
-                        )
-
-                    Image(systemName: "bell.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Color(red: 25/255, green: 25/255, blue: 30/255))
-                        .frame(width: 42, height: 42)
-
-                    if notifManager.unreadCount > 0 {
-                        Text("\(min(notifManager.unreadCount, 99))")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 4.5)
-                            .padding(.vertical, 2)
-                            .background(Color(red: 228/255, green: 42/255, blue: 38/255))
-                            .clipShape(Capsule())
-                            .offset(x: 2, y: -2)
-                    }
-                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Notifiche")
         }
     }
 
@@ -398,15 +363,13 @@ struct HomeView: View {
                         let isSelected = activeSubTab == tab
 
                         Button(action: {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            ShopHaptics.tap()
                             if tab == .salvati {
-                                withAnimation(ShopMotion.tabSwitch) {
-                                    selectedTab = 2
-                                }
+                                TabCoordinator.shared.selectTab(2, focusSearch: false, fromSource: "home_pill", haptic: false)
                             } else if activeSubTab == tab {
                                 TabCoordinator.shared.triggerScrollToTop(for: 0)
                             } else {
-                                subTabDirection = tab.rawValue >= activeSubTab.rawValue ? 1 : -1
+                                mountedSubTabs.insert(tab)
                                 withAnimation(ShopMotion.pillSlide) {
                                     activeSubTab = tab
                                     scrollProxy.scrollTo(tab.id, anchor: .center)
@@ -424,24 +387,15 @@ struct HomeView: View {
                                     .font(.system(size: 13.5, weight: isSelected ? .bold : .semibold, design: .rounded))
                                     .foregroundColor(isSelected ? Color(red: 18/255, green: 18/255, blue: 24/255) : Color(red: 95/255, green: 98/255, blue: 110/255))
 
-                                if tab == .salvati && wishlist.items.count > 0 {
-                                    Text("\(wishlist.items.count)")
-                                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                        .foregroundColor(isSelected ? .white : Color(red: 95/255, green: 98/255, blue: 110/255))
-                                        .padding(.horizontal, 5.5)
-                                        .padding(.vertical, 1.5)
-                                        .background(
-                                            isSelected ?
-                                                Color.shopPurple :
-                                                Color.black.opacity(0.08)
-                                        )
-                                        .clipShape(Capsule())
+                                if tab == .salvati {
+                                    HomeSalvatiPillCountBadge(isSelected: isSelected)
                                 }
 
                                 if tab == .seguiGia && followedManager.followedStores.count > 0 {
                                     Text("\(followedManager.followedStores.count)")
                                         .font(.system(size: 10.5, weight: .bold, design: .rounded))
                                         .foregroundColor(isSelected ? .white : Color(red: 95/255, green: 98/255, blue: 110/255))
+                                        .contentTransition(.numericText())
                                         .padding(.horizontal, 5.5)
                                         .padding(.vertical, 1.5)
                                         .background(
@@ -478,7 +432,7 @@ struct HomeView: View {
                             )
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.92))
+                        .buttonStyle(ShopCardPressStyle.pill)
                         .id(tab.id)
                     }
                 }
@@ -494,7 +448,7 @@ struct HomeView: View {
         let hidden = followedManager.hiddenStoreIds.sorted().joined(separator: ",")
         let sports = prefsManager.preferences.selectedSports.joined(separator: ",")
         let brands = prefsManager.preferences.favoriteBrands.joined(separator: ",")
-        return "\(showcases.count)|\(prefsManager.preferences.preferredShoeSize)|\(prefsManager.preferences.preferredApparelSize)|\(sports)|\(brands)|\(followed)|\(hidden)|\(recentManager.activities.count)|\(wishlist.items.count)"
+        return "\(showcases.count)|\(prefsManager.preferences.preferredShoeSize)|\(prefsManager.preferences.preferredApparelSize)|\(sports)|\(brands)|\(followed)|\(hidden)"
     }
 
     private static func computeRankedShowcases(from source: [StoreShowcase]) -> [StoreShowcase] {
@@ -513,24 +467,18 @@ struct HomeView: View {
         )
     }
 
-    private func recomputeRankedShowcases() {
-        rankedShowcases = Self.computeRankedShowcases(from: showcases)
-    }
-
-    private var hasPersonalHistory: Bool {
-        !previewRecentProducts.isEmpty || !wishlist.items.isEmpty
-    }
-
-    private var perTeContent: some View {
-        let currentShowcases = rankedShowcases.isEmpty && !showcases.isEmpty
-            ? Self.computeRankedShowcases(from: showcases)
-            : rankedShowcases
-        let visibleShowcases = Array(currentShowcases.prefix(visibleStoresCount))
-        let hasMoreStores = visibleShowcases.count < currentShowcases.count
-        let cardStyles = computeBalancedCardStyles(for: visibleShowcases)
+    private static func buildFeedLayout(
+        ranked: [StoreShowcase],
+        highlights: HomeHighlightsBundle,
+        visibleCount: Int
+    ) -> HomeFeedLayout {
+        let visibleShowcases = Array(ranked.prefix(visibleCount))
+        let hasMore = visibleShowcases.count < ranked.count
+        let styles = computeBalancedCardStyles(for: visibleShowcases)
 
         let topHighlightProductIds = Set(highlights.personalizedDeals.prefix(4).compactMap { $0.product_id?.lowercased() })
         let topHighlightOfferIds = Set(highlights.personalizedDeals.prefix(4).map { $0.id })
+
         let firstBatch = Array(visibleShowcases.prefix(2)).map { sc -> StoreShowcase in
             guard !topHighlightOfferIds.isEmpty else { return sc }
             let fresh = sc.products.filter { prod in
@@ -559,16 +507,52 @@ struct HomeView: View {
         let secondBatch = visibleShowcases.count > 2 ? Array(visibleShowcases.dropFirst(2).prefix(3)) : []
         let remainingBatch = visibleShowcases.count > 5 ? Array(visibleShowcases.dropFirst(5)) : []
 
+        return HomeFeedLayout(
+            firstBatch: firstBatch,
+            secondBatch: secondBatch,
+            remainingBatch: remainingBatch,
+            cardStyles: styles,
+            hasMoreStores: hasMore,
+            totalRankedCount: ranked.count
+        )
+    }
+
+    private func rebuildFeedLayout() {
+        let source = rankedShowcases.isEmpty && !showcases.isEmpty
+            ? Self.computeRankedShowcases(from: showcases)
+            : rankedShowcases
+        feedLayout = Self.buildFeedLayout(
+            ranked: source,
+            highlights: highlights,
+            visibleCount: visibleStoresCount
+        )
+    }
+
+    private func recomputeRankedShowcases() {
+        let ranked = Self.computeRankedShowcases(from: showcases)
+        rankedShowcases = ranked
+        feedLayout = Self.buildFeedLayout(
+            ranked: ranked,
+            highlights: highlights,
+            visibleCount: visibleStoresCount
+        )
+    }
+
+    private var perTeContent: some View {
+        let layout = feedLayout
+
         return ScrollViewReader { scrollProxy in
             ScrollView(showsIndicators: false) {
                 VStack(spacing: ShopLayout.sectionSpacing) {
-                    // 1. Personal Summary Cards (only when user has recent or saved items)
-                    if hasPersonalHistory {
-                        topSummaryCardsCarousel
-                    }
+                    // 1. Personal Summary Cards (isolated leaf observer)
+                    HomePersonalSummaryCarousel(
+                        showcases: showcases,
+                        selectedTab: $selectedTab,
+                        zoomNamespace: productZoomNamespace
+                    )
 
                     // 2. Error / Empty State
-                    if currentShowcases.isEmpty && highlights.isEmpty && !isLoading {
+                    if layout.totalRankedCount == 0 && highlights.isEmpty && !isLoading {
                         if let err = loadError {
                             homeErrorStateView(message: err)
                         } else if !followedManager.hiddenStoreIds.isEmpty {
@@ -583,10 +567,10 @@ struct HomeView: View {
                         }
 
                         // 4. Top Ranked Stores (#1–#2)
-                        if !firstBatch.isEmpty {
+                        if !layout.firstBatch.isEmpty {
                             LazyVStack(spacing: ShopLayout.sectionSpacing) {
-                                ForEach(Array(firstBatch.enumerated()), id: \.element.id) { idx, sc in
-                                    storeCardView(showcase: sc, style: cardStyles[idx])
+                                ForEach(Array(layout.firstBatch.enumerated()), id: \.element.id) { idx, sc in
+                                    storeCardView(showcase: sc, style: layout.cardStyles[idx])
                                         .padding(.horizontal, ShopLayout.screenPadding)
                                 }
                             }
@@ -598,10 +582,10 @@ struct HomeView: View {
                         }
 
                         // 6. Mid Ranked Stores (#3–#5)
-                        if !secondBatch.isEmpty {
+                        if !layout.secondBatch.isEmpty {
                             LazyVStack(spacing: ShopLayout.sectionSpacing) {
-                                ForEach(Array(secondBatch.enumerated()), id: \.element.id) { offset, sc in
-                                    storeCardView(showcase: sc, style: cardStyles[2 + offset])
+                                ForEach(Array(layout.secondBatch.enumerated()), id: \.element.id) { offset, sc in
+                                    storeCardView(showcase: sc, style: layout.cardStyles[2 + offset])
                                         .padding(.horizontal, ShopLayout.screenPadding)
                                 }
                             }
@@ -613,21 +597,21 @@ struct HomeView: View {
                         }
 
                         // 8. Remaining Partner Stores (Auto-loads next batch while scrolling)
-                        if !remainingBatch.isEmpty {
+                        if !layout.remainingBatch.isEmpty {
                             LazyVStack(spacing: ShopLayout.sectionSpacing) {
-                                ForEach(Array(remainingBatch.enumerated()), id: \.element.id) { offset, sc in
-                                    storeCardView(showcase: sc, style: cardStyles[5 + offset])
+                                ForEach(Array(layout.remainingBatch.enumerated()), id: \.element.id) { offset, sc in
+                                    storeCardView(showcase: sc, style: layout.cardStyles[5 + offset])
                                         .padding(.horizontal, ShopLayout.screenPadding)
                                         .onAppear {
-                                            if hasMoreStores && offset >= max(0, remainingBatch.count - 2) {
-                                                loadMoreHomeStores(totalCount: currentShowcases.count, source: currentShowcases)
+                                            if layout.hasMoreStores && offset >= max(0, layout.remainingBatch.count - 2) {
+                                                loadMoreHomeStores()
                                             }
                                         }
                                 }
                             }
                         }
 
-                        if hasMoreStores {
+                        if layout.hasMoreStores {
                             HStack {
                                 Spacer()
                                 ProgressView()
@@ -636,7 +620,7 @@ struct HomeView: View {
                                 Spacer()
                             }
                             .onAppear {
-                                loadMoreHomeStores(totalCount: currentShowcases.count, source: currentShowcases)
+                                loadMoreHomeStores()
                             }
                         }
                     }
@@ -644,18 +628,18 @@ struct HomeView: View {
                     Spacer(minLength: ShopLayout.bottomDockClearance)
                 }
                 .padding(.top, 2)
-                .animation(.easeOut(duration: 0.24), value: isLoading)
+                .animation(.easeOut(duration: 0.22), value: isLoading)
                 .id("home_per_te_top")
             }
             .refreshable {
                 async let scTask: Void = fetchShowcases(forceRefresh: true)
                 async let hlTask: Void = fetchHighlights(forceRefresh: true)
-                async let recTask: Void = recentManager.syncFromDatabase()
+                async let recTask: Void = RecentActivityManager.shared.syncFromDatabase()
                 _ = await (scTask, hlTask, recTask)
             }
             .onReceive(TabCoordinator.shared.$scrollToTopEvent) { event in
                 guard let event, event.tab == 0, activeSubTab == .perTe else { return }
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                     scrollProxy.scrollTo("home_per_te_top", anchor: .top)
                 }
             }
@@ -663,7 +647,7 @@ struct HomeView: View {
     }
 
     /// Alternates card styles so heavy gradient cards never stack consecutively.
-    private func computeBalancedCardStyles(for list: [StoreShowcase]) -> [HomeStoreCardStyle] {
+    private static func computeBalancedCardStyles(for list: [StoreShowcase]) -> [HomeStoreCardStyle] {
         var styles: [HomeStoreCardStyle] = []
         var previousWasColored = false
 
@@ -705,202 +689,6 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - 1. Top Summary Cards Carousel (Clean Minimal Thumbnails)
-
-    private var topSummaryCardsCarousel: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 12) {
-                recentlyViewedSummaryCard
-                savedItemsSummaryCard
-            }
-            .padding(.horizontal, 16)
-        }
-    }
-
-    private var summaryCardWidth: CGFloat {
-        max(UIScreen.main.bounds.width - 56, 310)
-    }
-
-    private var summaryThumbSize: CGFloat {
-        (summaryCardWidth - (ShopLayout.cardPadding * 2) - 20) / 3
-    }
-
-    private var summaryCardHeight: CGFloat {
-        max(164, summaryThumbSize + (ShopLayout.cardPadding * 2) + 14 + 32)
-    }
-
-    private var recentlyViewedSummaryCard: some View {
-        let cardWidth = summaryCardWidth
-        let thumbSize = summaryThumbSize
-
-        return VStack(alignment: .leading, spacing: 14) {
-            NavigationLink(destination: RecentlyViewedView()) {
-                HStack {
-                    Text("Visti di recente")
-                        .font(.system(size: 17.5, weight: .bold, design: .rounded))
-                        .foregroundColor(.shopDark)
-
-                    Spacer()
-
-                    Circle()
-                        .fill(Color.shopSurface)
-                        .frame(width: 32, height: 32)
-                        .overlay(
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(.shopTextMuted)
-                        )
-                }
-            }
-            .buttonStyle(.plain)
-
-            let items = previewRecentProducts
-            if items.isEmpty {
-                FitMatchInlineEmptyRow(
-                    icon: "clock",
-                    title: "Nessun prodotto visto",
-                    subtitle: "I modelli aperti appariranno qui"
-                )
-            } else {
-                HStack(spacing: 10) {
-                    ForEach(items) { prod in
-                        NavigationLink(destination: ProductDetailView(product: prod)) {
-                            summaryThumbnailTile(
-                                imageUrl: prod.image_url,
-                                fallbackIcon: "clock",
-                                size: thumbSize
-                            )
-                        }
-                        .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.92))
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(width: cardWidth - (ShopLayout.cardPadding * 2), height: summaryCardHeight - (ShopLayout.cardPadding * 2), alignment: .topLeading)
-        .shopCard(padding: ShopLayout.cardPadding, cornerRadius: ShopLayout.largeCardRadius, shadowOpacity: 0.03, shadowRadius: 8, shadowY: 2)
-    }
-
-    private var savedItemsSummaryCard: some View {
-        let cardWidth = summaryCardWidth
-        let thumbSize = summaryThumbSize
-        let priceDropCount = wishlist.items.filter { ($0.lastPriceDrop ?? 0) > 0.5 }.count
-
-        return VStack(alignment: .leading, spacing: 14) {
-            Button(action: {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
-                    selectedTab = 2
-                }
-            }) {
-                HStack(spacing: 8) {
-                    Text("Elementi salvati")
-                        .font(.system(size: 17.5, weight: .bold, design: .rounded))
-                        .foregroundColor(.shopDark)
-
-                    if priceDropCount > 0 {
-                        Text(priceDropCount == 1 ? "1 ribasso" : "\(priceDropCount) ribassi")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundColor(.shopGreen)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2.5)
-                            .background(Color.shopGreenLight)
-                            .clipShape(Capsule())
-                    }
-
-                    Spacer()
-
-                    Circle()
-                        .fill(Color.shopSurface)
-                        .frame(width: 32, height: 32)
-                        .overlay(
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(.shopTextMuted)
-                        )
-                }
-            }
-            .buttonStyle(.plain)
-
-            let saved = Array(wishlist.items.prefix(3))
-            if saved.isEmpty {
-                Button(action: {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
-                        selectedTab = 2
-                    }
-                }) {
-                    FitMatchInlineEmptyRow(
-                        icon: "heart",
-                        title: "Nessun articolo salvato",
-                        subtitle: "Salva i prodotti per seguire i prezzi",
-                        showsChevron: true
-                    )
-                }
-                .buttonStyle(.plain)
-            } else {
-                HStack(spacing: 10) {
-                    ForEach(saved) { item in
-                        NavigationLink(destination: ProductDetailView(product: item.toMatchedProduct())) {
-                            summaryThumbnailTile(
-                                imageUrl: item.image_url,
-                                fallbackIcon: "heart.fill",
-                                size: thumbSize
-                            )
-                        }
-                        .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.92))
-                    }
-                    Spacer(minLength: 0)
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(width: cardWidth - (ShopLayout.cardPadding * 2), height: summaryCardHeight - (ShopLayout.cardPadding * 2), alignment: .topLeading)
-        .shopCard(padding: ShopLayout.cardPadding, cornerRadius: ShopLayout.largeCardRadius, shadowOpacity: 0.03, shadowRadius: 8, shadowY: 2)
-    }
-
-    private func summaryThumbnailTile(imageUrl: String?, fallbackIcon: String, size: CGFloat) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
-                .fill(Color.shopSurface)
-                .overlay(
-                    RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
-                        .stroke(Color.shopBorder, lineWidth: 1)
-                )
-
-            if let imgUrl = imageUrl, let url = URL(string: imgUrl), !imgUrl.isEmpty {
-                ShopCachedAsyncImage(url: url, maxPixelSize: 320) { phase in
-                    switch phase {
-                    case .success(let img):
-                        img
-                            .resizable()
-                            .scaledToFit()
-                            .padding(6)
-                            .frame(width: size, height: size)
-                    case .failure:
-                        Image(systemName: fallbackIcon)
-                            .font(.system(size: 20))
-                            .foregroundColor(Color(red: 205/255, green: 205/255, blue: 215/255))
-                            .frame(width: size, height: size)
-                    case .empty:
-                        ShopSkeletonBlock(cornerRadius: 12)
-                            .frame(width: size, height: size)
-                    @unknown default:
-                        EmptyView()
-                    }
-                }
-            } else {
-                Image(systemName: fallbackIcon)
-                    .font(.system(size: 20))
-                    .foregroundColor(Color(red: 205/255, green: 205/255, blue: 215/255))
-                    .frame(width: size, height: size)
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous))
-    }
-
     // MARK: - 2. Minimal Cross-Store Highlight Carousels
 
     private var personalizedHighlightsSection: some View {
@@ -915,7 +703,7 @@ struct HomeView: View {
 
                 if isSizeBased {
                     Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        ShopHaptics.tap()
                         showingAccountSheet = true
                     }) {
                         Text(prefsManager.preferences.formattedSizeSummary)
@@ -926,7 +714,7 @@ struct HomeView: View {
                             .background(Color.shopGreenLight)
                             .clipShape(Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ShopCardPressStyle.pill)
                 }
 
                 Spacer()
@@ -934,7 +722,7 @@ struct HomeView: View {
             .padding(.horizontal, ShopLayout.screenPadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                LazyHStack(spacing: 12) {
                     ForEach(highlights.personalizedDeals) { prod in
                         minimalHighlightCard(product: prod, emphasis: .personalized)
                             .shopCarouselTransition()
@@ -956,7 +744,7 @@ struct HomeView: View {
             .padding(.horizontal, ShopLayout.screenPadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                LazyHStack(spacing: 12) {
                     ForEach(highlights.compareSaveDeals) { prod in
                         minimalHighlightCard(product: prod, emphasis: .compareSave)
                             .shopCarouselTransition()
@@ -977,8 +765,8 @@ struct HomeView: View {
                 Spacer()
 
                 Button(action: {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    subTabDirection = 1
+                    ShopHaptics.tap()
+                    mountedSubTabs.insert(.offerte)
                     withAnimation(ShopMotion.pillSlide) {
                         activeSubTab = .offerte
                     }
@@ -991,12 +779,12 @@ struct HomeView: View {
                         .clipShape(Circle())
                         .overlay(Circle().stroke(Color.shopBorder, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ShopCardPressStyle.icon)
             }
             .padding(.horizontal, ShopLayout.screenPadding)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                LazyHStack(spacing: 12) {
                     ForEach(highlights.priceDropDeals) { prod in
                         minimalHighlightCard(product: prod, emphasis: .priceDrop)
                             .shopCarouselTransition()
@@ -1011,6 +799,14 @@ struct HomeView: View {
         case personalized
         case compareSave
         case priceDrop
+
+        var zoomPrefix: String {
+            switch self {
+            case .personalized: return "p"
+            case .compareSave: return "c"
+            case .priceDrop: return "d"
+            }
+        }
     }
 
     /// Minimal, airy card aligned with DealsView & FollowingView: crisp image + 1-line title + price.
@@ -1021,8 +817,12 @@ struct HomeView: View {
         )
         let cardWidth: CGFloat = 156
         let matchedSize = prefsManager.matchedPreferredSizeBadge(for: product)
+        let zoomId = "home_hl_\(emphasis.zoomPrefix)_\(product.id)"
 
-        return NavigationLink(destination: ProductDetailView(product: matched)) {
+        return NavigationLink(destination:
+            ShopLazyView(ProductDetailView(product: matched))
+                .shopZoomNavigationTransition(sourceID: zoomId, in: productZoomNamespace)
+        ) {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
@@ -1108,12 +908,13 @@ struct HomeView: View {
                                 productSizeMatchBadge(label: sz)
                             }
                             Spacer()
-                            dealsStyleHeartButton(for: matched)
+                            ShopWishlistHeartButton(product: matched, style: .whiteRing)
                         }
                         .padding(8)
                     }
                     .frame(width: cardWidth, height: 152)
                 }
+                .shopMatchedTransitionSource(id: zoomId, in: productZoomNamespace)
 
                 // Only 2 clean lines below image: 1-line title + price
                 Text(product.cleanDisplayTitle)
@@ -1145,7 +946,7 @@ struct HomeView: View {
             }
             .frame(width: cardWidth, alignment: .leading)
         }
-        .buttonStyle(ShopCardPressStyle())
+        .buttonStyle(ShopCardPressStyle.card)
     }
 
     // MARK: - Shared Store Card Chrome (Quiet & Clean)
@@ -1169,7 +970,7 @@ struct HomeView: View {
 
     private func shopStoreCardHeader(showcase: StoreShowcase, isDarkBackground: Bool) -> some View {
         HStack(spacing: 12) {
-            NavigationLink(destination: StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name)) {
+            NavigationLink(destination: ShopLazyView(StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name))) {
                 HStack(spacing: 12) {
                     ShopStoreLogo(storeName: showcase.store_name, showVerified: false, showLabel: false, size: 42, logoURL: showcase.logo_url)
 
@@ -1198,7 +999,7 @@ struct HomeView: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.row)
 
             Spacer(minLength: 4)
 
@@ -1217,7 +1018,7 @@ struct HomeView: View {
             ? "Tutte le \(formattedOfferCount(showcase.total_offers)) offerte"
             : "Vedi tutto"
 
-        return NavigationLink(destination: StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name)) {
+        return NavigationLink(destination: ShopLazyView(StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name))) {
             HStack {
                 Text(footerTitle)
                     .font(.system(size: 15.5, weight: .bold, design: .rounded))
@@ -1237,7 +1038,7 @@ struct HomeView: View {
             .padding(.horizontal, ShopLayout.cardPadding)
             .padding(.bottom, ShopLayout.cardPadding)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ShopCardPressStyle.row)
     }
 
     // MARK: - 3A. Colored / Gradient Shop Store Card (Pure Visual Shop-Style Tiles)
@@ -1260,10 +1061,10 @@ struct HomeView: View {
             shopStoreCardHeader(showcase: showcase, isDarkBackground: true)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ShopLayout.compactSpacing) {
+                LazyHStack(spacing: ShopLayout.compactSpacing) {
                     ForEach(showcase.products) { prod in
                         let matched = prod.toMatchedProduct(storeId: showcase.store_id, storeName: showcase.store_name)
-                        cleanVisualProductTile(product: prod, matchedProduct: matched, cardBg: .white)
+                        cleanVisualProductTile(product: prod, matchedProduct: matched, storeId: showcase.store_id, cardBg: .white)
                             .shopCarouselTransition()
                     }
                 }
@@ -1318,10 +1119,10 @@ struct HomeView: View {
             shopStoreCardHeader(showcase: showcase, isDarkBackground: false)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ShopLayout.compactSpacing) {
+                LazyHStack(spacing: ShopLayout.compactSpacing) {
                     ForEach(showcase.products) { prod in
                         let matched = prod.toMatchedProduct(storeId: showcase.store_id, storeName: showcase.store_name)
-                        cleanVisualProductTile(product: prod, matchedProduct: matched, cardBg: Color.shopSurface)
+                        cleanVisualProductTile(product: prod, matchedProduct: matched, storeId: showcase.store_id, cardBg: Color.shopSurface)
                             .shopCarouselTransition()
                     }
                 }
@@ -1349,7 +1150,7 @@ struct HomeView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 ForEach(items) { prod in
                     let matched = prod.toMatchedProduct(storeId: showcase.store_id, storeName: showcase.store_name)
-                    cleanVisualGridTile(product: prod, matchedProduct: matched)
+                    cleanVisualGridTile(product: prod, matchedProduct: matched, storeId: showcase.store_id)
                 }
             }
             .padding(.horizontal, ShopLayout.cardPadding)
@@ -1439,53 +1240,14 @@ struct HomeView: View {
         )
     }
 
-    private func dealsStyleHeartButton(for matchedProduct: MatchedProduct) -> some View {
-        let isFav = wishlist.isFavorite(matchedProduct.canonical_name)
-        return Button(action: {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
-                wishlist.toggleFavorite(product: matchedProduct)
-            }
-        }) {
-            ZStack {
-                Circle()
-                    .fill(Color.white.opacity(0.94))
-                    .frame(width: 30, height: 30)
-                    .overlay(Circle().stroke(Color.shopBorder.opacity(0.8), lineWidth: 0.7))
-
-                Image(systemName: isFav ? "heart.fill" : "heart")
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundColor(isFav ? .shopRed : .shopDark)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func translucentHeartButton(for matchedProduct: MatchedProduct) -> some View {
-        let isFav = wishlist.isFavorite(matchedProduct.canonical_name)
-        return Button(action: {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
-                wishlist.toggleFavorite(product: matchedProduct)
-            }
-        }) {
-            ZStack {
-                Circle()
-                    .fill(Color.black.opacity(0.32))
-                    .frame(width: 30, height: 30)
-
-                Image(systemName: isFav ? "heart.fill" : "heart")
-                    .font(.system(size: 12.5, weight: .bold))
-                    .foregroundColor(isFav ? .shopRed : .white)
-            }
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func cleanVisualProductTile(product: StoreShowcaseProduct, matchedProduct: MatchedProduct, cardBg: Color) -> some View {
+    private func cleanVisualProductTile(product: StoreShowcaseProduct, matchedProduct: MatchedProduct, storeId: String, cardBg: Color) -> some View {
         let matchedSize = prefsManager.matchedPreferredSizeBadge(for: product)
+        let zoomId = "home_tile_\(storeId)_\(product.id)"
 
-        return NavigationLink(destination: ProductDetailView(product: matchedProduct)) {
+        return NavigationLink(destination:
+            ShopLazyView(ProductDetailView(product: matchedProduct))
+                .shopZoomNavigationTransition(sourceID: zoomId, in: productZoomNamespace)
+        ) {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(cardBg)
@@ -1555,7 +1317,7 @@ struct HomeView: View {
                             productSizeMatchBadge(label: sz)
                         }
                         Spacer()
-                        translucentHeartButton(for: matchedProduct)
+                        ShopWishlistHeartButton(product: matchedProduct, style: .translucentDark)
                     }
                     .padding(.horizontal, 8)
                     .padding(.bottom, 8)
@@ -1564,14 +1326,19 @@ struct HomeView: View {
             }
             .frame(width: 138, height: 174)
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shopMatchedTransitionSource(id: zoomId, in: productZoomNamespace)
         }
-        .buttonStyle(ShopCardPressStyle())
+        .buttonStyle(ShopCardPressStyle.card)
     }
 
-    private func cleanVisualGridTile(product: StoreShowcaseProduct, matchedProduct: MatchedProduct) -> some View {
+    private func cleanVisualGridTile(product: StoreShowcaseProduct, matchedProduct: MatchedProduct, storeId: String) -> some View {
         let matchedSize = prefsManager.matchedPreferredSizeBadge(for: product)
+        let zoomId = "home_grid_\(storeId)_\(product.id)"
 
-        return NavigationLink(destination: ProductDetailView(product: matchedProduct)) {
+        return NavigationLink(destination:
+            ShopLazyView(ProductDetailView(product: matchedProduct))
+                .shopZoomNavigationTransition(sourceID: zoomId, in: productZoomNamespace)
+        ) {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .fill(Color.shopSurface)
@@ -1642,7 +1409,7 @@ struct HomeView: View {
                             productSizeMatchBadge(label: sz)
                         }
                         Spacer()
-                        translucentHeartButton(for: matchedProduct)
+                        ShopWishlistHeartButton(product: matchedProduct, style: .translucentDark)
                     }
                     .padding(.horizontal, 8)
                     .padding(.bottom, 8)
@@ -1651,8 +1418,9 @@ struct HomeView: View {
                 .frame(height: 172)
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shopMatchedTransitionSource(id: zoomId, in: productZoomNamespace)
         }
-        .buttonStyle(ShopCardPressStyle())
+        .buttonStyle(ShopCardPressStyle.card)
     }
 
     // MARK: - Error & Empty States
@@ -1699,11 +1467,16 @@ struct HomeView: View {
 
     // MARK: - Helpers & Data Fetching
 
-    private func loadMoreHomeStores(totalCount: Int, source: [StoreShowcase]) {
+    private func loadMoreHomeStores() {
+        let source = rankedShowcases.isEmpty && !showcases.isEmpty
+            ? Self.computeRankedShowcases(from: showcases)
+            : rankedShowcases
+        let totalCount = source.count
         guard visibleStoresCount < totalCount else { return }
         let startIdx = visibleStoresCount
         let nextCount = min(visibleStoresCount + 6, totalCount)
         visibleStoresCount = nextCount
+        rebuildFeedLayout()
 
         let nextBatchUrls = source[startIdx..<nextCount]
             .flatMap { $0.products.prefix(4) }
@@ -1722,39 +1495,25 @@ struct HomeView: View {
         return String(format: "%.2f €", value).replacingOccurrences(of: ".", with: ",")
     }
 
-    private var previewRecentProducts: [MatchedProduct] {
-        recentManager.recentlyViewedProducts.prefix(3).map { enrichMatchedProduct($0) }
-    }
-
-    private func enrichMatchedProduct(_ prod: MatchedProduct) -> MatchedProduct {
-        if !prod.offers.isEmpty { return prod }
-        for sc in showcases {
-            if let found = sc.products.first(where: {
-                $0.canonical_name.caseInsensitiveCompare(prod.canonical_name) == .orderedSame || $0.id == prod.id
-            }) {
-                return found.toMatchedProduct(storeId: sc.store_id, storeName: sc.store_name)
-            }
-        }
-        return prod
-    }
-
     private func fetchShowcases(forceRefresh: Bool = false) async {
         if showcases.isEmpty {
             isLoading = true
         }
         defer {
-            withAnimation(.easeInOut(duration: 0.24)) {
+            withAnimation(.easeInOut(duration: 0.22)) {
                 isLoading = false
             }
         }
         do {
             let sc = try await api.getStoreShowcases(forceRefresh: forceRefresh)
             let ranked = Self.computeRankedShowcases(from: sc)
+            let updatedLayout = Self.buildFeedLayout(ranked: ranked, highlights: highlights, visibleCount: visibleStoresCount)
             await MainActor.run {
                 self.loadError = nil
-                withAnimation(.easeInOut(duration: 0.24)) {
+                withAnimation(.easeInOut(duration: 0.22)) {
                     self.showcases = sc
                     self.rankedShowcases = ranked
+                    self.feedLayout = updatedLayout
                 }
             }
             let logoUrls = ranked.compactMap { URL(string: $0.logo_url ?? "") }
@@ -1792,8 +1551,16 @@ struct HomeView: View {
                 forceRefresh: forceRefresh
             )
             await MainActor.run {
-                withAnimation(.easeInOut(duration: 0.24)) {
+                let updatedLayout = Self.buildFeedLayout(
+                    ranked: self.rankedShowcases.isEmpty && !self.showcases.isEmpty
+                        ? Self.computeRankedShowcases(from: self.showcases)
+                        : self.rankedShowcases,
+                    highlights: bundle,
+                    visibleCount: self.visibleStoresCount
+                )
+                withAnimation(.easeInOut(duration: 0.22)) {
                     self.highlights = bundle
+                    self.feedLayout = updatedLayout
                 }
             }
             let hlUrls = (bundle.personalizedDeals.prefix(5) + bundle.compareSaveDeals.prefix(4) + bundle.priceDropDeals.prefix(4))
@@ -1802,5 +1569,326 @@ struct HomeView: View {
         } catch {
             print("HomeView fetchHighlights error: \(error)")
         }
+    }
+}
+
+// MARK: - Isolated Leaf Observers for HomeView (Prevent Full-Feed Re-renders)
+
+private struct HomeUserAvatarButton: View {
+    let onTap: () -> Void
+    @ObservedObject private var prefsManager = UserPreferencesManager.shared
+    @ObservedObject private var supabase = SupabaseManager.shared
+
+    private var userInitial: String {
+        let trimmed = prefsManager.preferences.userName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let first = trimmed.first, !trimmed.isEmpty, trimmed.lowercased() != "ospite" {
+            return String(first).uppercased()
+        }
+        if let emailFirst = supabase.currentUserEmail?.first {
+            return String(emailFirst).uppercased()
+        }
+        return "F"
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack {
+                Circle()
+                    .fill(Color(red: 196/255, green: 181/255, blue: 253/255))
+                    .frame(width: 42, height: 42)
+
+                Text(userInitial)
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+            }
+        }
+        .buttonStyle(ShopCardPressStyle.icon)
+        .accessibilityLabel("Account")
+    }
+}
+
+private struct HomeNotificationBellButton: View {
+    let onTap: () -> Void
+    @ObservedObject private var notifManager = NotificationManager.shared
+
+    var body: some View {
+        Button(action: onTap) {
+            ZStack(alignment: .topTrailing) {
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 42, height: 42)
+                    .overlay(
+                        Circle()
+                            .stroke(Color.shopBorder, lineWidth: 1)
+                    )
+
+                Image(systemName: "bell.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Color(red: 25/255, green: 25/255, blue: 30/255))
+                    .frame(width: 42, height: 42)
+
+                if notifManager.unreadCount > 0 {
+                    Text("\(min(notifManager.unreadCount, 99))")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .contentTransition(.numericText())
+                        .padding(.horizontal, 4.5)
+                        .padding(.vertical, 2)
+                        .background(Color(red: 228/255, green: 42/255, blue: 38/255))
+                        .clipShape(Capsule())
+                        .offset(x: 2, y: -2)
+                }
+            }
+        }
+        .buttonStyle(ShopCardPressStyle.icon)
+        .accessibilityLabel("Notifiche")
+    }
+}
+
+private struct HomeSalvatiPillCountBadge: View {
+    let isSelected: Bool
+    @ObservedObject private var wishlist = WishlistManager.shared
+
+    var body: some View {
+        if wishlist.items.count > 0 {
+            Text("\(wishlist.items.count)")
+                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                .foregroundColor(isSelected ? .white : Color(red: 95/255, green: 98/255, blue: 110/255))
+                .contentTransition(.numericText())
+                .padding(.horizontal, 5.5)
+                .padding(.vertical, 1.5)
+                .background(
+                    isSelected ?
+                        Color.shopPurple :
+                        Color.black.opacity(0.08)
+                )
+                .clipShape(Capsule())
+        }
+    }
+}
+
+private struct HomePersonalSummaryCarousel: View {
+    let showcases: [StoreShowcase]
+    @Binding var selectedTab: Int
+    let zoomNamespace: Namespace.ID
+
+    @ObservedObject private var recentManager = RecentActivityManager.shared
+    @ObservedObject private var wishlist = WishlistManager.shared
+
+    private var summaryCardWidth: CGFloat {
+        max(UIScreen.main.bounds.width - 56, 310)
+    }
+
+    private var summaryThumbSize: CGFloat {
+        (summaryCardWidth - (ShopLayout.cardPadding * 2) - 20) / 3
+    }
+
+    private var summaryCardHeight: CGFloat {
+        max(164, summaryThumbSize + (ShopLayout.cardPadding * 2) + 14 + 32)
+    }
+
+    private var previewRecentProducts: [MatchedProduct] {
+        recentManager.recentlyViewedProducts.prefix(3).map { enrichMatchedProduct($0) }
+    }
+
+    private func enrichMatchedProduct(_ prod: MatchedProduct) -> MatchedProduct {
+        if !prod.offers.isEmpty { return prod }
+        for sc in showcases {
+            if let found = sc.products.first(where: {
+                $0.canonical_name.caseInsensitiveCompare(prod.canonical_name) == .orderedSame || $0.id == prod.id
+            }) {
+                return found.toMatchedProduct(storeId: sc.store_id, storeName: sc.store_name)
+            }
+        }
+        return prod
+    }
+
+    var body: some View {
+        if !previewRecentProducts.isEmpty || !wishlist.items.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    recentlyViewedSummaryCard
+                    savedItemsSummaryCard
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    private var recentlyViewedSummaryCard: some View {
+        let cardWidth = summaryCardWidth
+        let thumbSize = summaryThumbSize
+
+        return VStack(alignment: .leading, spacing: 14) {
+            NavigationLink(destination: ShopLazyView(RecentlyViewedView())) {
+                HStack {
+                    Text("Visti di recente")
+                        .font(.system(size: 17.5, weight: .bold, design: .rounded))
+                        .foregroundColor(.shopDark)
+
+                    Spacer()
+
+                    Circle()
+                        .fill(Color.shopSurface)
+                        .frame(width: 32, height: 32)
+                        .overlay(
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.shopTextMuted)
+                        )
+                }
+            }
+            .buttonStyle(ShopCardPressStyle.row)
+
+            let items = previewRecentProducts
+            if items.isEmpty {
+                FitMatchInlineEmptyRow(
+                    icon: "clock",
+                    title: "Nessun prodotto visto",
+                    subtitle: "I modelli aperti appariranno qui"
+                )
+            } else {
+                HStack(spacing: 10) {
+                    ForEach(items) { prod in
+                        let zoomId = "home_summary_rec_\(prod.id)"
+                        NavigationLink(destination:
+                            ShopLazyView(ProductDetailView(product: prod))
+                                .shopZoomNavigationTransition(sourceID: zoomId, in: zoomNamespace)
+                        ) {
+                            summaryThumbnailTile(
+                                imageUrl: prod.image_url,
+                                fallbackIcon: "clock",
+                                size: thumbSize
+                            )
+                            .shopMatchedTransitionSource(id: zoomId, in: zoomNamespace)
+                        }
+                        .buttonStyle(ShopCardPressStyle.card)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: cardWidth - (ShopLayout.cardPadding * 2), height: summaryCardHeight - (ShopLayout.cardPadding * 2), alignment: .topLeading)
+        .shopCard(padding: ShopLayout.cardPadding, cornerRadius: ShopLayout.largeCardRadius, shadowOpacity: 0.03, shadowRadius: 8, shadowY: 2)
+    }
+
+    private var savedItemsSummaryCard: some View {
+        let cardWidth = summaryCardWidth
+        let thumbSize = summaryThumbSize
+        let priceDropCount = wishlist.items.filter { ($0.lastPriceDrop ?? 0) > 0.5 }.count
+
+        return VStack(alignment: .leading, spacing: 14) {
+            Button(action: {
+                TabCoordinator.shared.selectTab(2, focusSearch: false, fromSource: "home_saved_card")
+            }) {
+                HStack(spacing: 8) {
+                    Text("Elementi salvati")
+                        .font(.system(size: 17.5, weight: .bold, design: .rounded))
+                        .foregroundColor(.shopDark)
+
+                    if priceDropCount > 0 {
+                        Text(priceDropCount == 1 ? "1 ribasso" : "\(priceDropCount) ribassi")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundColor(.shopGreen)
+                            .contentTransition(.numericText())
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2.5)
+                            .background(Color.shopGreenLight)
+                            .clipShape(Capsule())
+                    }
+
+                    Spacer()
+
+                    Circle()
+                        .fill(Color.shopSurface)
+                        .frame(width: 32, height: 32)
+                        .overlay(
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(.shopTextMuted)
+                        )
+                }
+            }
+            .buttonStyle(ShopCardPressStyle.row)
+
+            let saved = Array(wishlist.items.prefix(3))
+            if saved.isEmpty {
+                Button(action: {
+                    TabCoordinator.shared.selectTab(2, focusSearch: false, fromSource: "home_saved_empty")
+                }) {
+                    FitMatchInlineEmptyRow(
+                        icon: "heart",
+                        title: "Nessun articolo salvato",
+                        subtitle: "Salva i prodotti per seguire i prezzi",
+                        showsChevron: true
+                    )
+                }
+                .buttonStyle(ShopCardPressStyle.row)
+            } else {
+                HStack(spacing: 10) {
+                    ForEach(saved) { item in
+                        let zoomId = "home_summary_sav_\(item.id)"
+                        NavigationLink(destination:
+                            ShopLazyView(ProductDetailView(product: item.toMatchedProduct()))
+                                .shopZoomNavigationTransition(sourceID: zoomId, in: zoomNamespace)
+                        ) {
+                            summaryThumbnailTile(
+                                imageUrl: item.image_url,
+                                fallbackIcon: "heart.fill",
+                                size: thumbSize
+                            )
+                            .shopMatchedTransitionSource(id: zoomId, in: zoomNamespace)
+                        }
+                        .buttonStyle(ShopCardPressStyle.card)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: cardWidth - (ShopLayout.cardPadding * 2), height: summaryCardHeight - (ShopLayout.cardPadding * 2), alignment: .topLeading)
+        .shopCard(padding: ShopLayout.cardPadding, cornerRadius: ShopLayout.largeCardRadius, shadowOpacity: 0.03, shadowRadius: 8, shadowY: 2)
+    }
+
+    private func summaryThumbnailTile(imageUrl: String?, fallbackIcon: String, size: CGFloat) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
+                .fill(Color.shopSurface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
+                        .stroke(Color.shopBorder, lineWidth: 1)
+                )
+
+            if let imgUrl = imageUrl, let url = URL(string: imgUrl), !imgUrl.isEmpty {
+                ShopCachedAsyncImage(url: url, maxPixelSize: 320) { phase in
+                    switch phase {
+                    case .success(let img):
+                        img
+                            .resizable()
+                            .scaledToFit()
+                            .padding(6)
+                            .frame(width: size, height: size)
+                    case .failure:
+                        Image(systemName: fallbackIcon)
+                            .font(.system(size: 20))
+                            .foregroundColor(Color(red: 205/255, green: 205/255, blue: 215/255))
+                            .frame(width: size, height: size)
+                    case .empty:
+                        ShopSkeletonBlock(cornerRadius: 12)
+                            .frame(width: size, height: size)
+                    @unknown default:
+                        EmptyView()
+                    }
+                }
+            } else {
+                Image(systemName: fallbackIcon)
+                    .font(.system(size: 20))
+                    .foregroundColor(Color(red: 205/255, green: 205/255, blue: 215/255))
+                    .frame(width: size, height: size)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous))
     }
 }

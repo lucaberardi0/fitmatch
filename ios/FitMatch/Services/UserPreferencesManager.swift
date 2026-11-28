@@ -4,22 +4,77 @@ import Combine
 
 @MainActor
 enum ShopHaptics {
+    private static let lightGen = UIImpactFeedbackGenerator(style: .light)
+    private static let softGen = UIImpactFeedbackGenerator(style: .soft)
+    private static let mediumGen = UIImpactFeedbackGenerator(style: .medium)
+    private static let rigidGen = UIImpactFeedbackGenerator(style: .rigid)
+    private static let heavyGen = UIImpactFeedbackGenerator(style: .heavy)
+    private static let selectionGen = UISelectionFeedbackGenerator()
+    private static let notificationGen = UINotificationFeedbackGenerator()
+
+    static func prepare() {
+        guard UserPreferencesManager.shared.preferences.isHapticFeedbackEnabled else { return }
+        lightGen.prepare()
+        softGen.prepare()
+        mediumGen.prepare()
+        selectionGen.prepare()
+    }
+
+    private static func generator(for style: UIImpactFeedbackGenerator.FeedbackStyle) -> UIImpactFeedbackGenerator {
+        switch style {
+        case .light: return lightGen
+        case .soft: return softGen
+        case .medium: return mediumGen
+        case .rigid: return rigidGen
+        case .heavy: return heavyGen
+        @unknown default: return lightGen
+        }
+    }
+
     static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
         guard UserPreferencesManager.shared.preferences.isHapticFeedbackEnabled else { return }
-        let generator = UIImpactFeedbackGenerator(style: style)
-        generator.impactOccurred()
+        let gen = generator(for: style)
+        gen.impactOccurred()
+        gen.prepare()
+    }
+
+    static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle, intensity: CGFloat) {
+        guard UserPreferencesManager.shared.preferences.isHapticFeedbackEnabled else { return }
+        let gen = generator(for: style)
+        gen.impactOccurred(intensity: intensity)
+        gen.prepare()
     }
 
     static func notification(_ type: UINotificationFeedbackGenerator.FeedbackType) {
         guard UserPreferencesManager.shared.preferences.isHapticFeedbackEnabled else { return }
-        let generator = UINotificationFeedbackGenerator()
-        generator.notificationOccurred(type)
+        notificationGen.notificationOccurred(type)
+        notificationGen.prepare()
     }
 
     static func selection() {
         guard UserPreferencesManager.shared.preferences.isHapticFeedbackEnabled else { return }
-        let generator = UISelectionFeedbackGenerator()
-        generator.selectionChanged()
+        selectionGen.selectionChanged()
+        selectionGen.prepare()
+    }
+
+    static func tap() {
+        impact(.soft, intensity: 0.65)
+    }
+
+    static func tick() {
+        selection()
+    }
+
+    static func confirm() {
+        impact(.medium, intensity: 0.85)
+    }
+
+    static func success() {
+        notification(.success)
+    }
+
+    static func warning() {
+        notification(.warning)
     }
 }
 

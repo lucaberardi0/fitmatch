@@ -36,8 +36,8 @@ struct StoreDetailView: View {
 
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var followedManager = FollowedStoresManager.shared
-    @ObservedObject private var wishlistManager = WishlistManager.shared
     @ObservedObject private var prefsManager = UserPreferencesManager.shared
+    @Namespace private var storeZoomNamespace
 
     @State private var storeDetails: StoreDetailResponse?
     @State private var products: [StoreShowcaseProduct] = []
@@ -236,6 +236,7 @@ struct StoreDetailView: View {
                     .background(Color.shopSurface)
                 }
             }
+            .shopSheetStyle()
         }
         .sheet(isPresented: $showWriteReviewSheet) {
             WriteReviewSheetView(
@@ -246,6 +247,7 @@ struct StoreDetailView: View {
                     showToast("Recensione pubblicata. Grazie!")
                 }
             )
+            .shopSheetStyle()
         }
         .alert("Segnala \(storeDisplayName)", isPresented: $showReportAlert) {
             Button("Annulla", role: .cancel) {}
@@ -313,6 +315,7 @@ struct StoreDetailView: View {
     private var topNavigationBar: some View {
         HStack(spacing: 10) {
             Button(action: {
+                ShopHaptics.tap()
                 dismiss()
             }) {
                 Image(systemName: "chevron.left")
@@ -325,7 +328,7 @@ struct StoreDetailView: View {
                         Circle().stroke(Color.shopBorder, lineWidth: 1)
                     )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.icon)
 
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
@@ -347,7 +350,7 @@ struct StoreDetailView: View {
                             .font(.system(size: 15))
                             .foregroundColor(.shopTextMuted)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ShopCardPressStyle.icon)
                 }
             }
             .padding(.horizontal, 14)
@@ -359,6 +362,7 @@ struct StoreDetailView: View {
             )
 
             Button(action: {
+                ShopHaptics.tap()
                 showStoreInfoSheet = true
             }) {
                 Image(systemName: "info.circle")
@@ -371,7 +375,7 @@ struct StoreDetailView: View {
                         Circle().stroke(Color.shopBorder, lineWidth: 1)
                     )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.icon)
         }
     }
 
@@ -444,7 +448,6 @@ struct StoreDetailView: View {
 
             HStack(spacing: 10) {
                 Button(action: {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     followedManager.toggleFollow(storeId: storeId, storeName: name)
                 }) {
                     HStack(spacing: 6) {
@@ -465,9 +468,10 @@ struct StoreDetailView: View {
                             .stroke(isFollowed ? Color.shopBorder : Color.clear, lineWidth: 1)
                     )
                 }
-                .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.92))
+                .buttonStyle(ShopCardPressStyle.pill)
 
                 Button(action: {
+                    ShopHaptics.tap()
                     showWriteReviewSheet = true
                 }) {
                     HStack(spacing: 5) {
@@ -679,6 +683,7 @@ struct StoreDetailView: View {
             Text(totalMatching == 1 ? "1 prodotto" : "\(formattedCount(totalMatching)) prodotti")
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundColor(.shopTextMuted)
+                .contentTransition(.numericText())
 
             if let corrected = detectedCorrection, hasActiveSearch {
                 Text("·")
@@ -728,10 +733,14 @@ struct StoreDetailView: View {
                                 storeId: storeDetails?.store_id ?? storeId,
                                 storeName: storeDisplayName
                             )
-                            NavigationLink(destination: ProductDetailView(product: matched)) {
-                                productCardView(item: item, matched: matched)
+                            let zoomId = "store_\(storeId)_\(item.id)"
+                            NavigationLink(destination:
+                                ShopLazyView(ProductDetailView(product: matched))
+                                    .shopZoomNavigationTransition(sourceID: zoomId, in: storeZoomNamespace)
+                            ) {
+                                productCardView(item: item, matched: matched, zoomId: zoomId)
                             }
-                            .buttonStyle(ShopCardPressStyle())
+                            .buttonStyle(ShopCardPressStyle.card)
                             .onAppear {
                                 if hasMoreProducts && !isLoadingMore && !isFilteringCatalog && index >= max(0, products.count - 6) {
                                     loadMoreProducts()
@@ -752,8 +761,7 @@ struct StoreDetailView: View {
         }
     }
 
-    private func productCardView(item: StoreShowcaseProduct, matched: MatchedProduct) -> some View {
-        let isSaved = wishlistManager.isFavorite(matched.canonical_name)
+    private func productCardView(item: StoreShowcaseProduct, matched: MatchedProduct, zoomId: String) -> some View {
         let brandLabel = item.effectiveBrand
         let showBrandCaption = isMultiBrandStore
             && !brandLabel.isEmpty
@@ -812,28 +820,17 @@ struct StoreDetailView: View {
                     .padding(10)
                 }
 
-                // Bottom-right favorite button
+                // Bottom-right favorite button (isolated leaf observer)
                 VStack {
                     Spacer()
                     HStack {
                         Spacer()
-                        Button(action: {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            wishlistManager.toggleFavorite(product: matched)
-                        }) {
-                            Image(systemName: isSaved ? "heart.fill" : "heart")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(isSaved ? .shopRed : .shopDark)
-                                .frame(width: 34, height: 34)
-                                .background(Color.white.opacity(0.94))
-                                .clipShape(Circle())
-                                .shadow(color: Color.black.opacity(0.08), radius: 4, x: 0, y: 2)
-                        }
-                        .buttonStyle(.plain)
+                        ShopWishlistHeartButton(product: matched, style: .cardFloating)
                     }
                 }
                 .padding(10)
             }
+            .shopMatchedTransitionSource(id: zoomId, in: storeZoomNamespace)
 
             VStack(alignment: .leading, spacing: 3) {
                 if showBrandCaption {
@@ -917,11 +914,17 @@ struct StoreDetailView: View {
                 self.totalMatching = details.total_matching ?? details.products.count
                 self.errorMessage = nil
                 self.isLoading = false
-                RecentActivityManager.shared.recordStoreView(
-                    storeId: storeId,
-                    storeName: details.store_name,
-                    logoUrl: nil
-                )
+                let sId = storeId
+                let sName = details.store_name
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled else { return }
+                    RecentActivityManager.shared.recordStoreView(
+                        storeId: sId,
+                        storeName: sName,
+                        logoUrl: nil
+                    )
+                }
             }
         } catch {
             await MainActor.run {

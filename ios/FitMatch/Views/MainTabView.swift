@@ -53,17 +53,22 @@ final class TabCoordinator: ObservableObject {
     @Published var previousTab: Int? = nil
     @Published var searchSource: String? = nil
     @Published var scrollToTopEvent: TabScrollEvent? = nil
+    @Published var pendingFocusSearch: Bool = false
+    @Published var pendingOpenVisualSearch: Bool = false
+    @Published var pendingQuickSearchQuery: String? = nil
 
     func triggerScrollToTop(for tab: Int) {
-        ShopHaptics.impact(.light)
+        ShopHaptics.tap()
         scrollToTopEvent = TabScrollEvent(tab: tab)
     }
 
-    func selectTab(_ index: Int, focusSearch: Bool = false, fromSource: String? = nil) {
+    func selectTab(_ index: Int, focusSearch: Bool = false, fromSource: String? = nil, haptic: Bool = true) {
         if selectedTab != index {
             previousTab = selectedTab
             searchSource = fromSource
-            ShopHaptics.impact(.light)
+            if haptic {
+                ShopHaptics.tap()
+            }
             withAnimation(ShopMotion.tabSwitch) {
                 selectedTab = index
             }
@@ -71,15 +76,17 @@ final class TabCoordinator: ObservableObject {
             triggerScrollToTop(for: index)
         }
         if index == 1 && focusSearch {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+            pendingFocusSearch = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
                 NotificationCenter.default.post(name: NSNotification.Name("FitMatchFocusSearch"), object: nil)
             }
         }
     }
 
     func openVisualSearch(fromSource: String = "home") {
+        pendingOpenVisualSearch = true
         selectTab(1, focusSearch: false, fromSource: fromSource)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
             NotificationCenter.default.post(name: NSNotification.Name("FitMatchOpenVisualSearch"), object: nil)
         }
     }
@@ -90,8 +97,9 @@ final class TabCoordinator: ObservableObject {
             selectTab(1, focusSearch: true, fromSource: fromSource)
             return
         }
+        pendingQuickSearchQuery = clean
         selectTab(1, focusSearch: false, fromSource: fromSource)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
             NotificationCenter.default.post(
                 name: NSNotification.Name("FitMatchRunQuickSearch"),
                 object: nil,
@@ -102,8 +110,7 @@ final class TabCoordinator: ObservableObject {
 
     func returnToPreviousTab() {
         let target = previousTab ?? 0
-        let gen = UIImpactFeedbackGenerator(style: .light)
-        gen.impactOccurred()
+        ShopHaptics.tap()
         withAnimation(ShopMotion.tabSwitch) {
             selectedTab = target
         }
@@ -114,15 +121,16 @@ final class TabCoordinator: ObservableObject {
 
 struct MainTabView: View {
     @ObservedObject private var coordinator = TabCoordinator.shared
-    @ObservedObject private var wishlist = WishlistManager.shared
     @ObservedObject private var tabVisibility = TabBarVisibilityManager.shared
     @ObservedObject private var notifManager = NotificationManager.shared
     @ObservedObject private var prefsManager = UserPreferencesManager.shared
 
+    @State private var mountedTabs: Set<Int>
     private let skipOnboarding: Bool
 
     init(initialTab: Int = 0, skipOnboarding: Bool = false) {
         self.skipOnboarding = skipOnboarding
+        self._mountedTabs = State(initialValue: [initialTab])
         TabCoordinator.shared.selectedTab = initialTab
     }
 
@@ -140,7 +148,7 @@ struct MainTabView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: shouldShowOnboarding)
+        .animation(.easeInOut(duration: 0.22), value: shouldShowOnboarding)
         .task {
             await UserPreferencesManager.shared.fetchActiveStores(apiService: APIService.shared)
         }
@@ -148,31 +156,39 @@ struct MainTabView: View {
 
     private var mainContent: some View {
         ZStack(alignment: .bottom) {
-            // Main Tab Screens (Kept alive in a ZStack so navigation stack & scroll position are never destroyed)
+            // Main Tab Screens (Lazily mounted on first visit & kept alive so navigation stack & scroll position are never destroyed)
             ZStack {
-                HomeView(selectedTab: $coordinator.selectedTab)
-                    .opacity(coordinator.selectedTab == 0 ? 1 : 0)
-                    .scaleEffect(coordinator.selectedTab == 0 ? 1.0 : 0.988)
-                    .offset(x: coordinator.selectedTab == 0 ? 0 : -14)
-                    .allowsHitTesting(coordinator.selectedTab == 0)
-                    .accessibilityHidden(coordinator.selectedTab != 0)
+                if mountedTabs.contains(0) {
+                    HomeView(selectedTab: $coordinator.selectedTab)
+                        .opacity(coordinator.selectedTab == 0 ? 1 : 0)
+                        .scaleEffect(coordinator.selectedTab == 0 ? 1.0 : 0.992)
+                        .allowsHitTesting(coordinator.selectedTab == 0)
+                        .accessibilityHidden(coordinator.selectedTab != 0)
+                }
 
-                SearchView()
-                    .opacity(coordinator.selectedTab == 1 ? 1 : 0)
-                    .scaleEffect(coordinator.selectedTab == 1 ? 1.0 : 0.988)
-                    .offset(x: coordinator.selectedTab == 1 ? 0 : (coordinator.selectedTab < 1 ? 14 : -14))
-                    .allowsHitTesting(coordinator.selectedTab == 1)
-                    .accessibilityHidden(coordinator.selectedTab != 1)
+                if mountedTabs.contains(1) {
+                    SearchView()
+                        .opacity(coordinator.selectedTab == 1 ? 1 : 0)
+                        .scaleEffect(coordinator.selectedTab == 1 ? 1.0 : 0.992)
+                        .allowsHitTesting(coordinator.selectedTab == 1)
+                        .accessibilityHidden(coordinator.selectedTab != 1)
+                }
 
-                WishlistView(selectedTab: $coordinator.selectedTab)
-                    .opacity(coordinator.selectedTab == 2 ? 1 : 0)
-                    .scaleEffect(coordinator.selectedTab == 2 ? 1.0 : 0.988)
-                    .offset(x: coordinator.selectedTab == 2 ? 0 : 14)
-                    .allowsHitTesting(coordinator.selectedTab == 2)
-                    .accessibilityHidden(coordinator.selectedTab != 2)
+                if mountedTabs.contains(2) {
+                    WishlistView(selectedTab: $coordinator.selectedTab)
+                        .opacity(coordinator.selectedTab == 2 ? 1 : 0)
+                        .scaleEffect(coordinator.selectedTab == 2 ? 1.0 : 0.992)
+                        .allowsHitTesting(coordinator.selectedTab == 2)
+                        .accessibilityHidden(coordinator.selectedTab != 2)
+                }
             }
             .animation(ShopMotion.tabSwitch, value: coordinator.selectedTab)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onChange(of: coordinator.selectedTab) { _, newTab in
+                if !mountedTabs.contains(newTab) {
+                    mountedTabs.insert(newTab)
+                }
+            }
 
             // Floating Island Dock (Hidden when entering Detail pages or when typing in search)
             if !tabVisibility.isHidden {
@@ -181,73 +197,77 @@ struct MainTabView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.86), value: tabVisibility.isHidden)
+        .animation(.spring(response: 0.30, dampingFraction: 0.86), value: tabVisibility.isHidden)
         .sheet(item: $notifManager.deepLinkProduct) { prod in
             ProductDetailView(product: prod)
+                .shopSheetStyle()
         }
         .sheet(item: $notifManager.deepLinkStore) { store in
             NavigationStack {
                 StoreDetailView(storeId: store.id, initialStoreName: store.name)
             }
+            .shopSheetStyle()
         }
         .ignoresSafeArea(.keyboard)
     }
 }
 
-// MARK: - Floating Island Dock Component (Premium 3-Tab Floating Glass Pill)
+// MARK: - Floating Island Dock Component (Revolut-Grade Interactive Glass Pill)
 
 struct ShopFloatingIslandDock: View {
     @Binding var selectedTab: Int
     @ObservedObject private var wishlist = WishlistManager.shared
     @Namespace private var dockNamespace
+    @State private var dockWidth: CGFloat = 0
 
     var body: some View {
         HStack(spacing: 34) {
             // 1. Home
-            dockButton(
-                index: 0,
-                content: AnyView(
-                    Image(systemName: "house.fill")
-                        .font(.system(size: 21, weight: .semibold))
-                )
-            )
+            dockButton(index: 0) {
+                Image(systemName: "house.fill")
+                    .font(.system(size: 21, weight: .semibold))
+                    .symbolEffect(.bounce.up.byLayer, value: selectedTab == 0)
+            }
 
             // 2. Search & Assistant (Speech bubble with sparkle)
-            dockButton(
-                index: 1,
-                content: AnyView(
-                    ZStack {
-                        Image(systemName: "bubble.left.fill")
-                            .font(.system(size: 21, weight: .bold))
+            dockButton(index: 1) {
+                ZStack {
+                    Image(systemName: "bubble.left.fill")
+                        .font(.system(size: 21, weight: .bold))
 
-                        Image(systemName: "sparkle")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundColor(selectedTab == 1 ? .white : Color(red: 245/255, green: 245/255, blue: 248/255))
-                            .offset(x: -1, y: -1)
-                    }
-                )
-            )
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundColor(selectedTab == 1 ? .white : Color(red: 245/255, green: 245/255, blue: 248/255))
+                        .offset(x: -1, y: -1)
+                }
+                .symbolEffect(.bounce.up.byLayer, value: selectedTab == 1)
+            }
 
             // 3. Salvati (Heart with Wishlist Notification Dot)
-            dockButton(
-                index: 2,
-                content: AnyView(
-                    ZStack(alignment: .topTrailing) {
-                        Image(systemName: selectedTab == 2 ? "heart.fill" : "heart")
-                            .font(.system(size: 21, weight: selectedTab == 2 ? .bold : .medium))
+            dockButton(index: 2) {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: selectedTab == 2 ? "heart.fill" : "heart")
+                        .font(.system(size: 21, weight: selectedTab == 2 ? .bold : .medium))
+                        .symbolEffect(.bounce.up.byLayer, value: selectedTab == 2)
 
-                        if wishlist.items.count > 0 {
-                            Circle()
-                                .fill(Color.shopPurple)
-                                .frame(width: 7, height: 7)
-                                .offset(x: 3, y: -2)
-                        }
+                    if wishlist.items.count > 0 {
+                        Circle()
+                            .fill(Color.shopPurple)
+                            .frame(width: 7, height: 7)
+                            .offset(x: 3, y: -2)
                     }
-                )
-            )
+                }
+            }
         }
         .padding(.horizontal, 28)
         .frame(height: 58)
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { dockWidth = geo.size.width }
+                    .onChange(of: geo.size.width) { _, w in dockWidth = w }
+            }
+        )
         .background(
             Capsule()
                 .fill(.ultraThinMaterial)
@@ -273,20 +293,30 @@ struct ShopFloatingIslandDock: View {
         )
         .shadow(color: Color.black.opacity(0.09), radius: 18, x: 0, y: 7)
         .shadow(color: Color.black.opacity(0.03), radius: 5, x: 0, y: 2)
-        .gesture(
-            DragGesture(minimumDistance: 24, coordinateSpace: .local)
-                .onEnded { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
-                    if value.translation.width < -28 && selectedTab < 2 {
-                        TabCoordinator.shared.selectTab(selectedTab + 1, focusSearch: false, fromSource: "dock_swipe")
-                    } else if value.translation.width > 28 && selectedTab > 0 {
-                        TabCoordinator.shared.selectTab(selectedTab - 1, focusSearch: false, fromSource: "dock_swipe")
+        .coordinateSpace(name: "dockSpace")
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12, coordinateSpace: .named("dockSpace"))
+                .onChanged { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) * 1.1,
+                          dockWidth > 0 else { return }
+                    let raw = Int((value.location.x / dockWidth) * 3.0)
+                    let hoveredIndex = min(2, max(0, raw))
+                    if hoveredIndex != selectedTab {
+                        ShopHaptics.tick()
+                        withAnimation(ShopMotion.pillSlide) {
+                            TabCoordinator.shared.selectTab(
+                                hoveredIndex,
+                                focusSearch: false,
+                                fromSource: "dock_scrub",
+                                haptic: false
+                            )
+                        }
                     }
                 }
         )
     }
 
-    private func dockButton(index: Int, content: AnyView) -> some View {
+    private func dockButton<Icon: View>(index: Int, @ViewBuilder icon: () -> Icon) -> some View {
         Button(action: {
             let isSwitchingToSearch = (index == 1)
             TabCoordinator.shared.selectTab(index, focusSearch: isSwitchingToSearch, fromSource: "dock")
@@ -302,14 +332,14 @@ struct ShopFloatingIslandDock: View {
                         .matchedGeometryEffect(id: "dock_active_pill", in: dockNamespace)
                 }
 
-                content
+                icon()
                     .foregroundColor(selectedTab == index ? Color(red: 20/255, green: 20/255, blue: 24/255) : Color(red: 140/255, green: 140/255, blue: 150/255))
-                    .scaleEffect(selectedTab == index ? 1.06 : 1.0)
+                    .scaleEffect(selectedTab == index ? 1.08 : 1.0)
                     .animation(ShopMotion.pillSlide, value: selectedTab)
             }
             .frame(width: 48, height: 48)
             .contentShape(Rectangle())
         }
-        .buttonStyle(ShopCardPressStyle(scale: 0.90, pressedOpacity: 0.85))
+        .buttonStyle(ShopCardPressStyle(scale: 0.88, pressedOpacity: 0.84))
     }
 }

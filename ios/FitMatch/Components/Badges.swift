@@ -90,9 +90,19 @@ struct SizeChip: View {
     }
 }
 
-struct WishlistButton: View {
+struct ShopWishlistHeartButton: View {
+    enum HeartStyle {
+        case whiteRing
+        case translucentDark
+        case cardFloating
+        case detailLarge
+    }
+
     let product: MatchedProduct
     var size: String? = nil
+    var style: HeartStyle = .whiteRing
+    var onToggled: ((Bool) -> Void)? = nil
+
     @ObservedObject private var wishlist = WishlistManager.shared
 
     private var isFavorite: Bool {
@@ -101,12 +111,47 @@ struct WishlistButton: View {
 
     var body: some View {
         Button(action: {
-            let impact = UIImpactFeedbackGenerator(style: .medium)
-            impact.impactOccurred()
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.55)) {
+            let willFavorite = !isFavorite
+            withAnimation(ShopMotion.heartPop) {
                 wishlist.toggleFavorite(product: product, selectedSize: size)
             }
+            onToggled?(willFavorite)
         }) {
+            heartCircle
+        }
+        .buttonStyle(ShopCardPressStyle.icon)
+        .accessibilityLabel(isFavorite ? "Rimuovi dai preferiti" : "Salva nei preferiti")
+    }
+
+    @ViewBuilder
+    private var heartCircle: some View {
+        switch style {
+        case .whiteRing:
+            ZStack {
+                Circle()
+                    .fill(Color.white.opacity(0.94))
+                    .frame(width: 30, height: 30)
+                    .overlay(Circle().stroke(Color.shopBorder.opacity(0.8), lineWidth: 0.7))
+
+                Image(systemName: isFavorite ? "heart.fill" : "heart")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(isFavorite ? .shopRed : .shopDark)
+                    .scaleEffect(isFavorite ? 1.12 : 1.0)
+                    .symbolEffect(.bounce, value: isFavorite)
+            }
+        case .translucentDark:
+            ZStack {
+                Circle()
+                    .fill(Color.black.opacity(0.32))
+                    .frame(width: 30, height: 30)
+
+                Image(systemName: isFavorite ? "heart.fill" : "heart")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(isFavorite ? .shopRed : .white)
+                    .scaleEffect(isFavorite ? 1.12 : 1.0)
+                    .symbolEffect(.bounce, value: isFavorite)
+            }
+        case .cardFloating:
             Circle()
                 .fill(Color.white)
                 .frame(width: 34, height: 34)
@@ -115,10 +160,31 @@ struct WishlistButton: View {
                     Image(systemName: isFavorite ? "heart.fill" : "heart")
                         .font(.system(size: 14, weight: .bold))
                         .foregroundColor(isFavorite ? Color(red: 235/255, green: 40/255, blue: 60/255) : Color.shopDark)
+                        .scaleEffect(isFavorite ? 1.14 : 1.0)
+                        .symbolEffect(.bounce, value: isFavorite)
+                )
+        case .detailLarge:
+            Circle()
+                .stroke(Color(red: 230/255, green: 231/255, blue: 235/255), lineWidth: 1)
+                .background(Circle().fill(Color.white))
+                .frame(width: 42, height: 42)
+                .overlay(
+                    Image(systemName: isFavorite ? "heart.fill" : "heart")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(isFavorite ? Color(red: 235/255, green: 40/255, blue: 60/255) : Color.shopDark)
                         .scaleEffect(isFavorite ? 1.15 : 1.0)
+                        .symbolEffect(.bounce, value: isFavorite)
                 )
         }
-        .buttonStyle(.plain)
+    }
+}
+
+struct WishlistButton: View {
+    let product: MatchedProduct
+    var size: String? = nil
+
+    var body: some View {
+        ShopWishlistHeartButton(product: product, size: size, style: .cardFloating)
     }
 }
 

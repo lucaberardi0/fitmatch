@@ -24,10 +24,10 @@ enum DealsViewMode: String, CaseIterable, Identifiable {
 
 struct DealsView: View {
     var embedded: Bool = false
+    var isActiveTab: Bool = true
     var onSelectPerTe: (() -> Void)? = nil
 
-    @StateObject private var api = APIService.shared
-    @ObservedObject private var wishlist = WishlistManager.shared
+    private let api = APIService.shared
     @ObservedObject private var followedManager = FollowedStoresManager.shared
     @ObservedObject private var prefs = UserPreferencesManager.shared
 
@@ -50,8 +50,9 @@ struct DealsView: View {
     @Namespace private var dealsCatNamespace
     @Namespace private var dealsModeNamespace
 
-    init(embedded: Bool = false, onSelectPerTe: (() -> Void)? = nil) {
+    init(embedded: Bool = false, isActiveTab: Bool = true, onSelectPerTe: (() -> Void)? = nil) {
         self.embedded = embedded
+        self.isActiveTab = isActiveTab
         self.onSelectPerTe = onSelectPerTe
         if let initialTop = APIService.shared.cachedTopDealsCrossStore(for: "tutti") {
             self._topDeals = State(initialValue: initialTop.deals)
@@ -210,10 +211,10 @@ struct DealsView: View {
                                 .shopFadeScaleTransition()
                             }
                         }
-                        .animation(ShopMotion.gridReflow, value: selectedCategory)
-                        .animation(ShopMotion.gridReflow, value: viewMode)
-                        .animation(ShopMotion.gridReflow, value: filters.cacheKeySuffix)
-                        .animation(.easeOut(duration: 0.2), value: isSwitchingQuery)
+                        .animation(
+                            ShopMotion.gridReflow,
+                            value: "\(selectedCategory)|\(viewMode.rawValue)|\(filters.cacheKeySuffix)|\(isSwitchingQuery)"
+                        )
 
                         Color.clear.frame(height: ShopLayout.bottomFilterDockClearance)
                     }
@@ -223,8 +224,8 @@ struct DealsView: View {
                     await loadCurrentMode(category: selectedCategory, filters: filters, mode: viewMode, forceRefresh: true)
                 }
                 .onReceive(TabCoordinator.shared.$scrollToTopEvent) { event in
-                    guard let event, event.tab == 0 else { return }
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                    guard let event, event.tab == 0, isActiveTab else { return }
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
                         scrollProxy.scrollTo("deals_top", anchor: .top)
                     }
                 }
@@ -245,6 +246,7 @@ struct DealsView: View {
                     applyQuery(category: newCategory, filters: newFilters)
                 }
             )
+            .shopSheetStyle()
         }
         .task {
             if prefs.dynamicCategories.isEmpty {
@@ -290,7 +292,7 @@ struct DealsView: View {
                         let isSelected = selectedCategory == cat.id
 
                         Button(action: {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            ShopHaptics.tap()
                             var nextFilters = filters
                             if cat.id == "uomo" || cat.id == "donna" {
                                 nextFilters.gender = nil
@@ -513,7 +515,7 @@ struct DealsView: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                NavigationLink(destination: StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name)) {
+                NavigationLink(destination: ShopLazyView(StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name))) {
                     HStack(spacing: 12) {
                         ShopStoreLogo(
                             storeName: showcase.store_name,
@@ -556,7 +558,7 @@ struct DealsView: View {
                         }
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ShopCardPressStyle.row)
 
                 Spacer(minLength: 4)
 
@@ -570,7 +572,7 @@ struct DealsView: View {
                         )
                     }
 
-                    NavigationLink(destination: StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name)) {
+                    NavigationLink(destination: ShopLazyView(StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name))) {
                         Label("Visita il negozio", systemImage: "storefront")
                     }
 
@@ -608,7 +610,7 @@ struct DealsView: View {
             }
 
             // Single Clean Footer CTA (Exact HomeView Pattern)
-            NavigationLink(destination: StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name)) {
+            NavigationLink(destination: ShopLazyView(StoreDetailView(storeId: showcase.store_id, initialStoreName: showcase.store_name))) {
                 HStack {
                     Text(showcase.total_offers > visibleProducts.count
                          ? "Tutte le \(showcase.total_offers) offerte"
@@ -629,7 +631,7 @@ struct DealsView: View {
                 }
                 .padding(.top, 2)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.row)
         }
         .shopCard(padding: ShopLayout.cardPadding, cornerRadius: ShopLayout.largeCardRadius, shadowOpacity: 0.03, shadowRadius: 8, shadowY: 2)
         .padding(.horizontal, ShopLayout.screenPadding)
@@ -642,7 +644,7 @@ struct DealsView: View {
         return VStack {
             Spacer()
             Button(action: {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                ShopHaptics.tap()
                 showingFilterSheet = true
             }) {
                 HStack(spacing: 7) {
@@ -656,6 +658,7 @@ struct DealsView: View {
                         Text("\(activeCount)")
                             .font(.system(size: 11, weight: .heavy, design: .rounded))
                             .foregroundColor(.white)
+                            .contentTransition(.numericText())
                             .frame(minWidth: 19, minHeight: 19)
                             .padding(.horizontal, 4)
                             .background(Color.shopPurple)
@@ -672,7 +675,7 @@ struct DealsView: View {
                     Capsule().stroke(activeCount > 0 ? Color.clear : Color.shopBorder, lineWidth: 1)
                 )
             }
-            .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.94))
+            .buttonStyle(ShopCardPressStyle.pill)
             .padding(.bottom, ShopLayout.toastBottomOffset)
         }
     }
@@ -937,8 +940,8 @@ struct ShopDealGridCard: View {
     var imageBackground: Color = .white
     var highlightedSize: String? = nil
 
-    @ObservedObject private var wishlist = WishlistManager.shared
     @ObservedObject private var prefs = UserPreferencesManager.shared
+    @Environment(\.shopZoomNamespace) private var zoomNamespace
 
     private var discountBadgeText: String? {
         product.discountBadge
@@ -971,7 +974,12 @@ struct ShopDealGridCard: View {
     }
 
     var body: some View {
-        NavigationLink(destination: ProductDetailView(product: matchedProduct)) {
+        let zoomId = "deals_\(showStorePill ? "top" : "store")_\(product.id)"
+
+        return NavigationLink(destination:
+            ShopLazyView(ProductDetailView(product: matchedProduct))
+                .shopZoomNavigationTransition(sourceID: zoomId, in: zoomNamespace)
+        ) {
             VStack(alignment: .leading, spacing: 5.5) {
                 ZStack(alignment: .topLeading) {
                     RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
@@ -1057,24 +1065,7 @@ struct ShopDealGridCard: View {
 
                             Spacer()
 
-                            Button(action: {
-                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.7)) {
-                                    wishlist.toggleFavorite(product: matchedProduct)
-                                }
-                            }) {
-                                ZStack {
-                                    Circle()
-                                        .fill(Color.white.opacity(0.94))
-                                        .frame(width: 30, height: 30)
-                                        .overlay(Circle().stroke(Color.shopBorder.opacity(0.8), lineWidth: 0.7))
-
-                                    Image(systemName: wishlist.isFavorite(matchedProduct.canonical_name) ? "heart.fill" : "heart")
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                        .foregroundColor(wishlist.isFavorite(matchedProduct.canonical_name) ? .shopRed : .shopDark)
-                                }
-                            }
-                            .buttonStyle(.plain)
+                            ShopWishlistHeartButton(product: matchedProduct, style: .whiteRing)
                         }
                         .padding(8)
                     }
@@ -1082,6 +1073,7 @@ struct ShopDealGridCard: View {
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 170)
+                .shopMatchedTransitionSource(id: zoomId, in: zoomNamespace)
 
                 Text(eyebrowText)
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
@@ -1130,12 +1122,11 @@ struct ShopDealGridCard: View {
                 .frame(height: 14)
             }
         }
-        .buttonStyle(ShopCardPressStyle())
+        .buttonStyle(ShopCardPressStyle.card)
         .contextMenu {
-            let isSaved = wishlist.isFavorite(matchedProduct.canonical_name)
+            let isSaved = WishlistManager.shared.isFavorite(matchedProduct.canonical_name)
             Button(action: {
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                wishlist.toggleFavorite(product: matchedProduct)
+                WishlistManager.shared.toggleFavorite(product: matchedProduct)
             }) {
                 Label(
                     isSaved ? "Rimuovi dai preferiti" : "Salva nei preferiti",
