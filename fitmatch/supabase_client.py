@@ -2713,16 +2713,18 @@ class SupabaseClient:
             return existing["data"][0]
         cid = str(uuid.uuid4())
         body = {"id": cid, "name": clean_name}
-        self._request("collections", method="POST", data=body)
+        res = self._request("collections", method="POST", data=body)
+        if res.get("status") not in (200, 201) and res.get("error"):
+            raise RuntimeError(f"Failed to create collection in Supabase: {res.get('error')}")
         return body
 
     def delete_collection(self, name: str) -> bool:
-        url = f"collections?name=eq.{urllib.parse.quote(name)}"
-        self._request(url, method="DELETE")
+        url = f"collections?name=ilike.{urllib.parse.quote(name)}"
+        res = self._request(url, method="DELETE")
         # Update items in that collection to 'Tutti'
-        w_url = f"wishlists?collection_name=eq.{urllib.parse.quote(name)}"
+        w_url = f"wishlists?collection_name=ilike.{urllib.parse.quote(name)}"
         self._request(w_url, method="PATCH", data={"collection_name": "Tutti"})
-        return True
+        return res.get("status") in (200, 204)
 
     def update_wishlist_item_collection(self, canonical_name: str, collection_name: str) -> bool:
         url = f"wishlists?canonical_name=eq.{urllib.parse.quote(canonical_name)}"

@@ -1899,7 +1899,12 @@ class Database:
                 GROUP BY c.name
                 ORDER BY c.created_at ASC
             """).fetchall()
-            return [dict(r) for r in rows]
+            results = [dict(r) for r in rows]
+            names_lower = {r["name"].lower() for r in results}
+            if "tutti" not in names_lower:
+                total_count = conn.execute("SELECT COUNT(*) FROM wishlist").fetchone()[0]
+                results.insert(0, {"name": "Tutti", "item_count": total_count})
+            return results
 
     def create_collection(self, name: str) -> Dict[str, Any]:
         """Create a new collection category."""
