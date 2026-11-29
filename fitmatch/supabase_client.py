@@ -211,6 +211,21 @@ STORE_METADATA = {
         "shipping_rule": {"standard": 4.99, "free_threshold": 50.0, "label": "Gratis da 50 €", "courier": "DHL / GLS"},
         "return_policy": "30 giorni per reso gratuito online",
         "rating_breakdown": {"score": 4.9, "positive_pct": "96%", "review_count": "145.000+", "platform": "Trustpilot / Recensioni Verificate"}
+    },
+    "puma": {
+        "name": "Puma",
+        "base_url": "https://eu.puma.com/it/it",
+        "rating": "1.5",
+        "review_count": "3.2k recensioni",
+        "description": "Store ufficiale del brand sportivo globale leader per running NITRO, HYROX, calcio, basket e training.",
+        "full_description": "Fondata a Herzogenaurach nel 1948, Puma unisce innovazione tecnica e velocità con le scarpe da gara e allenamento NITROFOAM, la suola ad alta trazione PUMAGRIP, la linea ufficiale HYROX, scarpini da calcio Ultra/Future e scarpe da basket. Lo store ufficiale italiano garantisce prodotti 100% autentici e reso gratuito.",
+        "badges": ["Brand Ufficiale", "Prodotti 100% Originali", "Reso Gratuito 30 Giorni", "Spedizione DHL"],
+        "highlights": ["Store Ufficiale Diretto", "Tecnologie NITRO & PUMAGRIP", "Reso Gratuito Entro 30gg"],
+        "location": "Sede Globale: Herzogenaurach, Germania • Store Ufficiale Italia",
+        "shipping_info": "Spedizione standard 4,95 € • Gratuita a partire da 50,00 € (30,00 € con account PUMA)",
+        "shipping_rule": {"standard": 4.95, "free_threshold": 50.0, "label": "Gratis da 50 €", "courier": "DHL"},
+        "return_policy": "Reso gratuito entro 30 giorni (60 giorni con account PUMA)",
+        "rating_breakdown": {"score": 1.5, "positive_pct": "30%", "review_count": "3.200+", "platform": "Trustpilot Verified Reviews"}
     }
 }
 

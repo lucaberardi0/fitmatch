@@ -45,6 +45,13 @@ def test_get_stores_returns_dynamic_catalog_metadata():
     assert by_id["df_sportspecialist"]["standard_shipping_cost"] == 8.00
     assert by_id["tradeinn"]["free_shipping_threshold"] is None
     assert "Sped. da" in by_id["tradeinn"]["subtitle"]
+    assert "puma" in by_id
+    assert by_id["puma"]["name"] == "Puma"
+    assert by_id["puma"]["free_shipping_threshold"] == 50.0
+    assert by_id["puma"]["standard_shipping_cost"] == 4.95
+    assert by_id["puma"]["courier"] == "DHL"
+    assert by_id["puma"]["accent_color"] == "#181818"
+    assert by_id["puma"]["country"] == "IT"
 
     cat_ids = {c["id"] for c in data["categories"]}
     for expected_cat in ("tutti", "running", "calcio", "tennis", "basket", "sci", "nuoto", "nutrizione"):

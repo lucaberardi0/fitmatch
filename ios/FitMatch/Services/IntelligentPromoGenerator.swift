@@ -49,7 +49,7 @@ struct IntelligentPromoGenerator {
             if sid == "cisalfa" || sid == "maxisport" || sid == "nike" { return 99 }
             if sid == "nencini" || sid == "sportler" || sid == "df_sportspecialist" || sid == "bshopzone" { return 100 }
             if sid == "runningwarehouse" || sid == "intersport" || sid == "tennis_point" { return 59 }
-            if sid == "adidas" || sid == "basketballstore" { return 50 }
+            if sid == "adidas" || sid == "basketballstore" || sid == "puma" { return 50 }
             return nil
         }()
 

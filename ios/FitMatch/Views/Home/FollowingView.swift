@@ -135,7 +135,7 @@ struct FollowingView: View {
         let countStr = "\(formattedCount(sc.total_offers)) articoli"
         let maxDisc = Int((sc.products.compactMap(\.discount_pct).max() ?? sc.avg_discount).rounded())
         let sid = sc.store_id.lowercased()
-        let isOfficial = (sid == "nike" || sid == "adidas" || sid == "decathlon")
+        let isOfficial = (sid == "nike" || sid == "adidas" || sid == "puma" || sid == "decathlon")
 
         if maxDisc >= 10 {
             return "\(countStr) · Fino \(IntelligentPromoGenerator.upToPercent(maxDisc))"
@@ -222,6 +222,7 @@ struct FollowingView: View {
             ("nencini", "Nencini Sport", "Articoli sportivi multimarca"),
             ("tradeinn", "Tradeinn", "Catalogo multisport internazionale"),
             ("adidas", "Adidas", "Store ufficiale Adidas"),
+            ("puma", "Puma", "Store ufficiale Puma"),
             ("runningwarehouse", "Running Warehouse Europe", "Scarpe da gara e allenamento")
         ]
         return defaults.map {

@@ -208,6 +208,7 @@ def render_admin_html() -> str:
             <option value="runningwarehouse">Running Warehouse</option>
             <option value="nencini">Nencini Sport</option>
             <option value="adidas">Adidas</option>
+            <option value="puma">Puma</option>
           </select>
         </div>
 

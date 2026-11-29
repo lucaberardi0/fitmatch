@@ -44,6 +44,9 @@ STORE_HOME_URLS = {
     "https://www.df-sportspecialist.it",
     "https://www.nike.com/it",
     "https://www.adidas.it",
+    "https://eu.puma.com",
+    "https://eu.puma.com/it",
+    "https://eu.puma.com/it/it",
     "https://www.tradeinn.com",
     "https://www.sportler.com",
     "https://www.sportler.com/it",
@@ -55,7 +58,7 @@ def _is_homepage_redirect(final_url: str) -> bool:
     if final_clean in STORE_HOME_URLS:
         return True
     parsed = urllib.parse.urlparse(final_clean)
-    return parsed.path.strip("/").lower() in {"", "it", "it-it"}
+    return parsed.path.strip("/").lower() in {"", "it", "it-it", "it/it"}
 
 
 def audit_offer_url(offer: Dict[str, Any]) -> Dict[str, Any]:

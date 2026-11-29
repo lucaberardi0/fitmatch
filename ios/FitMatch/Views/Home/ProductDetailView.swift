@@ -38,6 +38,7 @@ struct StoreRatingHelper {
         if s.contains("bshopzone") { return "4,5" }
         if s.contains("nike") { return "1,5" }
         if s.contains("adidas") { return "1,5" }
+        if s.contains("puma") { return "1,5" }
         return "4,5"
     }
 
@@ -63,6 +64,7 @@ struct StoreRatingHelper {
         if s.contains("decathlon") { return "2,7K" }
         if s.contains("nike") { return "13,2K" }
         if s.contains("adidas") { return "603" }
+        if s.contains("puma") { return "3,2K" }
         return "1,2K"
     }
 
@@ -76,7 +78,7 @@ struct StoreRatingHelper {
     /// Presents official brand stores / major trusted chains cleanly without misleading skewed Trustpilot scores (< 3.0).
     static func trustDisplay(for storeName: String, storeId: String? = nil) -> TrustDisplay {
         let low = "\(storeId ?? "") \(storeName)".lowercased()
-        let officialMonoBrands = ["nike", "adidas"]
+        let officialMonoBrands = ["nike", "adidas", "puma"]
         if officialMonoBrands.contains(where: { low.contains($0) }) {
             return TrustDisplay(isOfficial: true, badgeText: "Sito Ufficiale", ratingText: nil, reviewsText: nil)
         }

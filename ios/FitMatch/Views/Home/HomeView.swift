@@ -956,7 +956,7 @@ struct HomeView: View {
     private func storeHeaderSubtitle(for showcase: StoreShowcase) -> String {
         let numericRating = Double(showcase.rating.replacingOccurrences(of: ",", with: ".")) ?? 0
         let sid = showcase.store_id.lowercased()
-        let isOfficialFlagship = (sid == "nike" || sid == "adidas" || sid == "decathlon")
+        let isOfficialFlagship = (sid == "nike" || sid == "adidas" || sid == "puma" || sid == "decathlon")
 
         let maxDisc = Int((showcase.products.compactMap { $0.discount_pct }.max() ?? showcase.avg_discount).rounded())
         let discText = maxDisc >= 10 ? "Fino \(IntelligentPromoGenerator.upToPercent(maxDisc))" : "\(formattedOfferCount(showcase.total_offers)) articoli"

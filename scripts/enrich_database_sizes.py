@@ -31,6 +31,7 @@ from fitmatch.scrapers.decathlon import DecathlonScraper
 from fitmatch.scrapers.runningwarehouse import RunningWarehouseScraper
 from fitmatch.scrapers.nencini import NenciniSportScraper
 from fitmatch.scrapers.adidas import AdidasScraper
+from fitmatch.scrapers.puma import PumaScraper
 from fitmatch.scrapers.top4running import Top4RunningScraper
 from fitmatch.scrapers.misterrunning import MisterRunningScraper
 from fitmatch.scrapers.deporvillage import DeporvillageScraper
@@ -61,6 +62,7 @@ def get_all_scrapers():
         "runningwarehouse": RunningWarehouseScraper(),
         "nencini": NenciniSportScraper(),
         "adidas": AdidasScraper(),
+        "puma": PumaScraper(),
         "top4running": Top4RunningScraper(),
         "misterrunning": MisterRunningScraper(),
         "deporvillage": DeporvillageScraper(),
@@ -382,6 +384,7 @@ def run_enrichment_batch(
         "deporvillage",
         "runningwarehouse",
         "adidas",
+        "puma",
         "decathlon",
         "sportler",
     ]
@@ -479,6 +482,7 @@ def main():
         "maxisport",
         "nike",
         "tradeinn",
+        "puma",
         "decathlon",
         "deporvillage",
         "sportler",

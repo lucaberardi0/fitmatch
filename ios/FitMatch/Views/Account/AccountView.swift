@@ -19,6 +19,7 @@ struct AccountView: View {
     private let fallbackPartnerStores: [AccountPartnerStore] = [
         AccountPartnerStore(id: "nike", name: "Nike", subtitle: "Store ufficiale Nike · Sped. da €5,00", logoURL: nil),
         AccountPartnerStore(id: "adidas", name: "Adidas", subtitle: "Store ufficiale Adidas · Gratis da €50", logoURL: nil),
+        AccountPartnerStore(id: "puma", name: "Puma", subtitle: "Store ufficiale Puma · Gratis da €50", logoURL: nil),
         AccountPartnerStore(id: "misterrunning", name: "Mister Running", subtitle: "DHL / UPS · Gratis da €49", logoURL: nil),
         AccountPartnerStore(id: "cisalfa", name: "Cisalfa Sport", subtitle: "BRT / GLS · Gratis da €99", logoURL: nil),
         AccountPartnerStore(id: "maxisport", name: "Maxi Sport", subtitle: "GLS / DHL · Gratis da €99", logoURL: nil),

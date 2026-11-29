@@ -4,11 +4,11 @@
 ![Supabase Edge Functions](https://img.shields.io/badge/Supabase-Edge%20Functions%20(Deno)-3ECF8E?logo=supabase&logoColor=white)
 ![PostgreSQL pgvector](https://img.shields.io/badge/PostgreSQL-pgvector%20%2B%20pg__trgm-4169E1?logo=postgresql&logoColor=white)
 ![Python FastAPI](https://img.shields.io/badge/Python-3.11%2B%20FastAPI-3776AB?logo=python&logoColor=white)
-![Partner Stores](https://img.shields.io/badge/Negozi%20Partner-20%20IT%2FEU-6C47FF)
+![Partner Stores](https://img.shields.io/badge/Negozi%20Partner-21%20IT%2FEU-6C47FF)
 
 **FitMatch** è una piattaforma end-to-end per la scoperta, la comparazione prezzi in tempo reale e la consulenza tecnica su scarpe da running, trail, abbigliamento tecnico, sportwatch GPS e attrezzatura sportiva nel mercato italiano ed europeo.
 
-Combina un **motore di ricerca ibrido AI (`FTS + pgvector` con Reciprocal Rank Fusion)** su Supabase Edge Functions, una **pipeline di scraping e normalizzazione su 20 negozi partner** e un'**app iOS nativa in SwiftUI** con ricerca conversazionale Deep Dive, ricerca visiva da foto e monitoraggio cali di prezzo.
+Combina un **motore di ricerca ibrido AI (`FTS + pgvector` con Reciprocal Rank Fusion)** su Supabase Edge Functions, una **pipeline di scraping e normalizzazione su 21 negozi partner** e un'**app iOS nativa in SwiftUI** con ricerca conversazionale Deep Dive, ricerca visiva da foto e monitoraggio cali di prezzo.
 
 ---
 
@@ -16,7 +16,7 @@ Combina un **motore di ricerca ibrido AI (`FTS + pgvector` con Reciprocal Rank F
 
 | Metrica | Stato Attuale |
 | :--- | :--- |
-| **Negozi partner integrati** | **20** retailer sportivi IT/EU |
+| **Negozi partner integrati** | **21** retailer sportivi IT/EU |
 | **Prodotti canonici indicizzati** | **38.800+** modelli sportivi unificati cross-store |
 | **Offerte attive monitorate** | **61.000+** con taglie e costi di spedizione reali per store |
 | **Copertura semantica vettoriale** | **37.700+** prodotti indicizzati con embedding HNSW binario (`pgvector`) |
@@ -52,7 +52,7 @@ flowchart TD
 
     subgraph Ingestion ["🕷️ Ingestion & Scraping Engine (Python / Render)"]
         FastAPI["FastAPI & SyncScheduler\nfitmatch-backend-klhv.onrender.com"]
-        Scrapers["20 Scraper Paralleli\ncurl_cffi (TLS JA3) + API Partner"]
+        Scrapers["21 Scraper Paralleli\ncurl_cffi (TLS JA3) + API Partner"]
         Normalizer["ProductNormalizer\nEstrazione Brand/Categoria da Titoli & URL\nClustering Cross-Store"]
     end
 
@@ -104,7 +104,7 @@ Tutte le funzionalità AI girano su **Supabase Edge Functions** a bassa latenza 
 
 ---
 
-## 🎯 20 Negozi Partner Integrati
+## 🎯 21 Negozi Partner Integrati
 
 Tutti gli store includono **regole di spedizione reali** (costo standard, soglia spedizione gratuita e corriere) sincronizzate automaticamente dal trigger Postgres `trg_store_offers_sync_shipping` e da [`fitmatch/supabase_client.py`](fitmatch/supabase_client.py).
 
@@ -122,14 +122,15 @@ Tutti gli store includono **regole di spedizione reali** (costo standard, soglia
 | 10 | **Sportler** | `sportler.com` | Outdoor, alpinismo, sci & running | FactFinder API |
 | 11 | **Nike Ufficiale** | `nike.com/it` | Catalogo ufficiale Nike, ACG & Jordan | Official Store API |
 | 12 | **Adidas Ufficiale** | `adidas.it` | Catalogo ufficiale Adizero, Terrex & Originals | Official Store API |
-| 13 | **Tradeinn** | `tradeinn.com` | Runnerinn, Bikeinn, Trekkinn, Smashinn, Swiminn | Google Retail Search API |
-| 14 | **DF Sport Specialist** | `df-sportspecialist.it` | Montagna, running, outdoor, padel & ciclismo | Shopify Storefront |
-| 15 | **SportIT** | `sportit.com` | Calcio, padel, tennis, running, nuoto & sci | Shopify Storefront |
-| 16 | **Tennis-Point** | `tennis-point.it` | Specialista europeo tennis & padel | Shopify Storefront |
-| 17 | **Basketball Store** | `basketballstore.net` | Specialista basket & NBA | Shopify Storefront |
-| 18 | **NonSoloSport** | `nonsolosport.it` | Multisport & footwear omnicanale | Shopify Storefront |
-| 19 | **Intersport Italia** | `intersport.it` | Multisport, sci, calcio, running & ciclismo | Shopify Storefront |
-| 20 | **Bshopzone** | `bshopzone.it` | Outdoor, arrampicata, trail & scialpinismo | Shopify Storefront |
+| 13 | **Puma Ufficiale** | `eu.puma.com/it/it` | Running NITRO, HYROX, Calcio, Basket & Training | Official GraphQL API |
+| 14 | **Tradeinn** | `tradeinn.com` | Runnerinn, Bikeinn, Trekkinn, Smashinn, Swiminn | Google Retail Search API |
+| 15 | **DF Sport Specialist** | `df-sportspecialist.it` | Montagna, running, outdoor, padel & ciclismo | Shopify Storefront |
+| 16 | **SportIT** | `sportit.com` | Calcio, padel, tennis, running, nuoto & sci | Shopify Storefront |
+| 17 | **Tennis-Point** | `tennis-point.it` | Specialista europeo tennis & padel | Shopify Storefront |
+| 18 | **Basketball Store** | `basketballstore.net` | Specialista basket & NBA | Shopify Storefront |
+| 19 | **NonSoloSport** | `nonsolosport.it` | Multisport & footwear omnicanale | Shopify Storefront |
+| 20 | **Intersport Italia** | `intersport.it` | Multisport, sci, calcio, running & ciclismo | Shopify Storefront |
+| 21 | **Bshopzone** | `bshopzone.it` | Outdoor, arrampicata, trail & scialpinismo | Shopify Storefront |
 
 ---
 
@@ -159,7 +160,7 @@ fitmatch/
 │       ├── delete-account/index.ts # Eliminazione definitiva account e dati (GDPR Art. 17)
 │       └── visual-search/index.ts  # Riconoscimento prodotti sportivi da immagine
 ├── fitmatch/
-│   ├── scrapers/                   # 20 scraper partner (registry.py, shopify_stores.py, store dedicati)
+│   ├── scrapers/                   # 21 scraper partner (registry.py, shopify_stores.py, store dedicati)
 │   ├── matcher/normalizer.py       # Estrazione brand/categoria (titoli + URL), deduplica & clustering
 │   ├── crawler.py                  # Crawler multi-store e orchestrazione indicizzazione
 │   ├── supabase_client.py          # Client DB/upsert offerte con spedizioni reali

@@ -11,6 +11,7 @@ from fitmatch.scrapers.decathlon import DecathlonScraper
 from fitmatch.scrapers.sportler import SportlerScraper
 from fitmatch.scrapers.nike import NikeScraper
 from fitmatch.scrapers.adidas import AdidasScraper
+from fitmatch.scrapers.puma import PumaScraper
 from fitmatch.scrapers.tradeinn import TradeinnScraper
 from fitmatch.scrapers.df_sport import DFSportScraper
 from fitmatch.scrapers.shopify_stores import (
@@ -36,6 +37,7 @@ __all__ = [
     "SportlerScraper",
     "NikeScraper",
     "AdidasScraper",
+    "PumaScraper",
     "TradeinnScraper",
     "DFSportScraper",
     "SportITScraper",

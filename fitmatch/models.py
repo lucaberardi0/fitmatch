@@ -347,6 +347,7 @@ STORE_SHIPPING_RULES = {
     "sportler": {"standard": 4.95, "free_threshold": 100.0, "courier": "SDA / Corriere Espresso"},
     "nike": {"standard": 5.00, "free_threshold": 99.0, "courier": "UPS / DPD"},
     "adidas": {"standard": 4.99, "free_threshold": 50.0, "courier": "Poste / BRT"},
+    "puma": {"standard": 4.95, "free_threshold": 50.0, "courier": "DHL"},
     "tradeinn": {"standard": 4.99, "free_threshold": None, "courier": "DHL / UPS / GLS / Poste"},
     "df_sportspecialist": {"standard": 8.00, "free_threshold": 100.0, "courier": "Corriere Espresso"},
     "df_sport": {"standard": 8.00, "free_threshold": 100.0, "courier": "Corriere Espresso"},

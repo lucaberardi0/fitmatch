@@ -239,6 +239,7 @@ struct ShopStoreLogo: View {
         if s.contains("running warehouse") || s.contains("warehouse") { return "store_runningwarehouse" }
         if s.contains("nike") { return "store_nike" }
         if s.contains("adidas") { return "store_adidas" }
+        if s.contains("puma") { return "store_puma" }
         return nil
     }
 
@@ -267,6 +268,7 @@ struct ShopStoreLogo: View {
         if s.contains("bshopzone") { return "BZ" }
         if s.contains("nike") { return "NK" }
         if s.contains("adidas") { return "AD" }
+        if s.contains("puma") { return "PM" }
         let words = storeName.components(separatedBy: " ").filter { !$0.isEmpty }
         if words.count >= 2 {
             return "\(words[0].prefix(1))\(words[1].prefix(1))".uppercased()
@@ -300,6 +302,7 @@ struct ShopStoreLogo: View {
         if s.contains("bshopzone") { return Color(red: 46/255, green: 125/255, blue: 50/255) }
         if s.contains("nike") { return Color(red: 98/255, green: 125/255, blue: 86/255) }
         if s.contains("adidas") { return Color(red: 17/255, green: 17/255, blue: 17/255) }
+        if s.contains("puma") { return Color(red: 24/255, green: 24/255, blue: 24/255) }
         return .shopPurple
     }
 

@@ -18,6 +18,7 @@ from fitmatch.scrapers.decathlon import DecathlonScraper
 from fitmatch.scrapers.sportler import SportlerScraper
 from fitmatch.scrapers.nike import NikeScraper
 from fitmatch.scrapers.adidas import AdidasScraper
+from fitmatch.scrapers.puma import PumaScraper
 from fitmatch.scrapers.tradeinn import TradeinnScraper
 from fitmatch.scrapers.df_sport import DFSportScraper
 from fitmatch.scrapers.shopify_stores import (
@@ -97,6 +98,7 @@ class CategoryCrawler:
         self.sportler = SportlerScraper()
         self.nike = NikeScraper()
         self.adidas = AdidasScraper()
+        self.puma = PumaScraper()
         self.tradeinn = TradeinnScraper()
         self.df_sport = DFSportScraper()
         self.sportit = SportITScraper()
@@ -1614,6 +1616,238 @@ class CategoryCrawler:
         logger.info(f"[Adidas] Indexed {total_indexed} products in {round(duration, 1)}s.")
         return total_indexed
 
+    def crawl_puma(self, max_items: int = 500) -> int:
+        """Crawl Puma Italy official catalog across running, HYROX, trail, training, football, and basketball."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        start_time = time.time()
+        logger.info(f"[Puma] Starting catalog crawl (target: {max_items} items)...")
+        total_indexed = 0
+        batch: List[Dict[str, Any]] = []
+        seen_variants = set()
+        master_cache: Dict[str, Optional[Dict[str, Any]]] = {}
+
+        categories = [
+            (
+                "//catalog01/it_IT/categories<{catalog01_sports}/categories<{catalog01_sports_collections0performance0running}/categories<{catalog01_sports_collections0performance0running_collections0performance0running0shoes}/",
+                "running_shoes",
+                "Unisex",
+            ),
+            (
+                "//catalog01/it_IT/categories<{catalog01_sports}/categories<{catalog01_sports_collections0performance0running}/categories<{catalog01_sports_collections0performance0running_collections0running0trail}/",
+                "trail_running",
+                "Unisex",
+            ),
+            (
+                "//catalog01/it_IT/categories<{catalog01_sports}/categories<{catalog01_sports_sports0fitness0and0training}/categories<{catalog01_sports_sports0fitness0and0training_sports0fitness0and0training0hyrox}/",
+                "fitness",
+                "Unisex",
+            ),
+            (
+                "//catalog01/it_IT/categories<{catalog01_sports}/categories<{catalog01_sports_collections0performance0running}/categories<{catalog01_sports_collections0performance0running_collections0performance0running0apparel}/",
+                "apparel",
+                "Unisex",
+            ),
+            (
+                "//catalog01/it_IT/categories<{catalog01_sports}/categories<{catalog01_sports_collections0performance0running}/categories<{catalog01_sports_collections0performance0running_collections0performance0running0accessories}/",
+                "gear",
+                "Unisex",
+            ),
+            (
+                "//catalog01/it_IT/categories<{catalog01_sports}/categories<{catalog01_sports_sports0fitness0and0training}/categories<{catalog01_sports_sports0fitness0and0training_sports0fitness0and0training0gym0shoes}/",
+                "fitness",
+                "Unisex",
+            ),
+            (
+                "//catalog01/it_IT/categories<{catalog01_sports}/categories<{catalog01_sports_sports0fitness0and0training}/categories<{catalog01_sports_sports0fitness0and0training_sports0fitness0and0training0gym0styles}/",
+                "apparel",
+                "Unisex",
+            ),
+            (
+                "//catalog01/it_IT/categories<{catalog01_sports}/categories<{catalog01_sports_collections0performance0football}/categories<{catalog01_sports_collections0performance0football_collections0performance0football0boots}/",
+                "football_boots",
+                "Unisex",
+            ),
+            (
+                "//catalog01/it_IT/categories<{catalog01_sports}/categories<{catalog01_sports_collections0performance0basketball}/categories<{catalog01_sports_collections0performance0basketball_collections0basketball0shoes}/",
+                "basketball",
+                "Unisex",
+            ),
+            (
+                "//catalog01/it_IT/categories<{catalog01_sports}/categories<{catalog01_sports_collections0performance0football}/categories<{catalog01_sports_collections0performance0football_collections0football0apparel}/",
+                "apparel",
+                "Unisex",
+            ),
+            (
+                "//catalog01/it_IT/categories<{catalog01_sports}/categories<{catalog01_sports_collections0performance0basketball}/categories<{catalog01_sports_collections0performance0basketball_collections0basketball0apparel}/",
+                "apparel",
+                "Unisex",
+            ),
+        ]
+
+        per_cat_cap = max(25, max_items // 6)
+        page_size = 48
+
+        for location, fallback_cat, default_gender in categories:
+            if total_indexed >= max_items:
+                break
+            start_idx = 0
+            cat_indexed = 0
+
+            while total_indexed < max_items and cat_indexed < per_cat_cap:
+                sec = self.puma.search_catalog_graphql(
+                    location=location,
+                    limit=page_size,
+                    start_index=start_idx,
+                    view="lister",
+                )
+                items = sec.get("items") or []
+                if not items:
+                    break
+
+                page_candidates: List[Dict[str, Any]] = []
+                for item in items:
+                    try:
+                        hit = item.get("productSearchHit") or {}
+                        vp = hit.get("variantProduct") or {}
+                        mp = hit.get("masterProduct") or {}
+
+                        master_id = str(vp.get("masterId") or hit.get("masterId") or mp.get("id") or "").strip()
+                        color_val = str(vp.get("colorValue") or hit.get("color") or "").strip()
+                        variant_id = str(vp.get("id") or item.get("id") or f"{master_id}_{color_val}").strip()
+                        if not master_id or not variant_id or variant_id in seen_variants:
+                            continue
+
+                        name = (vp.get("header") or vp.get("name") or mp.get("header") or mp.get("name") or "").strip()
+                        if not name:
+                            continue
+
+                        if vp.get("orderable") is False:
+                            continue
+
+                        price, orig_price = self.puma.extract_prices(vp.get("productPrice"))
+                        if not price or price <= 0:
+                            continue
+
+                        seen_variants.add(variant_id)
+                        gallery = self.puma.extract_gallery_from_images(vp.get("images"), preview=vp.get("preview"), limit=8)
+                        page_candidates.append({
+                            "master_id": master_id,
+                            "color_value": color_val,
+                            "variant_id": variant_id,
+                            "name": name,
+                            "price": price,
+                            "orig_price": orig_price,
+                            "gallery": gallery,
+                        })
+                    except Exception as e:
+                        logger.debug(f"[Puma] Candidate parse error: {e}")
+                        continue
+
+                missing_masters = [
+                    mid for mid in dict.fromkeys(c["master_id"] for c in page_candidates)
+                    if mid not in master_cache
+                ]
+                if missing_masters:
+                    with ThreadPoolExecutor(max_workers=min(len(missing_masters), 6)) as pool:
+                        fetched = list(pool.map(self.puma.fetch_product_details_by_master, missing_masters))
+                    for mid, pdata in zip(missing_masters, fetched):
+                        master_cache[mid] = pdata
+
+                for c in page_candidates:
+                    try:
+                        prod = master_cache.get(c["master_id"])
+                        var = self.puma._match_variation(prod, c["color_value"]) if prod else None
+                        slug = (var.get("slug") if isinstance(var, dict) else None) or (prod.get("slug") if prod else None)
+                        url = self.puma.build_pdp_url(
+                            master_id=c["master_id"],
+                            color_value=c["color_value"],
+                            slug=slug,
+                            title=c["name"],
+                        )
+
+                        category = self._detect_category(c["name"], url=url)
+                        if category == "non_sport":
+                            continue
+                        if category in ("shoes", "gear") and fallback_cat not in ("shoes", "gear"):
+                            category = fallback_cat
+
+                        var_gender = var.get("gender") if isinstance(var, dict) else None
+                        resolved_puma_gender = self.puma._resolve_puma_gender(var_gender, title=c["name"], url=url)
+                        if resolved_puma_gender == "women":
+                            gender = "Donna"
+                        elif resolved_puma_gender == "men":
+                            gender = "Uomo"
+                        else:
+                            gender = self.normalizer.extract_gender(c["name"], url) or default_gender
+
+                        sizes: List[str] = []
+                        gallery = c["gallery"]
+                        in_stock = False
+                        if isinstance(var, dict):
+                            sizes = self.puma.extract_verified_sizes_from_variation(var, title=c["name"], url=url)
+                            var_gallery = self.puma.extract_gallery_from_images(
+                                var.get("images"),
+                                preview=var.get("preview"),
+                                limit=8,
+                            )
+                            if var_gallery:
+                                gallery = var_gallery
+                            in_stock = bool(var.get("orderable")) and bool(sizes)
+
+                        if not in_stock:
+                            continue
+
+                        offer = Offer(
+                            store_id=self.puma.store_id,
+                            store_name=self.puma.store_name,
+                            product_id=c["variant_id"],
+                            title=c["name"],
+                            brand="Puma",
+                            price=c["price"],
+                            original_price=c["orig_price"],
+                            url=url,
+                            image_url=gallery[0] if gallery else None,
+                            gallery_images=gallery,
+                            available_sizes=sizes,
+                            in_stock=in_stock,
+                        )
+
+                        cluster_key = self.normalizer.extract_cluster_key(offer)
+                        canonical = self.normalizer.build_canonical_display_name(offer.title, "Puma")
+
+                        batch.append({
+                            "cluster_key": cluster_key,
+                            "canonical_name": canonical,
+                            "brand": "Puma",
+                            "category": category,
+                            "gender": gender,
+                            "offer": offer,
+                        })
+
+                        total_indexed += 1
+                        cat_indexed += 1
+                        if len(batch) >= self.BATCH_SIZE:
+                            self._flush_batch(batch)
+
+                        if total_indexed >= max_items or cat_indexed >= per_cat_cap:
+                            break
+                    except Exception as e:
+                        logger.debug(f"[Puma] Offer parse error: {e}")
+                        continue
+
+                start_idx += len(items)
+                total_items = (sec.get("results") or {}).get("totalItems")
+                if total_items is not None and start_idx >= int(total_items):
+                    break
+                time.sleep(0.1)
+
+        self._flush_batch(batch)
+        duration = time.time() - start_time
+        self.db.record_crawl_log("puma", "catalog", total_indexed, duration, session_id=self.current_session_id)
+        logger.info(f"[Puma] Indexed {total_indexed} products in {round(duration, 1)}s.")
+        return total_indexed
+
     def crawl_tradeinn(self, max_items: int = 500) -> int:
         """Crawl Tradeinn catalog across sports categories."""
         start_time = time.time()
@@ -1860,6 +2094,7 @@ class CategoryCrawler:
             "sportler": self.crawl_sportler,
             "nike": self.crawl_nike,
             "adidas": self.crawl_adidas,
+            "puma": self.crawl_puma,
             "tradeinn": self.crawl_tradeinn,
             "df_sportspecialist": self.crawl_df_sport,
             "df_sport": self.crawl_df_sport,
@@ -1903,6 +2138,7 @@ class CategoryCrawler:
             ("sportler", self.crawl_sportler),
             ("nike", self.crawl_nike),
             ("adidas", self.crawl_adidas),
+            ("puma", self.crawl_puma),
             ("tradeinn", self.crawl_tradeinn),
             ("df_sportspecialist", self.crawl_df_sport),
             ("sportit", self.crawl_sportit),

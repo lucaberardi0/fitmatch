@@ -237,9 +237,15 @@ struct ProductBrandHelper {
             }
         }
 
-        // 2. If fallback is a valid brand and not a store name, use it
+        // 2. If fallback is a valid brand (including official mono-brand flagship names) and not a multi-brand store name, use it
         if let fb = fallback?.trimmingCharacters(in: .whitespacesAndNewlines), !fb.isEmpty {
             let fbLow = fb.lowercased()
+            if ["nike", "adidas", "puma"].contains(fbLow) {
+                for b in knownBrands where b.lowercased() == fbLow {
+                    return b
+                }
+                return fb.capitalized
+            }
             if !knownStores.contains(fbLow) {
                 for b in knownBrands {
                     if fbLow.contains(b.lowercased()) { return b }
@@ -501,7 +507,7 @@ struct Offer: Identifiable, Codable, Hashable {
                         s.contains("decathlon") ? 60.0 :
                         s.contains("sportit") ? 59.90 :
                         (s.contains("warehouse") || s.contains("tennis_point") || s.contains("intersport")) ? 59.0 :
-                        (s.contains("basketball") || s.contains("adidas")) ? 50.0 : 49.0)
+                        (s.contains("basketball") || s.contains("adidas") || s.contains("puma")) ? 50.0 : 49.0)
         let standard = s.contains("warehouse") || s.contains("bshopzone") ? 10.00 :
                        s.contains("cisalfa") ? 9.90 :
                        s.contains("df_sport") ? 8.00 :
@@ -511,7 +517,7 @@ struct Offer: Identifiable, Codable, Hashable {
                        (s.contains("nencini") || s.contains("intersport")) ? 5.90 :
                        (s.contains("nike") || s.contains("nonsolosport")) ? 5.00 :
                        (s.contains("alltricks") || s.contains("depor") || s.contains("decathlon") || s.contains("tradeinn") || s.contains("adidas")) ? 4.99 :
-                       s.contains("sportler") ? 4.95 : 4.90
+                       (s.contains("sportler") || s.contains("puma")) ? 4.95 : 4.90
         if let threshold, price >= threshold {
             return 0.0
         }

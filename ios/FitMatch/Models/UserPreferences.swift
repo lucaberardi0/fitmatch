@@ -289,7 +289,7 @@ struct ActiveStoreItem: Codable, Identifiable, Hashable {
             ("sportler", "SP"), ("sportit", "SI"), ("df sport", "DF"),
             ("sportspecialist", "DF"), ("tradeinn", "TI"), ("tennis", "TP"),
             ("basketball", "BS"), ("nonsolosport", "NS"), ("intersport", "IS"),
-            ("bshopzone", "BZ"), ("nike", "NK"), ("adidas", "AD")
+            ("bshopzone", "BZ"), ("nike", "NK"), ("adidas", "AD"), ("puma", "PM")
         ]
         for (token, code) in knownOverrides where lower.contains(token) {
             return code

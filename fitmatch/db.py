@@ -1333,6 +1333,7 @@ class Database:
             "sportler": "4.8",
             "nike": "4.9",
             "adidas": "4.8",
+            "puma": "4.8",
             "tradeinn": "4.7",
             "df_sportspecialist": "4.8"
         }
@@ -1662,6 +1663,26 @@ class Database:
                     "positive_pct": "94%",
                     "review_count": "38.000+",
                     "platform": "Trustpilot / Feedaty"
+                }
+            },
+            "puma": {
+                "name": "Puma",
+                "base_url": "https://eu.puma.com/it/it",
+                "rating": "1.5",
+                "review_count": "3.2k recensioni",
+                "description": "Store ufficiale del brand sportivo globale leader per running NITRO, HYROX, calcio, basket e training.",
+                "full_description": "Fondata a Herzogenaurach nel 1948, Puma è protagonista nello sport ad alte prestazioni con la tecnologia in schiuma NITROFOAM, le piastre in carbonio PWRPLATE, la suola ad alta trazione PUMAGRIP e la partnership ufficiale HYROX. Lo store ufficiale italiano garantisce prodotti 100% autentici e reso gratuito.",
+                "badges": ["Brand Ufficiale", "Prodotti 100% Originali", "Reso Gratuito 30 Giorni", "Spedizione DHL"],
+                "highlights": ["Store Ufficiale Diretto", "Linea NITRO & HYROX", "Reso Facile & Gratuito"],
+                "location": "Sede Globale: Herzogenaurach, Germania • Store Ufficiale Italia",
+                "shipping_info": "Spedizione standard 4,95 € • Gratuita da 50,00 € (30,00 € con account PUMA)",
+                "shipping_rule": {"standard": 4.95, "free_threshold": 50.0, "label": "Gratis da 50 €", "courier": "DHL"},
+                "return_policy": "Reso gratuito entro 30 giorni (60 giorni con account PUMA)",
+                "rating_breakdown": {
+                    "score": 1.5,
+                    "positive_pct": "30%",
+                    "review_count": "3.200+",
+                    "platform": "Trustpilot Verified Reviews"
                 }
             }
         }

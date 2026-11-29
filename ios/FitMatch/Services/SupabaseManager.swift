@@ -1910,8 +1910,8 @@ class SupabaseManager: ObservableObject {
                 }
 
                 return v2Showcases.sorted {
-                    let s0IsBrand = $0.store_id == "nike" || $0.store_id == "adidas"
-                    let s1IsBrand = $1.store_id == "nike" || $1.store_id == "adidas"
+                    let s0IsBrand = $0.store_id == "nike" || $0.store_id == "adidas" || $0.store_id == "puma"
+                    let s1IsBrand = $1.store_id == "nike" || $1.store_id == "adidas" || $1.store_id == "puma"
                     if s0IsBrand && !s1IsBrand { return true }
                     if !s0IsBrand && s1IsBrand { return false }
                     return $0.total_offers > $1.total_offers
@@ -2032,8 +2032,8 @@ class SupabaseManager: ObservableObject {
                 }
 
                 return fastShowcases.sorted {
-                    let s0IsBrand = $0.store_id == "nike" || $0.store_id == "adidas"
-                    let s1IsBrand = $1.store_id == "nike" || $1.store_id == "adidas"
+                    let s0IsBrand = $0.store_id == "nike" || $0.store_id == "adidas" || $0.store_id == "puma"
+                    let s1IsBrand = $1.store_id == "nike" || $1.store_id == "adidas" || $1.store_id == "puma"
                     if s0IsBrand && !s1IsBrand { return true }
                     if !s0IsBrand && s1IsBrand { return false }
                     return $0.total_offers > $1.total_offers

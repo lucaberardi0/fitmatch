@@ -294,6 +294,9 @@ class UserPreferencesManager: ObservableObject {
             } else if (sid == "adidas" || sname == "adidas") && brandsLow.contains("adidas") {
                 score += 120
                 badge = "Store ufficiale"
+            } else if (sid == "puma" || sname == "puma") && brandsLow.contains("puma") {
+                score += 120
+                badge = "Store ufficiale"
             }
 
             if hasCycling {
@@ -325,7 +328,7 @@ class UserPreferencesManager: ObservableObject {
                 }
             }
             if hasBasket {
-                if sid.contains("basketball") || sid.contains("nike") || sid.contains("adidas") {
+                if sid.contains("basketball") || sid.contains("nike") || sid.contains("adidas") || sid.contains("puma") {
                     score += 75
                     badge = badge ?? (sid.contains("basketball") ? "Top per Basket" : nil)
                 }
@@ -676,11 +679,14 @@ class UserPreferencesManager: ObservableObject {
             score += 180.0
         }
 
-        // 2. Flagship store of user's favorite brand (Nike, Adidas) (+70 pts)
+        // 2. Flagship store of user's favorite brand (Nike, Adidas, Puma) (+70 pts)
         if sid == "nike" && preferences.favoriteBrands.contains(where: { $0.caseInsensitiveCompare("Nike") == .orderedSame }) {
             score += 70.0
         }
         if sid == "adidas" && preferences.favoriteBrands.contains(where: { $0.caseInsensitiveCompare("Adidas") == .orderedSame }) {
+            score += 70.0
+        }
+        if sid == "puma" && preferences.favoriteBrands.contains(where: { $0.caseInsensitiveCompare("Puma") == .orderedSame }) {
             score += 70.0
         }
 
@@ -706,7 +712,7 @@ class UserPreferencesManager: ObservableObject {
         score += Double(atlCount) * 3.5
 
         // 5. Store quality baseline (avoid unfairly penalizing official brands with skewed Trustpilot scores)
-        let isOfficialFlagship = (sid == "nike" || sid == "adidas" || sid == "decathlon")
+        let isOfficialFlagship = (sid == "nike" || sid == "adidas" || sid == "puma" || sid == "decathlon")
         let rawRating = Double(showcase.rating.replacingOccurrences(of: ",", with: ".")) ?? 4.5
         let effectiveRating = isOfficialFlagship ? max(rawRating, 4.4) : max(rawRating, 3.5)
         score += effectiveRating * 4.0
