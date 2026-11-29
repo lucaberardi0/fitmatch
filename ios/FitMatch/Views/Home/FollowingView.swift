@@ -71,7 +71,8 @@ struct FollowingView: View {
             shoeSize: prefs.preferredShoeSize,
             apparelSize: prefs.preferredApparelSize,
             sports: prefs.selectedSports,
-            brands: prefs.favoriteBrands
+            brands: prefs.favoriteBrands,
+            gender: prefs.preferredGender
         )
 
         if let cachedFeed = APIService.shared.cachedFollowingFeed(for: cacheKey), !cachedFeed.isEmpty {
@@ -102,7 +103,7 @@ struct FollowingView: View {
         let ids = followedStoreIds.joined(separator: ",")
         let sports = p.selectedSports.sorted().joined(separator: ",")
         let brands = p.favoriteBrands.sorted().joined(separator: ",")
-        return "\(ids)|\(selectedMode.rawValue)|\(onlyMySize ? 1 : 0)|\(p.preferredShoeSize)|\(p.preferredApparelSize)|\(sports)|\(brands)"
+        return "\(ids)|\(selectedMode.rawValue)|\(onlyMySize ? 1 : 0)|\(p.preferredShoeSize)|\(p.preferredApparelSize)|\(p.preferredGender)|\(sports)|\(brands)"
     }
 
     private var hasPreferredSize: Bool {
@@ -1271,7 +1272,8 @@ struct FollowingView: View {
             shoeSize: prefs.preferredShoeSize,
             apparelSize: prefs.preferredApparelSize,
             sports: prefs.selectedSports,
-            brands: prefs.favoriteBrands
+            brands: prefs.favoriteBrands,
+            gender: prefs.preferredGender
         )
 
         if !forceRefresh, let cached = api.cachedFollowingFeed(for: key), !cached.isEmpty {
@@ -1300,6 +1302,7 @@ struct FollowingView: View {
                 apparelSize: prefs.preferredApparelSize,
                 sports: prefs.selectedSports,
                 brands: prefs.favoriteBrands,
+                gender: prefs.preferredGender,
                 perStore: 12,
                 highlightsLimit: 12,
                 forceRefresh: forceRefresh

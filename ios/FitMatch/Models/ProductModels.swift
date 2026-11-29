@@ -78,6 +78,23 @@ final class DynamicCatalogRegistry {
         }
     }
 
+    /// Updates known catalog brands directly from Supabase while preserving cached stores and categories.
+    func updateBrands(_ brands: [String]) {
+        guard !brands.isEmpty else { return }
+        lock.lock()
+        let merged = ActiveStoresResponse(
+            active_stores: storesList,
+            categories: categoriesList.isEmpty ? nil : categoriesList,
+            known_brands: brands
+        )
+        apply(merged)
+        lock.unlock()
+
+        if let encoded = try? JSONEncoder().encode(merged) {
+            UserDefaults.standard.set(encoded, forKey: storageKey)
+        }
+    }
+
     func storeItem(for identifier: String) -> ActiveStoreItem? {
         let low = identifier.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         guard !low.isEmpty else { return nil }

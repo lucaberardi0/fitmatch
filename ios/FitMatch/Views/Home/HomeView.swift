@@ -56,7 +56,8 @@ struct HomeView: View {
             apparelSize: prefs.preferredApparelSize,
             sports: prefs.selectedSports,
             brands: prefs.favoriteBrands,
-            hiddenStores: hidden
+            hiddenStores: hidden,
+            gender: prefs.preferredGender
         )
         let cachedHL = APIService.shared.cachedHomeHighlights(for: hlKey) ?? .empty
         self._highlights = State(initialValue: cachedHL)
@@ -111,7 +112,8 @@ struct HomeView: View {
             apparelSize: p.preferredApparelSize,
             sports: p.selectedSports,
             brands: p.favoriteBrands,
-            hiddenStores: Array(followedManager.hiddenStoreIds)
+            hiddenStores: Array(followedManager.hiddenStoreIds),
+            gender: p.preferredGender
         )
     }
 
@@ -448,7 +450,7 @@ struct HomeView: View {
         let hidden = followedManager.hiddenStoreIds.sorted().joined(separator: ",")
         let sports = prefsManager.preferences.selectedSports.joined(separator: ",")
         let brands = prefsManager.preferences.favoriteBrands.joined(separator: ",")
-        return "\(showcases.count)|\(prefsManager.preferences.preferredShoeSize)|\(prefsManager.preferences.preferredApparelSize)|\(sports)|\(brands)|\(followed)|\(hidden)"
+        return "\(showcases.count)|\(prefsManager.preferences.preferredShoeSize)|\(prefsManager.preferences.preferredApparelSize)|\(prefsManager.preferences.preferredGender)|\(sports)|\(brands)|\(followed)|\(hidden)"
     }
 
     private static func computeRankedShowcases(from source: [StoreShowcase]) -> [StoreShowcase] {
@@ -1547,6 +1549,7 @@ struct HomeView: View {
                 sports: p.selectedSports,
                 brands: p.favoriteBrands,
                 hiddenStores: hidden,
+                gender: p.preferredGender,
                 limitPerSection: 10,
                 forceRefresh: forceRefresh
             )

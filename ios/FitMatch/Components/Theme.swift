@@ -502,3 +502,77 @@ extension View {
         }
     }
 }
+
+// MARK: - Shared Wrapping Chip Flow Layout
+
+struct ShopFlowLayout: Layout {
+    var spacing: CGFloat = 8
+    var alignment: HorizontalAlignment = .leading
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxRowWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x + size.width > maxWidth && x > 0 {
+                maxRowWidth = max(maxRowWidth, x - spacing)
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        maxRowWidth = max(maxRowWidth, max(0, x - spacing))
+        return CGSize(width: proposal.width ?? maxRowWidth, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        struct RowItem {
+            let subview: LayoutSubview
+            let size: CGSize
+        }
+
+        var rows: [[RowItem]] = []
+        var currentRow: [RowItem] = []
+        var x: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x + size.width > bounds.width && !currentRow.isEmpty {
+                rows.append(currentRow)
+                currentRow = []
+                x = 0
+            }
+            currentRow.append(RowItem(subview: subview, size: size))
+            x += size.width + spacing
+        }
+        if !currentRow.isEmpty {
+            rows.append(currentRow)
+        }
+
+        var y = bounds.minY
+        for row in rows {
+            let rowWidth = row.reduce(0) { $0 + $1.size.width } + spacing * CGFloat(max(0, row.count - 1))
+            let rowHeight = row.reduce(0) { max($0, $1.size.height) }
+            var curX: CGFloat
+            switch alignment {
+            case .center:
+                curX = bounds.minX + max(0, (bounds.width - rowWidth) / 2.0)
+            case .trailing:
+                curX = bounds.maxX - rowWidth
+            default:
+                curX = bounds.minX
+            }
+            for item in row {
+                item.subview.place(at: CGPoint(x: curX, y: y), proposal: ProposedViewSize(item.size))
+                curX += item.size.width + spacing
+            }
+            y += rowHeight + spacing
+        }
+    }
+}

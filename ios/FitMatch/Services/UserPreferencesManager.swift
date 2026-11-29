@@ -110,7 +110,9 @@ class UserPreferencesManager: ObservableObject {
     ]
 
     private static let fallbackBrands: [String] = [
-        "Nike", "Asics", "Garmin", "Salomon", "Hoka", "Brooks", "New Balance", "Under Armour", "Polar", "Oakley"
+        "Nike", "Adidas", "Asics", "Garmin", "Salomon", "Hoka", "Brooks", "New Balance",
+        "Under Armour", "Puma", "Mizuno", "Saucony", "On", "The North Face", "La Sportiva",
+        "Oakley", "Shimano", "Polar", "Head", "Bullpadel"
     ]
 
     private static let fallbackOnboardingStores: [(id: String, name: String, subtitle: String)] = [
@@ -220,6 +222,131 @@ class UserPreferencesManager: ObservableObject {
         }
     }
 
+    func recommendedBrandsForSelectedSports() -> [String] {
+        let all = availableBrands
+        guard !preferences.selectedSports.isEmpty else { return all }
+
+        let sportBrandMap: [(match: [String], brands: [String])] = [
+            (["running", "corsa"], ["Nike", "Asics", "Hoka", "Brooks", "Saucony", "New Balance", "Adidas", "On", "Mizuno"]),
+            (["trail", "trekking"], ["Salomon", "Hoka", "La Sportiva", "Altra", "Scott", "Dynafit", "The North Face"]),
+            (["ciclismo", "cycling", "bici", "gps"], ["Garmin", "Oakley", "Shimano", "Castelli", "Scott", "Polar", "Poc", "Sram"]),
+            (["fitness", "palestra", "gym"], ["Nike", "Under Armour", "Adidas", "Puma", "Reebok", "Garmin"]),
+            (["outdoor"], ["Salomon", "The North Face", "Patagonia", "Salewa", "La Sportiva", "Montura", "Columbia", "Scarpa"]),
+            (["padel", "tennis"], ["Bullpadel", "Babolat", "Head", "Wilson", "Asics", "Joma"]),
+            (["calcio", "calcetto"], ["Nike", "Adidas", "Puma", "Joma"]),
+            (["basket"], ["Nike", "Jordan", "Adidas", "Under Armour", "Puma"]),
+            (["sci", "neve"], ["Rossignol", "Salomon", "Burton", "Oakley", "Poc", "Helly Hansen", "Dynafit"]),
+            (["nuoto"], ["Arena", "Speedo", "Garmin"]),
+            (["nutrizione"], ["Enervit", "Garmin"])
+        ]
+
+        var availableByLow: [String: String] = [:]
+        for b in all {
+            let low = b.lowercased()
+            if availableByLow[low] == nil {
+                availableByLow[low] = b
+            }
+        }
+
+        var prioritized: [String] = []
+        var seen = Set<String>()
+        for sport in preferences.selectedSports {
+            let sLow = sport.lowercased()
+            for entry in sportBrandMap where entry.match.contains(where: { sLow.contains($0) }) {
+                for candidate in entry.brands {
+                    let cLow = candidate.lowercased()
+                    if let canonical = availableByLow[cLow], seen.insert(cLow).inserted {
+                        prioritized.append(canonical)
+                    }
+                }
+            }
+        }
+        for b in all {
+            let low = b.lowercased()
+            if seen.insert(low).inserted {
+                prioritized.append(b)
+            }
+        }
+        return prioritized
+    }
+
+    func recommendedOnboardingStores() -> [(id: String, name: String, subtitle: String, badge: String?)] {
+        let baseStores = suggestedOnboardingStores
+        let sportsLow = preferences.selectedSports.map { $0.lowercased() }
+        let brandsLow = Set(preferences.favoriteBrands.map { $0.lowercased() })
+
+        let hasRunning = sportsLow.contains { $0.contains("running") || $0.contains("corsa") }
+        let hasTrail = sportsLow.contains { $0.contains("trail") }
+        let hasCycling = sportsLow.contains { $0.contains("ciclismo") || $0.contains("cycling") || $0.contains("bici") || $0.contains("gps") }
+        let hasOutdoor = sportsLow.contains { $0.contains("outdoor") || $0.contains("trekking") || $0.contains("sci") || $0.contains("neve") }
+        let hasPadelOrTennis = sportsLow.contains { $0.contains("padel") || $0.contains("tennis") }
+        let hasBasket = sportsLow.contains { $0.contains("basket") }
+
+        let scored = baseStores.enumerated().map { idx, store -> (score: Int, idx: Int, item: (id: String, name: String, subtitle: String, badge: String?)) in
+            let sid = store.id.lowercased()
+            let sname = store.name.lowercased()
+            var score = 0
+            var badge: String? = nil
+
+            if (sid == "nike" || sname == "nike") && brandsLow.contains("nike") {
+                score += 120
+                badge = "Store ufficiale"
+            } else if (sid == "adidas" || sname == "adidas") && brandsLow.contains("adidas") {
+                score += 120
+                badge = "Store ufficiale"
+            }
+
+            if hasCycling {
+                if sid.contains("alltricks") || sid.contains("depor") {
+                    score += 85
+                    badge = badge ?? "Top per Ciclismo"
+                } else if sid.contains("sportler") || sid.contains("decathlon") {
+                    score += 45
+                }
+            }
+            if hasRunning || hasTrail {
+                if sid.contains("mister") || sid.contains("top4") || sid.contains("warehouse") {
+                    score += 80
+                    badge = badge ?? (hasTrail && !hasRunning ? "Top per Trail" : "Top per Running")
+                } else if sid.contains("maxisport") || sid.contains("cisalfa") {
+                    score += 45
+                }
+            }
+            if hasOutdoor {
+                if sid.contains("sportler") || sid.contains("df") || sid.contains("depor") || sid.contains("alltricks") {
+                    score += 75
+                    badge = badge ?? "Top per Outdoor"
+                }
+            }
+            if hasPadelOrTennis {
+                if sid.contains("tennis") || sid.contains("cisalfa") || sid.contains("nencini") || sid.contains("decathlon") {
+                    score += 70
+                    badge = badge ?? (sid.contains("tennis") ? "Specialista Racchetta" : nil)
+                }
+            }
+            if hasBasket {
+                if sid.contains("basketball") || sid.contains("nike") || sid.contains("adidas") {
+                    score += 75
+                    badge = badge ?? (sid.contains("basketball") ? "Top per Basket" : nil)
+                }
+            }
+
+            // Multisport baseline boost so flagship Italian catalogs remain near the top when relevant
+            if sid == "cisalfa" || sid == "decathlon" || sid == "maxisport" || sid == "nencini" {
+                score += 15
+            }
+
+            return (score: score, idx: idx, item: (id: store.id, name: store.name, subtitle: store.subtitle, badge: badge))
+        }
+
+        return scored
+            .sorted { lhs, rhs in
+                if lhs.score != rhs.score { return lhs.score > rhs.score }
+                return lhs.idx < rhs.idx
+            }
+            .map { $0.item }
+    }
+
     func completeOnboarding() {
         UserDefaults.standard.set(true, forKey: onboardingCompletedKey)
         hasCompletedOnboarding = true
@@ -293,6 +420,7 @@ class UserPreferencesManager: ObservableObject {
             local.userEmail = resolvedEmail
             local.preferredShoeSize = remote.preferred_shoe_size ?? ""
             local.preferredApparelSize = remote.preferred_apparel_size ?? ""
+            local.preferredGender = remote.preferred_gender ?? ""
             local.selectedSports = remote.selected_sports ?? []
             local.favoriteBrands = remote.favorite_brands ?? []
             if let disc = remote.min_discount_threshold {
@@ -421,7 +549,7 @@ class UserPreferencesManager: ObservableObject {
         for sport in preferences.selectedSports {
             let s = sport.lowercased()
             if s.contains("corsa") || s.contains("running") {
-                if combined.contains("running") || combined.contains("corsa") || combined.contains("zoom") || combined.contains("gel") || combined.contains("pegasus") || combined.contains("clifton") {
+                if combined.contains("running") || combined.contains("corsa") || combined.contains("zoom") || combined.contains("gel") || combined.contains("pegasus") || combined.contains("clifton") || combined.contains("saucony") || combined.contains("mizuno") || combined.contains("novablast") || combined.contains("nimbus") || combined.contains("glycerin") || combined.contains("vaporfly") {
                     return true
                 }
             } else if s.contains("trail") || s.contains("outdoor") || s.contains("trekking") {
@@ -437,7 +565,7 @@ class UserPreferencesManager: ObservableObject {
                     return true
                 }
             } else if s.contains("ciclismo") || s.contains("bici") || s.contains("cycling") {
-                if combined.contains("cycling") || combined.contains("ciclismo") || combined.contains("bike") || combined.contains("bici") {
+                if combined.contains("cycling") || combined.contains("ciclismo") || combined.contains("bike") || combined.contains("bici") || combined.contains("garmin") || combined.contains("edge") || combined.contains("gps") || combined.contains("ciclocomputer") || combined.contains("smartwatch") || combined.contains("polar") || combined.contains("suunto") {
                     return true
                 }
             } else if s.contains("calcio") || s.contains("calcetto") {
@@ -498,6 +626,17 @@ class UserPreferencesManager: ObservableObject {
         // 3. Sport match (+35 pts)
         if matchesSelectedSports(title: product.canonical_name, category: product.product_category) {
             score += 35.0
+        }
+
+        // 3b. Preferred gender match (+18 pts) / strict opposite penalty (-35 pts)
+        if preferences.hasPreferredGender {
+            let prefG = preferences.preferredGender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let prodG = (product.product_gender ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if prodG == prefG {
+                score += 18.0
+            } else if (prefG == "uomo" && prodG == "donna") || (prefG == "donna" && prodG == "uomo") {
+                score -= 35.0
+            }
         }
 
         // 4. Verified comparator signals (All-Time Low, Best Market Price, Multi-store)
@@ -624,8 +763,18 @@ class UserPreferencesManager: ObservableObject {
     }
 
     func fetchActiveStores(apiService: APIService) async {
-        // 1. Hydrate stores directly from Supabase so logos, ratings, and shipping rules are always fresh
-        let directStores = await SupabaseManager.shared.fetchActiveStoresDirect()
+        // 1. Hydrate stores and catalog brands directly from Supabase in parallel
+        async let directStoresTask = SupabaseManager.shared.fetchActiveStoresDirect()
+        async let directBrandsTask = SupabaseManager.shared.fetchKnownBrandsDirect(limit: 150)
+
+        let directStores = await directStoresTask
+        let directBrands = await directBrandsTask
+
+        if !directBrands.isEmpty {
+            DynamicCatalogRegistry.shared.updateBrands(directBrands)
+            self.dynamicBrands = directBrands
+        }
+
         if !directStores.isEmpty {
             DynamicCatalogRegistry.shared.updateStores(directStores)
             self.activeStores = directStores

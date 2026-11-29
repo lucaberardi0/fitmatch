@@ -3385,6 +3385,9 @@ struct SearchView: View {
         let requestedMode = (userForcedClassicMode || keepClassicMode) ? "classic" : nil
         let activeSid = ignorePriorContext ? nil : currentSessionId
         let prefSize = preferredSizeForCurrentSearch(query: query, context: activeContext)
+        let prefGender = prefs.preferences.preferredGender.trimmingCharacters(in: .whitespacesAndNewlines)
+        let userSports = prefs.preferences.selectedSports
+        let userBrands = prefs.preferences.favoriteBrands
 
         activeSearchTask?.cancel()
         activeSearchTask = Task {
@@ -3399,6 +3402,9 @@ struct SearchView: View {
                     sessionId: activeSid,
                     deviceId: SupabaseManager.shared.deviceId,
                     preferredSize: prefSize.isEmpty ? nil : prefSize,
+                    preferredGender: prefGender.isEmpty ? nil : prefGender,
+                    userSports: userSports,
+                    userBrands: userBrands,
                     userImageURL: activeImageURL,
                     onStep: { step in
                         guard !Task.isCancelled else { return }

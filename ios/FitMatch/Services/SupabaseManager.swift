@@ -1682,6 +1682,7 @@ class SupabaseManager: ObservableObject {
                 "p_user_name": prefs.userName,
                 "p_preferred_shoe_size": prefs.preferredShoeSize,
                 "p_preferred_apparel_size": prefs.preferredApparelSize,
+                "p_preferred_gender": prefs.preferredGender,
                 "p_selected_sports": prefs.selectedSports,
                 "p_favorite_brands": prefs.favoriteBrands,
                 "p_min_discount_threshold": prefs.minDiscountThreshold,
@@ -2218,6 +2219,7 @@ class SupabaseManager: ObservableObject {
         sports: [String],
         brands: [String],
         hiddenStores: [String],
+        gender: String? = nil,
         limitPerSection: Int = 10
     ) async throws -> HomeHighlightsBundle {
         struct HighlightRow: Codable {
@@ -2264,11 +2266,13 @@ class SupabaseManager: ObservableObject {
         ]
         let cleanShoe = shoeSize?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cleanApparel = apparelSize?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanGender = gender?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         if !cleanShoe.isEmpty { payload["p_shoe_size"] = cleanShoe }
         if !cleanApparel.isEmpty { payload["p_apparel_size"] = cleanApparel }
         if !sports.isEmpty { payload["p_sports"] = sports }
         if !brands.isEmpty { payload["p_brands"] = brands }
         if !hiddenStores.isEmpty { payload["p_hidden_stores"] = hiddenStores }
+        if cleanGender == "uomo" || cleanGender == "donna" { payload["p_gender"] = cleanGender }
 
         var req = URLRequest(url: rpcUrl)
         req.httpMethod = "POST"
@@ -2362,6 +2366,7 @@ class SupabaseManager: ObservableObject {
         apparelSize: String? = nil,
         sports: [String] = [],
         brands: [String] = [],
+        gender: String? = nil,
         perStore: Int = 12,
         highlightsLimit: Int = 12
     ) async throws -> FollowingFeedBundle {
@@ -2432,10 +2437,12 @@ class SupabaseManager: ObservableObject {
         ]
         let cleanShoe = shoeSize?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let cleanApparel = apparelSize?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanGender = gender?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         if !cleanShoe.isEmpty { payload["p_shoe_size"] = cleanShoe }
         if !cleanApparel.isEmpty { payload["p_apparel_size"] = cleanApparel }
         if !sports.isEmpty { payload["p_sports"] = sports }
         if !brands.isEmpty { payload["p_brands"] = brands }
+        if cleanGender == "uomo" || cleanGender == "donna" { payload["p_gender"] = cleanGender }
 
         var req = URLRequest(url: rpcUrl)
         req.httpMethod = "POST"
@@ -4261,6 +4268,27 @@ class SupabaseManager: ObservableObject {
             return false
         }
         return http.statusCode == 200 || http.statusCode == 204
+    }
+
+    /// Fetches top catalog brands directly from Supabase via `get_known_brands_v1` RPC.
+    func fetchKnownBrandsDirect(limit: Int = 150) async -> [String] {
+        struct BrandRow: Codable {
+            let brand: String
+        }
+        guard let url = URL(string: "\(restURL)/rpc/get_known_brands_v1") else {
+            return []
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        for (k, v) in makeHeaders(isPublic: true) { req.setValue(v, forHTTPHeaderField: k) }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["p_limit": limit])
+
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+              let rows = try? JSONDecoder().decode([BrandRow].self, from: data) else {
+            return []
+        }
+        return rows.map { $0.brand.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
     /// Fetches all active stores directly from Supabase `stores` table (fast baseline independent of Render cold starts).

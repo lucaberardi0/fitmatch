@@ -222,10 +222,16 @@ class APIService: ObservableObject {
         category: String?,
         store: String?,
         contextQuery: String?,
-        preferredSize: String?
+        preferredSize: String?,
+        preferredGender: String? = nil,
+        userSports: [String] = [],
+        userBrands: [String] = []
     ) -> String {
         let cleanQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return "\(cleanQuery)_\(mode ?? "")_\(maxPrice ?? 0)_\(size ?? "")_\(category ?? "")_\(store ?? "")_\(contextQuery ?? "")_\(preferredSize ?? "")"
+        let pg = (preferredGender ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let sp = userSports.map { $0.lowercased() }.sorted().joined(separator: ",")
+        let br = userBrands.map { $0.lowercased() }.sorted().joined(separator: ",")
+        return "\(cleanQuery)_\(mode ?? "")_\(maxPrice ?? 0)_\(size ?? "")_\(category ?? "")_\(store ?? "")_\(contextQuery ?? "")_\(preferredSize ?? "")_\(pg)_\(sp)_\(br)"
     }
 
     private var edgeFunctionsBaseURL: String {
@@ -274,6 +280,9 @@ class APIService: ObservableObject {
         deviceId: String?,
         userId: String?,
         preferredSize: String?,
+        preferredGender: String? = nil,
+        userSports: [String] = [],
+        userBrands: [String] = [],
         userImageURL: String? = nil,
         stream: Bool = false
     ) throws -> URL {
@@ -312,6 +321,16 @@ class APIService: ObservableObject {
         if let preferredSize = preferredSize, !preferredSize.isEmpty {
             queryItems.append(URLQueryItem(name: "preferred_size", value: preferredSize))
         }
+        if let preferredGender = preferredGender?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           preferredGender == "uomo" || preferredGender == "donna" {
+            queryItems.append(URLQueryItem(name: "preferred_gender", value: preferredGender))
+        }
+        if !userSports.isEmpty {
+            queryItems.append(URLQueryItem(name: "user_sports", value: userSports.prefix(8).joined(separator: ",")))
+        }
+        if !userBrands.isEmpty {
+            queryItems.append(URLQueryItem(name: "user_brands", value: userBrands.prefix(12).joined(separator: ",")))
+        }
         if let userImageURL = userImageURL, !userImageURL.isEmpty {
             queryItems.append(URLQueryItem(name: "user_image_url", value: userImageURL))
         }
@@ -339,6 +358,9 @@ class APIService: ObservableObject {
         deviceId: String? = nil,
         userId: String? = nil,
         preferredSize: String? = nil,
+        preferredGender: String? = nil,
+        userSports: [String] = [],
+        userBrands: [String] = [],
         userImageURL: String? = nil
     ) async throws -> SmartSearchResponse {
         let resolvedUserId = await resolveUserId(userId)
@@ -350,7 +372,10 @@ class APIService: ObservableObject {
             category: category,
             store: store,
             contextQuery: contextQuery,
-            preferredSize: preferredSize
+            preferredSize: preferredSize,
+            preferredGender: preferredGender,
+            userSports: userSports,
+            userBrands: userBrands
         )
         let hasUserImg = userImageURL != nil && !(userImageURL?.isEmpty ?? true)
         let skipClientCache = isMoreExamplesQuery(query) || hasUserImg
@@ -383,6 +408,9 @@ class APIService: ObservableObject {
             deviceId: deviceId,
             userId: resolvedUserId,
             preferredSize: preferredSize,
+            preferredGender: preferredGender,
+            userSports: userSports,
+            userBrands: userBrands,
             userImageURL: userImageURL,
             stream: false
         )
@@ -496,6 +524,9 @@ class APIService: ObservableObject {
         deviceId: String? = nil,
         userId: String? = nil,
         preferredSize: String? = nil,
+        preferredGender: String? = nil,
+        userSports: [String] = [],
+        userBrands: [String] = [],
         userImageURL: String? = nil,
         onStep: @escaping @MainActor (SearchThinkingStep) -> Void,
         onPartialResults: (@MainActor (SmartSearchPartialPayload) -> Void)? = nil
@@ -509,7 +540,10 @@ class APIService: ObservableObject {
             category: category,
             store: store,
             contextQuery: contextQuery,
-            preferredSize: preferredSize
+            preferredSize: preferredSize,
+            preferredGender: preferredGender,
+            userSports: userSports,
+            userBrands: userBrands
         )
         let hasUserImg = userImageURL != nil && !(userImageURL?.isEmpty ?? true)
         let skipClientCache = isMoreExamplesQuery(query) || hasUserImg
@@ -549,6 +583,9 @@ class APIService: ObservableObject {
             deviceId: deviceId,
             userId: resolvedUserId,
             preferredSize: preferredSize,
+            preferredGender: preferredGender,
+            userSports: userSports,
+            userBrands: userBrands,
             userImageURL: userImageURL,
             stream: true
         )
@@ -579,6 +616,9 @@ class APIService: ObservableObject {
                     deviceId: deviceId,
                     userId: resolvedUserId,
                     preferredSize: preferredSize,
+                    preferredGender: preferredGender,
+                    userSports: userSports,
+                    userBrands: userBrands,
                     userImageURL: userImageURL
                 )
             }
@@ -647,6 +687,9 @@ class APIService: ObservableObject {
             deviceId: deviceId,
             userId: resolvedUserId,
             preferredSize: preferredSize,
+            preferredGender: preferredGender,
+            userSports: userSports,
+            userBrands: userBrands,
             userImageURL: userImageURL
         )
     }
@@ -1886,14 +1929,16 @@ class APIService: ObservableObject {
         apparelSize: String?,
         sports: [String],
         brands: [String],
-        hiddenStores: [String]
+        hiddenStores: [String],
+        gender: String? = nil
     ) -> String {
         let s = (shoeSize ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let a = (apparelSize ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let g = (gender ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let sp = sports.map { $0.lowercased() }.sorted().joined(separator: ",")
         let br = brands.map { $0.lowercased() }.sorted().joined(separator: ",")
         let hd = hiddenStores.map { $0.lowercased() }.sorted().joined(separator: ",")
-        return "\(s)|\(a)|\(sp)|\(br)|\(hd)"
+        return "\(s)|\(a)|\(g)|\(sp)|\(br)|\(hd)"
     }
 
     func cachedHomeHighlights(for key: String) -> HomeHighlightsBundle? {
@@ -1934,6 +1979,7 @@ class APIService: ObservableObject {
         sports: [String],
         brands: [String],
         hiddenStores: [String],
+        gender: String? = nil,
         limitPerSection: Int = 10,
         forceRefresh: Bool = false
     ) async throws -> HomeHighlightsBundle {
@@ -1942,7 +1988,8 @@ class APIService: ObservableObject {
             apparelSize: apparelSize,
             sports: sports,
             brands: brands,
-            hiddenStores: hiddenStores
+            hiddenStores: hiddenStores,
+            gender: gender
         )
         if !forceRefresh, let mem = homeHighlightsCache[key], !mem.bundle.isEmpty, Date() < mem.expiry {
             return mem.bundle
@@ -1958,6 +2005,7 @@ class APIService: ObservableObject {
                 sports: sports,
                 brands: brands,
                 hiddenStores: hiddenStores,
+                gender: gender,
                 limitPerSection: limitPerSection
             )
         }
@@ -1986,14 +2034,16 @@ class APIService: ObservableObject {
         shoeSize: String?,
         apparelSize: String?,
         sports: [String],
-        brands: [String]
+        brands: [String],
+        gender: String? = nil
     ) -> String {
         let st = storeIds.map { $0.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: ",")
         let s = (shoeSize ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let a = (apparelSize ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let g = (gender ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let sp = sports.map { $0.lowercased() }.sorted().joined(separator: ",")
         let br = brands.map { $0.lowercased() }.sorted().joined(separator: ",")
-        return "\(st)|\(mode.rawValue)|\(onlyMySize ? "1" : "0")|\(s)|\(a)|\(sp)|\(br)"
+        return "\(st)|\(mode.rawValue)|\(onlyMySize ? "1" : "0")|\(s)|\(a)|\(g)|\(sp)|\(br)"
     }
 
     func cachedFollowingFeed(for key: String) -> FollowingFeedBundle? {
@@ -2036,6 +2086,7 @@ class APIService: ObservableObject {
         apparelSize: String? = nil,
         sports: [String] = [],
         brands: [String] = [],
+        gender: String? = nil,
         perStore: Int = 12,
         highlightsLimit: Int = 12,
         forceRefresh: Bool = false
@@ -2047,7 +2098,8 @@ class APIService: ObservableObject {
             shoeSize: shoeSize,
             apparelSize: apparelSize,
             sports: sports,
-            brands: brands
+            brands: brands,
+            gender: gender
         )
         if !forceRefresh, let mem = followingFeedCache[key], !mem.bundle.isEmpty, Date() < mem.expiry {
             return mem.bundle
@@ -2065,6 +2117,7 @@ class APIService: ObservableObject {
                 apparelSize: apparelSize,
                 sports: sports,
                 brands: brands,
+                gender: gender,
                 perStore: perStore,
                 highlightsLimit: highlightsLimit
             )

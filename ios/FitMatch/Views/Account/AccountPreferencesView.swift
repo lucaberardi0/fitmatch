@@ -62,7 +62,7 @@ struct AccountPreferencesDetailView: View {
         .navigationBarHidden(true)
         .navigationBarBackButtonHidden(true)
         .fullScreenCover(isPresented: $showingOnboardingReplay) {
-            OnboardingView { _ in
+            OnboardingView(initialStep: .sports, isReplay: true) { _ in
                 showingOnboardingReplay = false
             }
         }
@@ -101,10 +101,47 @@ struct AccountPreferencesDetailView: View {
                 }
             }
 
-            Text("FitMatch usa queste taglie per verificare la disponibilità reale in magazzino e prioritizzare le offerte. Tocca una taglia attiva per rimuoverla.")
+            Text("FitMatch usa queste preferenze per verificare la disponibilità reale in magazzino e prioritizzare le offerte. Tocca una scelta attiva per rimuoverla.")
                 .font(.system(size: 12.5))
                 .foregroundColor(.shopTextMuted)
                 .lineSpacing(2)
+
+            // Preferred Gender / Reparto
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Reparto Preferito")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(.shopDark)
+                    Spacer()
+                    Text(prefs.preferences.formattedGenderLabel)
+                        .font(.system(size: 12.5, weight: .bold))
+                        .foregroundColor(prefs.preferences.hasPreferredGender ? .shopPurple : .shopTextMuted)
+                }
+
+                HStack(spacing: 8) {
+                    ForEach([("", "Tutti"), ("uomo", "Uomo"), ("donna", "Donna")], id: \.0) { value, label in
+                        let isSelected = prefs.preferences.preferredGender.lowercased() == value
+                        Button(action: {
+                            ShopHaptics.impact(.light)
+                            prefs.preferences.preferredGender = value
+                        }) {
+                            Text(label)
+                                .font(.system(size: 13, weight: isSelected ? .bold : .medium))
+                                .foregroundColor(isSelected ? .white : .shopDark)
+                                .frame(maxWidth: .infinity, minHeight: 38)
+                                .background(isSelected ? Color.shopPurple : Color.shopSurface)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            Divider().padding(.vertical, 2)
 
             // Shoe Size (EU 35 - 48 with half sizes + auto-scroll to active)
             VStack(alignment: .leading, spacing: 8) {
@@ -316,7 +353,7 @@ struct AccountPreferencesDetailView: View {
                     .foregroundColor(.shopTextMuted)
                     .padding(.vertical, 6)
             } else {
-                AccountFlowLayout(spacing: 8) {
+                ShopFlowLayout(spacing: 8) {
                     ForEach(brandsToShow, id: \.self) { brand in
                         let isSelected = prefs.preferences.favoriteBrands.contains(brand)
                         Button(action: {
@@ -382,48 +419,5 @@ struct AccountPreferencesDetailView: View {
             .shopCard()
         }
         .buttonStyle(ShopCardPressStyle(scale: 0.98))
-    }
-}
-
-// MARK: - Wrapping Chip Flow Layout
-
-struct AccountFlowLayout: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x + size.width > maxWidth, x > 0 {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: proposal.width ?? x, height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x + size.width > bounds.maxX, x > bounds.minX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
     }
 }

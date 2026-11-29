@@ -46,9 +46,15 @@ async function buildSearchCacheKey(params: {
   category: string | null;
   store: string | null;
   limit: number;
+  preferredGender?: string | null;
+  userSports?: string[];
+  userBrands?: string[];
 }): Promise<string> {
   const normQ = normalizeQueryTypos(params.q).toLowerCase().replace(/\s+/g, " ").trim();
   const modeNorm = params.mode === "classic" ? "classic" : "deep_dive";
+  const pg = (params.preferredGender ?? "").trim().toLowerCase();
+  const sp = (params.userSports ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(",");
+  const br = (params.userBrands ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(",");
   const canonical = [
     SMART_SEARCH_CACHE_VERSION,
     modeNorm,
@@ -59,6 +65,9 @@ async function buildSearchCacheKey(params: {
     `cat=${(params.category ?? "").trim().toLowerCase()}`,
     `st=${(params.store ?? "").trim().toLowerCase()}`,
     `lim=${params.limit}`,
+    `pg=${pg}`,
+    `usp=${sp}`,
+    `ubr=${br}`,
   ].join("|");
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
   const hex = Array.from(new Uint8Array(digest))
@@ -66,6 +75,126 @@ async function buildSearchCacheKey(params: {
     .join("");
   const slug = normQ.replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 48);
   return `${SMART_SEARCH_CACHE_VERSION}:${slug}:${hex.slice(0, 24)}`;
+}
+
+function normalizeProfileGender(raw: string | null | undefined): "uomo" | "donna" | null {
+  const low = (raw ?? "").trim().toLowerCase();
+  if (low === "uomo" || low === "man" || low === "men") return "uomo";
+  if (low === "donna" || low === "woman" || low === "women") return "donna";
+  return null;
+}
+
+function parseProfileListParam(raw: unknown, maxItems: number): string[] {
+  const arr: string[] = Array.isArray(raw)
+    ? raw.map((x) => String(x ?? "").trim())
+    : typeof raw === "string"
+    ? raw.split(",").map((x) => x.trim())
+    : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of arr) {
+    if (!item) continue;
+    const low = item.toLowerCase();
+    if (seen.has(low)) continue;
+    seen.add(low);
+    out.push(item);
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+function applySoftProfileRanking(opts: {
+  results: MatchedProductOut[];
+  roleById: Record<string, "primary" | "variant" | "complementary">;
+  explicitBrand: string | null;
+  explicitGender: string | null;
+  resetGender: boolean;
+  preferredGender: "uomo" | "donna" | null;
+  userSports: string[];
+  userBrands: string[];
+  isGenericQuery: boolean;
+}): MatchedProductOut[] {
+  const {
+    results,
+    roleById,
+    explicitBrand,
+    explicitGender,
+    resetGender,
+    preferredGender,
+    userSports,
+    userBrands,
+    isGenericQuery,
+  } = opts;
+  if (results.length <= 1) return results;
+
+  const brandSet = new Set(userBrands.map((b) => b.toLowerCase()));
+  const applyBrand = !explicitBrand && brandSet.size > 0;
+  const applyGender = !explicitGender && !resetGender && preferredGender != null;
+  const applySports = isGenericQuery && userSports.length > 0;
+
+  if (!applyBrand && !applyGender && !applySports) {
+    return results;
+  }
+
+  const sportKeywords: string[] = [];
+  if (applySports) {
+    for (const sp of userSports) {
+      const s = sp.toLowerCase();
+      if (s.includes("running") || s.includes("corsa")) sportKeywords.push("running", "corsa", "marathon", "pegasus", "nimbus", "clifton");
+      else if (s.includes("trail") || s.includes("outdoor") || s.includes("trekking")) sportKeywords.push("trail", "outdoor", "trekking", "gore-tex", "gtx");
+      else if (s.includes("ciclismo") || s.includes("cycling") || s.includes("bici")) sportKeywords.push("cycling", "ciclismo", "bike", "bici", "garmin", "edge");
+      else if (s.includes("fitness") || s.includes("palestra") || s.includes("gym")) sportKeywords.push("fitness", "training", "gym", "crossfit");
+      else if (s.includes("padel") || s.includes("tennis")) sportKeywords.push("padel", "tennis", "racchetta");
+      else if (s.includes("calcio")) sportKeywords.push("calcio", "football", "fg", "ag");
+      else if (s.includes("basket")) sportKeywords.push("basket", "basketball");
+      else if (s.includes("sci") || s.includes("neve")) sportKeywords.push("sci", "ski", "snow");
+      else if (s.includes("nuoto")) sportKeywords.push("nuoto", "swim");
+      else if (s.includes("nutriz")) sportKeywords.push("nutriz", "gel", "barrett");
+      else sportKeywords.push(s);
+    }
+  }
+
+  const roleRank = (role: "primary" | "variant" | "complementary" | undefined): number => {
+    if (role === "primary") return 0;
+    if (role === "variant") return 1;
+    return 2;
+  };
+
+  const indexed = results.map((p, idx) => {
+    let boost = 0;
+    const pBrand = (p.brand ?? "").trim().toLowerCase();
+    if (applyBrand && pBrand && brandSet.has(pBrand)) {
+      boost += 1.0;
+    }
+    if (applyGender && preferredGender) {
+      const pg = (p.gender ?? "").trim().toLowerCase();
+      if (pg === preferredGender) {
+        boost += 1.0;
+      } else if ((preferredGender === "uomo" && pg === "donna") || (preferredGender === "donna" && pg === "uomo")) {
+        boost -= 1.5;
+      }
+    }
+    if (applySports && sportKeywords.length > 0) {
+      const text = `${p.canonical_name} ${p.category ?? ""}`.toLowerCase();
+      if (sportKeywords.some((kw) => text.includes(kw))) {
+        boost += 0.6;
+      }
+    }
+    // Preserve original catalog relevance order as strong tie-breaker; only nudge within same role tier
+    const tier = roleRank(roleById[p.id]);
+    const effectiveOrder = idx - boost * 3.0;
+    return { p, idx, tier, effectiveOrder };
+  });
+
+  indexed.sort((a, b) => {
+    if (a.tier !== b.tier) return a.tier - b.tier;
+    if (Math.abs(a.effectiveOrder - b.effectiveOrder) > 0.05) {
+      return a.effectiveOrder - b.effectiveOrder;
+    }
+    return a.idx - b.idx;
+  });
+
+  return indexed.map((x) => x.p);
 }
 
 function evaluateGuardrail(q: string): { isOffTopic: boolean; isUnsafe: boolean; reason?: string } {
@@ -395,6 +524,9 @@ Deno.serve(async (req: Request) => {
   let deviceId = url.searchParams.get("device_id");
   let userId = url.searchParams.get("user_id");
   let preferredSize = url.searchParams.get("preferred_size");
+  let preferredGenderParam = url.searchParams.get("preferred_gender");
+  let userSportsParam: unknown = url.searchParams.get("user_sports");
+  let userBrandsParam: unknown = url.searchParams.get("user_brands");
   let userImageUrl = url.searchParams.get("user_image_url");
   let limit = Number(url.searchParams.get("limit") ?? "35") || 35;
   let noCache = url.searchParams.get("no_cache") === "1";
@@ -417,6 +549,9 @@ Deno.serve(async (req: Request) => {
     deviceId = body?.device_id ?? deviceId;
     userId = body?.user_id ?? userId;
     preferredSize = body?.preferred_size ?? preferredSize;
+    preferredGenderParam = body?.preferred_gender ?? preferredGenderParam;
+    userSportsParam = body?.user_sports ?? userSportsParam;
+    userBrandsParam = body?.user_brands ?? userBrandsParam;
     userImageUrl = body?.user_image_url ?? userImageUrl;
     if (body?.limit != null) limit = Number(body.limit) || limit;
     if (body?.no_cache === true || body?.no_cache === "1") noCache = true;
@@ -428,6 +563,10 @@ Deno.serve(async (req: Request) => {
       clientContextState = body.context_state as Record<string, unknown>;
     }
   }
+
+  const preferredGender = normalizeProfileGender(preferredGenderParam);
+  const userSports = parseProfileListParam(userSportsParam, 8);
+  const userBrands = parseProfileListParam(userBrandsParam, 12);
 
   q = q.trim();
   if (q.length < 2) {
@@ -511,6 +650,9 @@ Deno.serve(async (req: Request) => {
           category: categoryParam,
           store: storeParam,
           limit,
+          preferredGender,
+          userSports,
+          userBrands,
         });
         const nowIso = new Date().toISOString();
         const { data: cachedRow } = await supabase
@@ -1599,6 +1741,21 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // Soft user-profile prioritization (onboarding preferences: preferred_gender, user_brands, user_sports)
+    if (!sortBy && !isExactModel && !isComparison && finalResults.length > 1) {
+      finalResults = applySoftProfileRanking({
+        results: finalResults,
+        roleById,
+        explicitBrand: brand,
+        explicitGender: gender,
+        resetGender: local.resetGender,
+        preferredGender,
+        userSports,
+        userBrands,
+        isGenericQuery: effectiveEntityTokens.length <= 2 && !brand,
+      });
+    }
+
     // Fast-path return for Classic Mode pagination ("Carica altri"):
     // Skips Stage 2 LLM Merchandiser & chat_messages persistence so next page arrives in ~0.5-1s!
     if (loadMore) {
@@ -1881,9 +2038,18 @@ Deno.serve(async (req: Request) => {
         "4. 'follow_ups' (esattamente 3 pillole brevi, 2-5 parole ciascuna):\n" +
         "   - Esempi perfetti: 'Mostrami la mia taglia', 'Solo modelli da trail', 'Sotto 110 €', 'Mostrami solo nere', 'Con spedizione gratuita', 'Rimuovi limite di prezzo'.\n" +
         "   - VIETA di ripetere parole o filtri già attivi e calcola un prezzo realistico rispetto alla lista.\n" +
-        "   - Se l'utente non ha richiesto un singolo brand, varia i brand nella prima sezione evitando di mettere 5 modelli dello stesso brand di fila.\n\n" +
+        "   - Se l'utente non ha richiesto un singolo brand, varia i brand nella prima sezione evitando di mettere 5 modelli dello stesso brand di fila.\n" +
+        "   - Se nei filtri attivi è presente 'user_profile', usalo solo come preferenza leggera per scegliere gli esempi in evidenza quando coerente con la query, senza mai forzare o menzionare filtri non chiesti se la query riguarda un altro sport/genere/brand.\n\n" +
         "Rispondi SOLO con JSON valido:\n" +
         '{"summary":"...","sections":[{"title":"...","subtitle":"...","indices":[0,1]}],"featured":[{"index":0,"ideal_for":"...","highlights":["...","...","..."]}],"follow_ups":["...","...","..."]}';
+
+      const userProfileContext = (preferredGender || userSports.length > 0 || userBrands.length > 0)
+        ? {
+            preferred_gender: preferredGender ?? undefined,
+            user_sports: userSports.length > 0 ? userSports : undefined,
+            user_brands: userBrands.length > 0 ? userBrands : undefined,
+          }
+        : undefined;
 
       const activeFiltersSummary = {
         subject: effectiveSubjectQuery,
@@ -1903,6 +2069,7 @@ Deno.serve(async (req: Request) => {
         on_sale: onSale || undefined,
         min_discount: minDiscount ?? undefined,
         features: activeFeatures.length > 0 ? activeFeatures : undefined,
+        user_profile: userProfileContext,
         generation_fallback_note: generationFallbackNote ?? undefined,
       };
 

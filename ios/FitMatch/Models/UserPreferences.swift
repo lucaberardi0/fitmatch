@@ -5,12 +5,81 @@ struct UserPreferences: Codable, Equatable {
     var userEmail: String
     var preferredShoeSize: String
     var preferredApparelSize: String
+    var preferredGender: String // "", "uomo", "donna"
     var selectedSports: [String]
     var favoriteBrands: [String]
     var minDiscountThreshold: Int // e.g. 20 (percent)
     var isPushNotificationEnabled: Bool
     var isHapticFeedbackEnabled: Bool
     var isAutoRefreshEnabled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case userName
+        case userEmail
+        case preferredShoeSize
+        case preferredApparelSize
+        case preferredGender
+        case selectedSports
+        case favoriteBrands
+        case minDiscountThreshold
+        case isPushNotificationEnabled
+        case isHapticFeedbackEnabled
+        case isAutoRefreshEnabled
+    }
+
+    init(
+        userName: String,
+        userEmail: String,
+        preferredShoeSize: String,
+        preferredApparelSize: String,
+        preferredGender: String = "",
+        selectedSports: [String],
+        favoriteBrands: [String],
+        minDiscountThreshold: Int,
+        isPushNotificationEnabled: Bool,
+        isHapticFeedbackEnabled: Bool,
+        isAutoRefreshEnabled: Bool
+    ) {
+        self.userName = userName
+        self.userEmail = userEmail
+        self.preferredShoeSize = preferredShoeSize
+        self.preferredApparelSize = preferredApparelSize
+        self.preferredGender = preferredGender
+        self.selectedSports = selectedSports
+        self.favoriteBrands = favoriteBrands
+        self.minDiscountThreshold = minDiscountThreshold
+        self.isPushNotificationEnabled = isPushNotificationEnabled
+        self.isHapticFeedbackEnabled = isHapticFeedbackEnabled
+        self.isAutoRefreshEnabled = isAutoRefreshEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.userName = try c.decodeIfPresent(String.self, forKey: .userName) ?? "Ospite"
+        self.userEmail = try c.decodeIfPresent(String.self, forKey: .userEmail) ?? ""
+        self.preferredShoeSize = try c.decodeIfPresent(String.self, forKey: .preferredShoeSize) ?? ""
+        self.preferredApparelSize = try c.decodeIfPresent(String.self, forKey: .preferredApparelSize) ?? ""
+        self.preferredGender = try c.decodeIfPresent(String.self, forKey: .preferredGender) ?? ""
+        self.selectedSports = try c.decodeIfPresent([String].self, forKey: .selectedSports) ?? []
+        self.favoriteBrands = try c.decodeIfPresent([String].self, forKey: .favoriteBrands) ?? []
+        self.minDiscountThreshold = try c.decodeIfPresent(Int.self, forKey: .minDiscountThreshold) ?? 20
+        self.isPushNotificationEnabled = try c.decodeIfPresent(Bool.self, forKey: .isPushNotificationEnabled) ?? true
+        self.isHapticFeedbackEnabled = try c.decodeIfPresent(Bool.self, forKey: .isHapticFeedbackEnabled) ?? true
+        self.isAutoRefreshEnabled = try c.decodeIfPresent(Bool.self, forKey: .isAutoRefreshEnabled) ?? true
+    }
+
+    var hasPreferredGender: Bool {
+        let g = preferredGender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return g == "uomo" || g == "donna"
+    }
+
+    var formattedGenderLabel: String {
+        switch preferredGender.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "uomo": return "Uomo"
+        case "donna": return "Donna"
+        default: return "Tutti"
+        }
+    }
 
     var hasShoeSize: Bool {
         !preferredShoeSize.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -39,6 +108,9 @@ struct UserPreferences: Codable, Equatable {
 
     var configuredPreferencesSummary: String {
         var parts: [String] = []
+        if hasPreferredGender {
+            parts.append(formattedGenderLabel)
+        }
         if hasAnySize {
             parts.append(formattedSizeSummary)
         }
@@ -56,6 +128,7 @@ struct UserPreferences: Codable, Equatable {
         userEmail: "",
         preferredShoeSize: "",
         preferredApparelSize: "",
+        preferredGender: "",
         selectedSports: [],
         favoriteBrands: [],
         minDiscountThreshold: 20,
@@ -69,6 +142,7 @@ struct RemoteUserPreferencesRow: Codable {
     let user_name: String?
     let preferred_shoe_size: String?
     let preferred_apparel_size: String?
+    let preferred_gender: String?
     let selected_sports: [String]?
     let favorite_brands: [String]?
     let min_discount_threshold: Int?

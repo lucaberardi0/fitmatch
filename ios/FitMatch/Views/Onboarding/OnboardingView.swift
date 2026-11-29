@@ -1,6 +1,7 @@
 import SwiftUI
+import UIKit
 
-private enum OnboardingStep: Int, CaseIterable, Identifiable {
+enum OnboardingStep: Int, CaseIterable, Identifiable {
     case overview = 0
     case sports = 1
     case sizes = 2
@@ -19,28 +20,26 @@ private struct OrbitProductItem: Identifiable {
 
 struct OnboardingView: View {
     var onFinished: ((_ personalized: Bool) -> Void)? = nil
+    private let isReplay: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
 
     @ObservedObject private var prefs = UserPreferencesManager.shared
     @ObservedObject private var followedManager = FollowedStoresManager.shared
     @ObservedObject private var notifManager = NotificationManager.shared
+    @ObservedObject private var supabase = SupabaseManager.shared
 
-    @State private var currentStep: OnboardingStep = .overview
+    @State private var currentStep: OnboardingStep
     @State private var transitionDirection: Int = 1
-
-    init(onFinished: ((_ personalized: Bool) -> Void)? = nil) {
-        self.onFinished = onFinished
-        #if DEBUG
-        if let rawStr = ProcessInfo.processInfo.environment["FITMATCH_ONBOARDING_STEP"],
-           let raw = Int(rawStr),
-           let step = OnboardingStep(rawValue: raw) {
-            self._currentStep = State(initialValue: step)
-        }
-        #endif
-    }
     @State private var isRequestingNotifications: Bool = false
     @State private var brandSearchQuery: String = ""
     @State private var showAllSuggestedStores: Bool = false
     @State private var activeLegalSheet: AccountLegalType? = nil
+    @State private var showingAuthSheet: Bool = false
+    @FocusState private var isBrandSearchFocused: Bool
 
     // Overview headline carousel
     @State private var heroSlideIndex: Int = 0
@@ -48,6 +47,25 @@ struct OnboardingView: View {
 
     // Notification live-tracking card animation phase (0: Monitoring, 1: Price Drop)
     @State private var trackingPhase: Int = 0
+
+    init(
+        initialStep: OnboardingStep? = nil,
+        isReplay: Bool = false,
+        onFinished: ((_ personalized: Bool) -> Void)? = nil
+    ) {
+        self.onFinished = onFinished
+        self.isReplay = isReplay
+        var resolvedStep: OnboardingStep = initialStep ?? (isReplay ? .sports : .overview)
+        #if DEBUG
+        if initialStep == nil,
+           let rawStr = ProcessInfo.processInfo.environment["FITMATCH_ONBOARDING_STEP"],
+           let raw = Int(rawStr),
+           let envStep = OnboardingStep(rawValue: raw) {
+            resolvedStep = envStep
+        }
+        #endif
+        self._currentStep = State(initialValue: resolvedStep)
+    }
 
     private var storeCountLabel: String {
         let count = max(prefs.activeStores.count, prefs.suggestedOnboardingStores.count)
@@ -57,8 +75,22 @@ struct OnboardingView: View {
     private var hasAnyPersonalization: Bool {
         !prefs.preferences.selectedSports.isEmpty
             || prefs.preferences.hasAnySize
+            || prefs.preferences.hasPreferredGender
             || !prefs.preferences.favoriteBrands.isEmpty
             || !followedManager.followedStores.isEmpty
+    }
+
+    private var stepBackgroundColor: Color {
+        switch currentStep {
+        case .overview, .notifications:
+            return .white
+        case .sports, .sizes, .brandsAndStores:
+            return .shopSurface
+        }
+    }
+
+    private var isNotificationsDenied: Bool {
+        notifManager.authorizationStatus == .denied
     }
 
     private var heroHeadlines: [String] {
@@ -98,12 +130,16 @@ struct OnboardingView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            bottomActionBar
+            if !(currentStep == .brandsAndStores && isBrandSearchFocused) {
+                bottomActionBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
-        .background(Color.white.ignoresSafeArea())
+        .background(stepBackgroundColor.ignoresSafeArea())
+        .animation(.easeInOut(duration: 0.2), value: currentStep)
         .preferredColorScheme(.light)
         .task {
-            if prefs.activeStores.isEmpty {
+            if prefs.activeStores.isEmpty || prefs.dynamicBrands.isEmpty {
                 await prefs.fetchActiveStores(apiService: APIService.shared)
             }
         }
@@ -111,16 +147,28 @@ struct OnboardingView: View {
             if currentStep == .overview {
                 await runOverviewHeadlineLoop()
             } else if currentStep == .notifications {
-                await runTrackingPreviewLoop()
+                notifManager.checkAuthorization()
+                async let trackingLoop: Void = runTrackingPreviewLoop()
+                async let homePrefetch: Void = prefetchHomeExperience()
+                _ = await (trackingLoop, homePrefetch)
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active && currentStep == .notifications {
+                notifManager.checkAuthorization()
             }
         }
         .sheet(item: $activeLegalSheet) { legalType in
             let count = max(prefs.activeStores.count, prefs.suggestedOnboardingStores.count)
             AccountLegalSheetView(type: legalType, storeCount: count)
         }
+        .sheet(isPresented: $showingAuthSheet, onDismiss: handleAuthSheetDismissed) {
+            AuthSheetView()
+                .shopSheetStyle()
+        }
     }
 
-    // MARK: - Loops
+    // MARK: - Loops & Prefetch
 
     private func runOverviewHeadlineLoop() async {
         heroHeadlineOpacity = 1.0
@@ -147,6 +195,33 @@ struct OnboardingView: View {
             withAnimation(.spring(response: 0.55, dampingFraction: 0.84)) {
                 trackingPhase = trackingPhase == 0 ? 1 : 0
             }
+        }
+    }
+
+    private func prefetchHomeExperience() async {
+        let p = prefs.preferences
+        let hidden = Array(followedManager.hiddenStoreIds)
+        async let showcasesTask = try? APIService.shared.getStoreShowcases()
+        async let highlightsTask = try? APIService.shared.getHomeHighlights(
+            shoeSize: p.preferredShoeSize,
+            apparelSize: p.preferredApparelSize,
+            sports: p.selectedSports,
+            brands: p.favoriteBrands,
+            hiddenStores: hidden,
+            gender: p.preferredGender,
+            limitPerSection: 10
+        )
+        let (sc, hl) = await (showcasesTask, highlightsTask)
+        var urls: [URL] = []
+        if let hl {
+            urls.append(contentsOf: (hl.personalizedDeals.prefix(5) + hl.compareSaveDeals.prefix(4) + hl.priceDropDeals.prefix(4))
+                .compactMap { URL(string: $0.image_url ?? "") })
+        }
+        if let sc {
+            urls.append(contentsOf: sc.prefix(4).flatMap { $0.products.prefix(3) }.compactMap { URL(string: $0.image_url ?? "") })
+        }
+        if !urls.isEmpty {
+            ImageCacheManager.shared.prefetch(urls: urls)
         }
     }
 
@@ -183,8 +258,8 @@ struct OnboardingView: View {
                 .frame(maxWidth: .infinity)
 
                 HStack(spacing: 12) {
-                    Button(action: goBack) {
-                        Image(systemName: "chevron.left")
+                    Button(action: handleTopLeftAction) {
+                        Image(systemName: (isReplay && currentStep == .sports) ? "xmark" : "chevron.left")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.shopDark)
                             .frame(width: 40, height: 40)
@@ -202,7 +277,7 @@ struct OnboardingView: View {
 
                     if currentStep != .notifications || !notifManager.isAuthorized {
                         Button(action: handleSkipButton) {
-                            Text("Salta")
+                            Text(currentStep == .notifications ? "Non ora" : "Salta")
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundColor(.shopDark)
                                 .padding(.horizontal, 18)
@@ -257,32 +332,44 @@ struct OnboardingView: View {
                 CircularProductOrbitView(
                     items: Self.orbitItems,
                     radius: orbitRadius,
-                    scaleFactor: scaleFactor
+                    scaleFactor: scaleFactor,
+                    reduceMotion: reduceMotion
                 )
 
-                // Center editorial headline
-                Text(heroHeadlines[heroSlideIndex])
-                    .font(.system(size: compactHeight ? 23 : 26, weight: .medium))
-                    .tracking(-0.5)
-                    .foregroundColor(.shopDark)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(2)
-                    .opacity(heroHeadlineOpacity)
-                    .frame(maxWidth: max(190, orbitRadius * 1.32))
-                    .padding(.vertical, 12)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        triggerLightHaptic()
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            heroHeadlineOpacity = 0
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            heroSlideIndex = (heroSlideIndex + 1) % heroHeadlines.count
-                            withAnimation(.easeIn(duration: 0.2)) {
-                                heroHeadlineOpacity = 1.0
-                            }
+                // Center editorial headline + subtle slide dots
+                VStack(spacing: 12) {
+                    Text(heroHeadlines[heroSlideIndex])
+                        .font(.system(size: compactHeight ? 23 : 26, weight: .bold, design: .rounded))
+                        .tracking(-0.4)
+                        .foregroundColor(.shopDark)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(2)
+                        .opacity(heroHeadlineOpacity)
+
+                    HStack(spacing: 5) {
+                        ForEach(0..<heroHeadlines.count, id: \.self) { idx in
+                            Capsule()
+                                .fill(idx == heroSlideIndex ? Color.shopPurple : Color.black.opacity(0.14))
+                                .frame(width: idx == heroSlideIndex ? 16 : 5, height: 5)
+                                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: heroSlideIndex)
                         }
                     }
+                }
+                .frame(maxWidth: max(195, orbitRadius * 1.34))
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    ShopHaptics.tap()
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        heroHeadlineOpacity = 0
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        heroSlideIndex = (heroSlideIndex + 1) % heroHeadlines.count
+                        withAnimation(.easeIn(duration: 0.2)) {
+                            heroHeadlineOpacity = 1.0
+                        }
+                    }
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
@@ -306,7 +393,7 @@ struct OnboardingView: View {
                     ForEach(prefs.availableSports, id: \.0) { sport in
                         let isSelected = prefs.preferences.selectedSports.contains(sport.0)
                         Button(action: {
-                            triggerLightHaptic()
+                            ShopHaptics.tap()
                             prefs.toggleSport(sport.0)
                         }) {
                             HStack(spacing: 10) {
@@ -353,42 +440,42 @@ struct OnboardingView: View {
         }
     }
 
-    // MARK: - Step 2: Taglie (Facoltative)
+    // MARK: - Step 2: Reparto & Taglie (Facoltative)
 
     private var sizesStepView: some View {
         ScrollView(showsIndicators: false) {
-            VStack(spacing: 20) {
+            VStack(spacing: 16) {
                 centeredStepHeader(
-                    title: "Vuoi filtrare per taglia?",
-                    subtitle: "Mostriamo subito i modelli disponibili nella tua misura. Se cerchi GPS o accessori puoi saltare."
+                    title: "Reparto e taglie",
+                    subtitle: "Mostriamo subito i modelli giusti disponibili nella tua misura. Tutto è facoltativo."
                 )
 
-                // Shoe size card
-                VStack(alignment: .leading, spacing: 14) {
+                // Preferred Gender / Reparto card
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Label("Taglia Scarpe (EU)", systemImage: "shoeprints.fill")
+                        Label("Reparto preferito", systemImage: "person.2.fill")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(.shopDark)
 
                         Spacer()
 
-                        Text(prefs.preferences.hasShoeSize ? "EU \(prefs.preferences.preferredShoeSize)" : "Facoltativa")
+                        Text(prefs.preferences.hasPreferredGender ? prefs.preferences.formattedGenderLabel : "Tutti")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(prefs.preferences.hasShoeSize ? .shopPurple : .shopTextMuted)
+                            .foregroundColor(prefs.preferences.hasPreferredGender ? .shopPurple : .shopTextMuted)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(prefs.preferences.hasShoeSize ? Color.shopPurpleLight : Color(red: 245/255, green: 245/255, blue: 247/255))
+                            .background(prefs.preferences.hasPreferredGender ? Color.shopPurpleLight : Color(red: 245/255, green: 245/255, blue: 247/255))
                             .clipShape(Capsule())
                     }
 
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 56), spacing: 8)], spacing: 8) {
-                        ForEach(UserPreferencesManager.shoeSizes, id: \.self) { size in
-                            let isSelected = prefs.preferences.preferredShoeSize == size
+                    HStack(spacing: 8) {
+                        ForEach([("", "Tutti"), ("uomo", "Uomo"), ("donna", "Donna")], id: \.0) { value, label in
+                            let isSelected = prefs.preferences.preferredGender.lowercased() == value
                             Button(action: {
-                                triggerLightHaptic()
-                                prefs.preferences.preferredShoeSize = isSelected ? "" : size
+                                ShopHaptics.tap()
+                                prefs.preferences.preferredGender = value
                             }) {
-                                Text(size)
+                                Text(label)
                                     .font(.system(size: 13.5, weight: isSelected ? .bold : .medium))
                                     .foregroundColor(isSelected ? .white : .shopDark)
                                     .frame(maxWidth: .infinity, minHeight: 42)
@@ -405,8 +492,60 @@ struct OnboardingView: View {
                 }
                 .shopOnboardingCard()
 
+                // Shoe size card (compact horizontal scroller centered on active/41)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Label("Taglia Scarpe (EU)", systemImage: "shoeprints.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.shopDark)
+
+                        Spacer()
+
+                        Text(prefs.preferences.hasShoeSize ? "EU \(prefs.preferences.preferredShoeSize)" : "Facoltativa")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(prefs.preferences.hasShoeSize ? .shopPurple : .shopTextMuted)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(prefs.preferences.hasShoeSize ? Color.shopPurpleLight : Color(red: 245/255, green: 245/255, blue: 247/255))
+                            .clipShape(Capsule())
+                    }
+
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(UserPreferencesManager.shoeSizes, id: \.self) { size in
+                                    let isSelected = prefs.preferences.preferredShoeSize == size
+                                    Button(action: {
+                                        ShopHaptics.tap()
+                                        prefs.preferences.preferredShoeSize = isSelected ? "" : size
+                                    }) {
+                                        Text(size)
+                                            .font(.system(size: 13.5, weight: isSelected ? .bold : .medium))
+                                            .foregroundColor(isSelected ? .white : .shopDark)
+                                            .frame(minWidth: 50, minHeight: 42)
+                                            .background(isSelected ? Color.shopPurple : Color(red: 246/255, green: 246/255, blue: 248/255))
+                                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                    .stroke(isSelected ? Color.shopPurple : Color.black.opacity(0.05), lineWidth: 1)
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .id(size)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        .onAppear {
+                            let target = prefs.preferences.hasShoeSize ? prefs.preferences.preferredShoeSize : "41"
+                            proxy.scrollTo(target, anchor: .center)
+                        }
+                    }
+                }
+                .shopOnboardingCard()
+
                 // Apparel size card
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Label("Taglia Abbigliamento", systemImage: "tshirt.fill")
                             .font(.system(size: 15, weight: .semibold))
@@ -427,7 +566,7 @@ struct OnboardingView: View {
                         ForEach(UserPreferencesManager.apparelSizes, id: \.self) { size in
                             let isSelected = prefs.preferences.preferredApparelSize == size
                             Button(action: {
-                                triggerLightHaptic()
+                                ShopHaptics.tap()
                                 prefs.preferences.preferredApparelSize = isSelected ? "" : size
                             }) {
                                 Text(size)
@@ -447,16 +586,17 @@ struct OnboardingView: View {
                 }
                 .shopOnboardingCard()
 
-                if prefs.preferences.hasAnySize {
+                if prefs.preferences.hasAnySize || prefs.preferences.hasPreferredGender {
                     Button(action: {
-                        triggerLightHaptic()
+                        ShopHaptics.tap()
                         prefs.preferences.preferredShoeSize = ""
                         prefs.preferences.preferredApparelSize = ""
+                        prefs.preferences.preferredGender = ""
                     }) {
                         HStack(spacing: 6) {
                             Image(systemName: "xmark.circle")
                                 .font(.system(size: 13))
-                            Text("Rimuovi taglie selezionate")
+                            Text("Ripristina reparto e taglie")
                                 .font(.system(size: 13.5, weight: .medium))
                         }
                         .foregroundColor(.shopTextMuted)
@@ -473,7 +613,7 @@ struct OnboardingView: View {
     // MARK: - Step 3: Brand e Store da seguire
 
     private var displayedOnboardingBrands: [String] {
-        let allBrands = prefs.availableBrands
+        let prioritizedBrands = prefs.recommendedBrandsForSelectedSports()
         let query = brandSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if query.isEmpty {
@@ -481,16 +621,14 @@ struct OnboardingView: View {
             var seen = Set<String>()
             for selected in prefs.preferences.favoriteBrands {
                 let key = selected.lowercased()
-                if !seen.contains(key) {
-                    seen.insert(key)
+                if seen.insert(key).inserted {
                     result.append(selected)
                 }
             }
-            for brand in allBrands {
-                if result.count >= 12 { break }
+            for brand in prioritizedBrands {
+                if result.count >= 14 { break }
                 let key = brand.lowercased()
-                if !seen.contains(key) {
-                    seen.insert(key)
+                if seen.insert(key).inserted {
                     result.append(brand)
                 }
             }
@@ -498,9 +636,9 @@ struct OnboardingView: View {
         }
 
         let lowQuery = query.lowercased()
-        let prefixMatches = allBrands.filter { $0.lowercased().hasPrefix(lowQuery) }
+        let prefixMatches = prioritizedBrands.filter { $0.lowercased().hasPrefix(lowQuery) }
         let prefixSet = Set(prefixMatches.map { $0.lowercased() })
-        let containsMatches = allBrands.filter {
+        let containsMatches = prioritizedBrands.filter {
             let low = $0.lowercased()
             return !prefixSet.contains(low) && low.contains(lowQuery)
         }
@@ -512,7 +650,9 @@ struct OnboardingView: View {
             VStack(spacing: 20) {
                 centeredStepHeader(
                     title: "Marchi e store preferiti",
-                    subtitle: "Scegli i tuoi brand del cuore e segui subito i negozi da ritrovare in Segui già."
+                    subtitle: prefs.preferences.selectedSports.isEmpty
+                        ? "Scegli i tuoi brand del cuore e segui subito i negozi da ritrovare in Segui già."
+                        : "Suggeriti in base ai tuoi sport: scegli i tuoi brand e segui i negozi da ritrovare in Segui già."
                 )
 
                 // Searchable Brands card
@@ -542,7 +682,11 @@ struct OnboardingView: View {
                         .foregroundColor(.shopDark)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
-                        .submitLabel(.search)
+                        .submitLabel(.done)
+                        .focused($isBrandSearchFocused)
+                        .onSubmit {
+                            isBrandSearchFocused = false
+                        }
 
                         if !brandSearchQuery.isEmpty {
                             Button(action: { brandSearchQuery = "" }) {
@@ -550,6 +694,15 @@ struct OnboardingView: View {
                                     .font(.system(size: 15))
                                     .foregroundColor(.shopTextMuted.opacity(0.7))
                             }
+                            .buttonStyle(.plain)
+                        }
+
+                        if isBrandSearchFocused {
+                            Button("Fine") {
+                                isBrandSearchFocused = false
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.shopPurple)
                             .buttonStyle(.plain)
                         }
                     }
@@ -565,11 +718,11 @@ struct OnboardingView: View {
                             .foregroundColor(.shopTextMuted)
                             .padding(.vertical, 8)
                     } else {
-                        OnboardingFlowLayout(spacing: 8) {
+                        ShopFlowLayout(spacing: 8) {
                             ForEach(brandsToDisplay, id: \.self) { brand in
                                 let isSelected = prefs.preferences.favoriteBrands.contains(brand)
                                 Button(action: {
-                                    triggerLightHaptic()
+                                    ShopHaptics.tap()
                                     prefs.toggleBrand(brand)
                                 }) {
                                     HStack(spacing: 5) {
@@ -596,7 +749,7 @@ struct OnboardingView: View {
                         }
 
                         if brandSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && prefs.availableBrands.count > brandsToDisplay.count {
-                            Text("Usa la ricerca sopra per trovare tutti gli altri marchi del catalogo.")
+                            Text("Usa la ricerca sopra per trovare tutti i \(prefs.availableBrands.count) marchi del catalogo.")
                                 .font(.system(size: 12))
                                 .foregroundColor(.shopTextMuted)
                                 .padding(.top, 2)
@@ -605,98 +758,113 @@ struct OnboardingView: View {
                 }
                 .shopOnboardingCard()
 
-                // Stores to follow card
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Label("Store da seguire", systemImage: "storefront.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.shopDark)
-                        Spacer()
-                        if !followedManager.followedStores.isEmpty {
-                            Text("\(followedManager.followedStores.count) seguiti")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(.shopPurple)
+                // Stores to follow card (sport & brand affinity ranked)
+                if !isBrandSearchFocused {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Label("Store da seguire", systemImage: "storefront.fill")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.shopDark)
+                            Spacer()
+                            if !followedManager.followedStores.isEmpty {
+                                Text("\(followedManager.followedStores.count) seguiti")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(.shopPurple)
+                            }
                         }
-                    }
 
-                    let allStores = prefs.suggestedOnboardingStores
-                    let visibleStores = showAllSuggestedStores ? allStores : Array(allStores.prefix(6))
-                    VStack(spacing: 0) {
-                        ForEach(visibleStores, id: \.id) { store in
-                            let isFollowed = followedManager.isFollowing(storeId: store.id)
-                            HStack(spacing: 12) {
-                                ShopStoreLogo(
-                                    storeName: store.name,
-                                    showVerified: false,
-                                    showLabel: false,
-                                    size: 38
-                                )
+                        let allStores = prefs.recommendedOnboardingStores()
+                        let visibleStores = showAllSuggestedStores ? allStores : Array(allStores.prefix(6))
+                        VStack(spacing: 0) {
+                            ForEach(visibleStores, id: \.id) { store in
+                                let isFollowed = followedManager.isFollowing(storeId: store.id)
+                                HStack(spacing: 12) {
+                                    ShopStoreLogo(
+                                        storeName: store.name,
+                                        showVerified: false,
+                                        showLabel: false,
+                                        size: 38
+                                    )
 
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(store.name)
-                                        .font(.system(size: 14.5, weight: .semibold))
-                                        .foregroundColor(.shopDark)
-                                        .lineLimit(1)
-                                    Text(store.subtitle)
-                                        .font(.system(size: 12))
-                                        .foregroundColor(.shopTextMuted)
-                                        .lineLimit(1)
-                                }
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(store.name)
+                                                .font(.system(size: 14.5, weight: .semibold))
+                                                .foregroundColor(.shopDark)
+                                                .lineLimit(1)
 
-                                Spacer(minLength: 6)
-
-                                Button(action: {
-                                    triggerLightHaptic()
-                                    followedManager.toggleFollow(storeId: store.id, storeName: store.name)
-                                }) {
-                                    HStack(spacing: 4) {
-                                        if isFollowed {
-                                            Image(systemName: "checkmark")
-                                                .font(.system(size: 10, weight: .bold))
+                                            if let badge = store.badge {
+                                                Text(badge)
+                                                    .font(.system(size: 10, weight: .bold))
+                                                    .foregroundColor(.shopPurple)
+                                                    .padding(.horizontal, 6)
+                                                    .padding(.vertical, 2)
+                                                    .background(Color.shopPurpleLight)
+                                                    .clipShape(Capsule())
+                                                    .lineLimit(1)
+                                            }
                                         }
-                                        Text(isFollowed ? "Seguito" : "Segui")
-                                            .font(.system(size: 12.5, weight: .semibold))
+                                        Text(store.subtitle)
+                                            .font(.system(size: 12))
+                                            .foregroundColor(.shopTextMuted)
+                                            .lineLimit(1)
                                     }
-                                    .foregroundColor(isFollowed ? .shopPurple : .white)
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 32)
-                                    .background(isFollowed ? Color.shopPurpleLight : Color.shopDark)
-                                    .clipShape(Capsule())
+
+                                    Spacer(minLength: 6)
+
+                                    Button(action: {
+                                        ShopHaptics.tap()
+                                        followedManager.toggleFollow(storeId: store.id, storeName: store.name)
+                                    }) {
+                                        HStack(spacing: 4) {
+                                            if isFollowed {
+                                                Image(systemName: "checkmark")
+                                                    .font(.system(size: 10, weight: .bold))
+                                            }
+                                            Text(isFollowed ? "Seguito" : "Segui")
+                                                .font(.system(size: 12.5, weight: .semibold))
+                                        }
+                                        .foregroundColor(isFollowed ? .shopPurple : .white)
+                                        .padding(.horizontal, 14)
+                                        .frame(height: 32)
+                                        .background(isFollowed ? Color.shopPurpleLight : Color.shopDark)
+                                        .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
-                            }
-                            .padding(.vertical, 10)
+                                .padding(.vertical, 10)
 
-                            if store.id != visibleStores.last?.id {
-                                Divider()
-                                    .padding(.leading, 50)
+                                if store.id != visibleStores.last?.id {
+                                    Divider()
+                                        .padding(.leading, 50)
+                                }
                             }
                         }
-                    }
 
-                    if allStores.count > 6 {
-                        Button(action: {
-                            triggerLightHaptic()
-                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                                showAllSuggestedStores.toggle()
+                        if allStores.count > 6 {
+                            Button(action: {
+                                ShopHaptics.tap()
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                    showAllSuggestedStores.toggle()
+                                }
+                            }) {
+                                HStack(spacing: 6) {
+                                    Text(showAllSuggestedStores ? "Mostra meno store" : "Mostra tutti i \(allStores.count) store")
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Image(systemName: showAllSuggestedStores ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 11, weight: .semibold))
+                                }
+                                .foregroundColor(.shopPurple)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 9)
+                                .background(Color.shopPurpleLight.opacity(0.65))
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             }
-                        }) {
-                            HStack(spacing: 6) {
-                                Text(showAllSuggestedStores ? "Mostra meno store" : "Mostra tutti i \(allStores.count) store")
-                                    .font(.system(size: 13, weight: .semibold))
-                                Image(systemName: showAllSuggestedStores ? "chevron.up" : "chevron.down")
-                                    .font(.system(size: 11, weight: .semibold))
-                            }
-                            .foregroundColor(.shopPurple)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 9)
-                            .background(Color.shopPurpleLight.opacity(0.65))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
+                    .shopOnboardingCard()
                 }
-                .shopOnboardingCard()
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 24)
@@ -704,11 +872,30 @@ struct OnboardingView: View {
         .scrollDismissesKeyboard(.interactively)
     }
 
-    // MARK: - Step 4: Avvisi Prezzi (Inspired by Reference Screenshots 3 & 4)
+    // MARK: - Step 4: Avvisi Prezzi
+
+    private var previewProductAssetName: String {
+        let sportsLow = prefs.preferences.selectedSports.map { $0.lowercased() }
+        let brandsLow = Set(prefs.preferences.favoriteBrands.map { $0.lowercased() })
+
+        if sportsLow.contains(where: { $0.contains("ciclismo") || $0.contains("gps") || $0.contains("cycling") })
+            || brandsLow.contains("garmin") || brandsLow.contains("polar") {
+            return "onb_watch"
+        }
+        if brandsLow.contains("oakley") {
+            return "onb_glasses"
+        }
+        if sportsLow.contains(where: { $0.contains("outdoor") || $0.contains("trekking") || $0.contains("sci") }) {
+            return "onb_backpack"
+        }
+        return "onb_shoe"
+    }
 
     private var previewStoreSubtitle: String {
-        let storeName = followedManager.followedStores.first?.store_name ?? "Mister Running"
-        if prefs.preferences.hasShoeSize {
+        let storeName = followedManager.followedStores.first?.store_name
+            ?? prefs.recommendedOnboardingStores().first?.name
+            ?? "Mister Running"
+        if prefs.preferences.hasShoeSize && previewProductAssetName == "onb_shoe" {
             return "\(storeName) · EU \(prefs.preferences.preferredShoeSize)"
         }
         return storeName
@@ -719,6 +906,9 @@ struct OnboardingView: View {
         if !prefs.preferences.selectedSports.isEmpty {
             let count = prefs.preferences.selectedSports.count
             tokens.append(count == 1 ? prefs.preferences.selectedSports[0] : "\(count) sport")
+        }
+        if prefs.preferences.hasPreferredGender {
+            tokens.append(prefs.preferences.formattedGenderLabel)
         }
         if prefs.preferences.hasAnySize {
             tokens.append(prefs.preferences.formattedSizeSummary)
@@ -737,24 +927,34 @@ struct OnboardingView: View {
     private var notificationsStepView: some View {
         GeometryReader { geo in
             VStack(spacing: 0) {
-                Text("Segui ogni calo di prezzo\nin tempo reale")
-                    .font(.system(size: 25, weight: .medium))
-                    .tracking(-0.4)
-                    .foregroundColor(.shopDark)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(2)
-                    .padding(.top, geo.size.height > 540 ? 32 : 16)
-                    .padding(.horizontal, 24)
+                VStack(spacing: 8) {
+                    Text("Segui ogni calo di prezzo\nin tempo reale")
+                        .font(.system(size: 25, weight: .bold, design: .rounded))
+                        .tracking(-0.4)
+                        .foregroundColor(.shopDark)
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(2)
+
+                    if isNotificationsDenied {
+                        Text("Le notifiche sono disattivate nelle Impostazioni di iOS. Puoi riattivarle subito per ricevere gli avvisi sui prezzi.")
+                            .font(.system(size: 13.5))
+                            .foregroundColor(.shopTextMuted)
+                            .multilineTextAlignment(.center)
+                            .lineSpacing(2)
+                    }
+                }
+                .padding(.top, geo.size.height > 540 ? 32 : 16)
+                .padding(.horizontal, 24)
 
                 Spacer()
 
-                // Centerpiece floating live price-tracking card (Reference Screenshots 3 & 4)
+                // Centerpiece floating live price-tracking card
                 VStack(spacing: 16) {
                     priceTrackingShowcaseCard
 
                     if !summaryTokens.isEmpty {
-                        HStack(spacing: 6) {
-                            ForEach(summaryTokens.prefix(4), id: \.self) { token in
+                        ShopFlowLayout(spacing: 6, alignment: .center) {
+                            ForEach(summaryTokens, id: \.self) { token in
                                 Text(token)
                                     .font(.system(size: 11.5, weight: .medium))
                                     .foregroundColor(.shopTextMuted)
@@ -782,11 +982,11 @@ struct OnboardingView: View {
         let progress: CGFloat = isDropPhase ? 0.78 : 0.40
 
         return HStack(spacing: 14) {
-            // Left: product thumbnail inside soft #F5F5F7 rounded square
+            // Left: dynamic product thumbnail inside soft #F5F5F7 rounded square
             ZStack {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color(red: 245/255, green: 245/255, blue: 247/255))
-                Image("onb_shoe")
+                Image(previewProductAssetName)
                     .resizable()
                     .scaledToFit()
                     .padding(7)
@@ -884,7 +1084,7 @@ struct OnboardingView: View {
         .shadow(color: Color.black.opacity(0.07), radius: 18, x: 0, y: 6)
         .shadow(color: Color.black.opacity(0.02), radius: 4, x: 0, y: 1)
         .onTapGesture {
-            triggerLightHaptic()
+            ShopHaptics.tap()
             withAnimation(.spring(response: 0.5, dampingFraction: 0.82)) {
                 trackingPhase = trackingPhase == 0 ? 1 : 0
             }
@@ -915,9 +1115,31 @@ struct OnboardingView: View {
             .disabled(isRequestingNotifications)
 
             if currentStep == .overview {
+                if !isReplay && !supabase.isAuthenticated {
+                    Button(action: {
+                        ShopHaptics.tap()
+                        showingAuthSheet = true
+                    }) {
+                        HStack(spacing: 4) {
+                            Text("Hai già un account?")
+                                .foregroundColor(.shopTextMuted)
+                            Text("Accedi")
+                                .fontWeight(.semibold)
+                                .foregroundColor(.shopPurple)
+                        }
+                        .font(.system(size: 13.5))
+                        .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 overviewLegalFooter
             } else if currentStep == .notifications {
-                Text("Ti invieremo anche aggiornamenti sui cali di prezzo dei prodotti salvati, offerte speciali e novità.")
+                Text(
+                    isNotificationsDenied
+                        ? "Dopo aver abilitato le notifiche nelle Impostazioni torna qui oppure tocca \"Non ora\" per continuare."
+                        : "Ti invieremo anche aggiornamenti sui cali di prezzo dei prodotti salvati, offerte speciali e novità."
+                )
                     .font(.system(size: 12.5))
                     .foregroundColor(.shopTextMuted)
                     .multilineTextAlignment(.center)
@@ -928,7 +1150,7 @@ struct OnboardingView: View {
         .padding(.horizontal, 18)
         .padding(.top, 10)
         .padding(.bottom, 16)
-        .background(Color.white.ignoresSafeArea(edges: .bottom))
+        .background(stepBackgroundColor.ignoresSafeArea(edges: .bottom))
     }
 
     private var overviewLegalFooter: some View {
@@ -940,7 +1162,7 @@ struct OnboardingView: View {
             .padding(.horizontal, 12)
             .environment(\.openURL, OpenURLAction { url in
                 if url.scheme == "fitmatch-legal" {
-                    triggerLightHaptic()
+                    ShopHaptics.tap()
                     if url.host == "terms" {
                         activeLegalSheet = .terms
                     } else if url.host == "privacy" {
@@ -981,11 +1203,17 @@ struct OnboardingView: View {
             let count = prefs.preferences.selectedSports.count
             return count > 0 ? "Continua (\(count))" : "Continua"
         case .sizes:
-            return prefs.preferences.hasAnySize ? "Continua" : "Salta taglie"
+            return (prefs.preferences.hasAnySize || prefs.preferences.hasPreferredGender) ? "Continua" : "Salta per ora"
         case .brandsAndStores:
             return "Continua"
         case .notifications:
-            return notifManager.isAuthorized ? "Inizia su FitMatch" : "Ricevi avvisi sui prezzi"
+            if notifManager.isAuthorized {
+                return "Inizia su FitMatch"
+            }
+            if isNotificationsDenied {
+                return "Apri Impostazioni"
+            }
+            return "Ricevi avvisi sui prezzi"
         }
     }
 
@@ -994,7 +1222,7 @@ struct OnboardingView: View {
     private func centeredStepHeader(title: String, subtitle: String) -> some View {
         VStack(spacing: 8) {
             Text(title)
-                .font(.system(size: 25, weight: .medium))
+                .font(.system(size: 25, weight: .bold, design: .rounded))
                 .tracking(-0.4)
                 .foregroundColor(.shopDark)
                 .multilineTextAlignment(.center)
@@ -1031,12 +1259,33 @@ struct OnboardingView: View {
 
     // MARK: - Navigation & Completion
 
+    private func handleAuthSheetDismissed() {
+        guard supabase.isAuthenticated else { return }
+        Task {
+            await prefs.syncFromDatabase(force: true)
+            await followedManager.fetchFollowedStores()
+            notifManager.checkAuthorization()
+            if notifManager.isAuthorized {
+                finishOnboarding()
+            } else {
+                transitionDirection = 1
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                    currentStep = .notifications
+                }
+            }
+        }
+    }
+
     private func handlePrimaryAction() {
-        triggerLightHaptic()
+        ShopHaptics.confirm()
         if currentStep == .notifications {
             if notifManager.isAuthorized {
                 prefs.preferences.isPushNotificationEnabled = true
                 finishOnboarding()
+            } else if isNotificationsDenied {
+                if let settingsUrl = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(settingsUrl)
+                }
             } else {
                 isRequestingNotifications = true
                 notifManager.requestAuthorization { granted in
@@ -1048,7 +1297,14 @@ struct OnboardingView: View {
             return
         }
 
-        guard let next = OnboardingStep(rawValue: currentStep.rawValue + 1) else { return }
+        advanceToNextStep()
+    }
+
+    private func advanceToNextStep() {
+        guard let next = OnboardingStep(rawValue: currentStep.rawValue + 1) else {
+            finishOnboarding()
+            return
+        }
         transitionDirection = 1
         withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
             currentStep = next
@@ -1056,29 +1312,37 @@ struct OnboardingView: View {
     }
 
     private func handleSkipButton() {
+        ShopHaptics.tap()
         if currentStep == .notifications {
             finishWithoutNotifications()
         } else {
-            skipOnboarding()
+            advanceToNextStep()
         }
+    }
+
+    private func handleTopLeftAction() {
+        if isReplay && currentStep == .sports {
+            ShopHaptics.tap()
+            if let onFinished {
+                onFinished(hasAnyPersonalization)
+            } else {
+                dismiss()
+            }
+            return
+        }
+        goBack()
     }
 
     private func goBack() {
         guard let prev = OnboardingStep(rawValue: currentStep.rawValue - 1) else { return }
-        triggerLightHaptic()
+        ShopHaptics.tap()
         transitionDirection = -1
         withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
             currentStep = prev
         }
     }
 
-    private func skipOnboarding() {
-        triggerLightHaptic()
-        finishOnboarding()
-    }
-
     private func finishWithoutNotifications() {
-        triggerLightHaptic()
         prefs.preferences.isPushNotificationEnabled = false
         finishOnboarding()
     }
@@ -1088,11 +1352,6 @@ struct OnboardingView: View {
         prefs.completeOnboarding()
         onFinished?(personalized)
     }
-
-    private func triggerLightHaptic() {
-        guard prefs.preferences.isHapticFeedbackEnabled else { return }
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-    }
 }
 
 // MARK: - GPU-Driven Circular Product Orbit (120fps)
@@ -1101,6 +1360,7 @@ private struct CircularProductOrbitView: View {
     let items: [OrbitProductItem]
     let radius: CGFloat
     let scaleFactor: CGFloat
+    let reduceMotion: Bool
 
     @State private var isOrbiting: Bool = false
 
@@ -1116,16 +1376,17 @@ private struct CircularProductOrbitView: View {
                     .scaledToFit()
                     .frame(width: itemSize, height: itemSize)
                     .rotationEffect(.degrees(item.tiltDegrees))
-                    .rotationEffect(.degrees(isOrbiting ? -360 : 0))
+                    .rotationEffect(.degrees((isOrbiting && !reduceMotion) ? -360 : 0))
                     .offset(
                         x: CGFloat(cos(angleRad)) * radius,
                         y: CGFloat(sin(angleRad)) * radius
                     )
             }
         }
-        .rotationEffect(.degrees(isOrbiting ? 360 : 0))
+        .rotationEffect(.degrees((isOrbiting && !reduceMotion) ? 360 : 0))
         .allowsHitTesting(false)
         .onAppear {
+            guard !reduceMotion else { return }
             DispatchQueue.main.async {
                 withAnimation(.linear(duration: 38).repeatForever(autoreverses: false)) {
                     isOrbiting = true
@@ -1148,48 +1409,5 @@ private extension View {
                     .stroke(Color.black.opacity(0.06), lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(0.05), radius: 14, x: 0, y: 5)
-    }
-}
-
-// MARK: - Wrapping Pill Flow Layout
-
-private struct OnboardingFlowLayout: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x + size.width > maxWidth && x > 0 {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: proposal.width ?? x, height: y + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x + size.width > bounds.maxX && x > bounds.minX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
     }
 }
