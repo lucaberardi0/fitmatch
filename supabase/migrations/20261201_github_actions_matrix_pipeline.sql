@@ -161,23 +161,39 @@ RETURNS jsonb
 LANGUAGE sql
 STABLE SECURITY DEFINER
 SET search_path TO 'public'
+SET statement_timeout TO '15s'
 AS $$
+    WITH prod_stats AS (
+        SELECT
+            COUNT(*) AS total_products,
+            COUNT(*) FILTER (WHERE embedding IS NOT NULL) AS products_with_embedding
+        FROM public.products
+    ),
+    offer_stats AS (
+        SELECT
+            COUNT(*) AS total_offers,
+            COUNT(*) FILTER (WHERE in_stock IS DISTINCT FROM false) AS offers_in_stock,
+            COUNT(*) FILTER (WHERE last_checked_at >= NOW() - INTERVAL '24 hours') AS offers_checked_24h,
+            COUNT(*) FILTER (WHERE last_checked_at >= NOW() - INTERVAL '7 days') AS offers_checked_7d,
+            COUNT(*) FILTER (
+                WHERE available_sizes IS NOT NULL
+                  AND jsonb_typeof(available_sizes) = 'array'
+                  AND jsonb_array_length(available_sizes) > 0
+            ) AS offers_with_sizes
+        FROM public.store_offers
+    )
     SELECT jsonb_build_object(
         'db_size_mb', ROUND(pg_database_size(current_database()) / (1024.0 * 1024.0), 2),
-        'total_products', (SELECT COUNT(*) FROM public.products),
-        'products_with_embedding', (SELECT COUNT(*) FROM public.products WHERE embedding IS NOT NULL),
-        'total_offers', (SELECT COUNT(*) FROM public.store_offers),
-        'offers_in_stock', (SELECT COUNT(*) FROM public.store_offers WHERE in_stock IS DISTINCT FROM false),
-        'offers_checked_24h', (SELECT COUNT(*) FROM public.store_offers WHERE last_checked_at >= NOW() - INTERVAL '24 hours'),
-        'offers_checked_7d', (SELECT COUNT(*) FROM public.store_offers WHERE last_checked_at >= NOW() - INTERVAL '7 days'),
-        'offers_with_sizes', (
-            SELECT COUNT(*) FROM public.store_offers
-            WHERE available_sizes IS NOT NULL
-              AND jsonb_typeof(available_sizes) = 'array'
-              AND jsonb_array_length(available_sizes) > 0
-        ),
+        'total_products', p.total_products,
+        'products_with_embedding', p.products_with_embedding,
+        'total_offers', o.total_offers,
+        'offers_in_stock', o.offers_in_stock,
+        'offers_checked_24h', o.offers_checked_24h,
+        'offers_checked_7d', o.offers_checked_7d,
+        'offers_with_sizes', o.offers_with_sizes,
         'captured_at', NOW()
-    );
+    )
+    FROM prod_stats p, offer_stats o;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.get_pipeline_health_snapshot() TO anon, authenticated, service_role;
