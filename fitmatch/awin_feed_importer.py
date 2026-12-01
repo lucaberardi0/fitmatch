@@ -729,23 +729,33 @@ class AwinFeedImporter:
             if prod.url:
                 by_url[self._normalize_match_url(prod.url)] = prod
 
-        # Paginate all active existing offers for this store
+        # Paginate all active existing offers for this store via fast keyset pagination
         existing_rows: List[Dict[str, Any]] = []
-        offset = 0
+        last_id: Optional[str] = None
+        page_size = 250
         q_sid = urllib.parse.quote(sid, safe="")
         while True:
-            res = sb._request(
-                f"store_offers?store_id=eq.{q_sid}&in_stock=neq.false"
-                f"&select=id,raw_title,current_price,original_price,discount_pct,product_url,available_sizes,gallery_images"
-                f"&order=id.asc&limit=1000&offset={offset}"
+            cursor_filter = f"&id=gt.{urllib.parse.quote(last_id, safe='')}" if last_id else ""
+            endpoint = (
+                f"store_offers?store_id=eq.{q_sid}&in_stock=neq.false{cursor_filter}"
+                f"&select=id,current_price,original_price,discount_pct,product_url,available_sizes,gallery_images"
+                f"&order=id.asc&limit={page_size}"
             )
+            res = sb._request(endpoint)
+            if not isinstance(res, dict) or res.get("status") != 200:
+                time.sleep(0.5)
+                res = sb._request(endpoint)
             data = res.get("data") if isinstance(res, dict) else None
             if not isinstance(data, list) or not data:
                 break
-            existing_rows.extend(r for r in data if isinstance(r, dict))
-            if len(data) < 1000:
+            page_rows = [r for r in data if isinstance(r, dict)]
+            existing_rows.extend(page_rows)
+            if len(data) < page_size:
                 break
-            offset += 1000
+            next_id = str(page_rows[-1].get("id") or "")
+            if not next_id or next_id == last_id:
+                break
+            last_id = next_id
 
         if not existing_rows:
             return {"existing_scanned": 0, "existing_matched": 0, "existing_updated": 0, "existing_sizes_filled": 0, "existing_price_changes": 0}
