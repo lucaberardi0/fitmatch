@@ -226,6 +226,36 @@ STORE_METADATA = {
         "shipping_rule": {"standard": 4.95, "free_threshold": 50.0, "label": "Gratis da 50 €", "courier": "DHL"},
         "return_policy": "Reso gratuito entro 30 giorni (60 giorni con account PUMA)",
         "rating_breakdown": {"score": 1.5, "positive_pct": "30%", "review_count": "3.200+", "platform": "Trustpilot Verified Reviews"}
+    },
+    "bstn": {
+        "name": "BSTN",
+        "base_url": "https://www.bstn.com/eu_it",
+        "rating": "4.4",
+        "review_count": "19.5k recensioni",
+        "description": "Boutique europea di riferimento per sneaker running, basket, Jordan ed edizioni limitate sportswear.",
+        "full_description": "Nata a Monaco di Baviera, BSTN è uno dei retailer europei più rinomati per sneaker tecniche, basket, running lifestyle e collaborazioni esclusive dei top brand (Nike, adidas, New Balance, Asics, Salomon, Jordan), con spedizioni rapide tracciate in tutta Italia.",
+        "badges": ["Rivenditore Ufficiale", "Edizioni Limitate", "Spedizione Rapida UE", "100% Autentico"],
+        "highlights": ["Top Sneaker & Basket", "Collaborazioni Esclusive", "Spedizione DHL/UPS"],
+        "location": "Sede & Hub Europeo: Monaco di Baviera (Germania)",
+        "shipping_info": "Spedizione standard 8,99 € • Gratuita per ordini superiori a 150,00 €",
+        "shipping_rule": {"standard": 8.99, "free_threshold": 150.0, "label": "Gratis da 150 €", "courier": "DHL / UPS"},
+        "return_policy": "Reso entro 14 giorni dalla consegna",
+        "rating_breakdown": {"score": 4.4, "positive_pct": "90%", "review_count": "19.500+", "platform": "Trustpilot Verified Reviews"}
+    },
+    "footpatrol": {
+        "name": "Footpatrol",
+        "base_url": "https://www.footpatrol.it",
+        "rating": "4.1",
+        "review_count": "8.4k recensioni",
+        "description": "Storico sneaker store europeo con ampia selezione di scarpe running, lifestyle e sportswear autentico.",
+        "full_description": "Fondato nel 2002, Footpatrol è uno dei nomi storici europei nel mondo sneaker e sportswear (gruppo JD Sports). Offre collezioni ufficiali di Nike, adidas, New Balance, Asics, Salomon e Puma con spedizione tracciata in Italia.",
+        "badges": ["Rivenditore Ufficiale", "Gruppo JD Sports", "Spedizione Tracciata", "100% Originale"],
+        "highlights": ["Specialista Sneaker dal 2002", "Catalogo Esclusivo", "Spedizione Tracciata UE"],
+        "location": "Hub Europeo con consegna diretta Italia",
+        "shipping_info": "Spedizione standard 7,00 € • Gratuita per ordini superiori a 120,00 €",
+        "shipping_rule": {"standard": 7.00, "free_threshold": 120.0, "label": "Gratis da 120 €", "courier": "DPD / DHL"},
+        "return_policy": "Reso entro 28 giorni dalla consegna",
+        "rating_breakdown": {"score": 4.1, "positive_pct": "85%", "review_count": "8.400+", "platform": "Trustpilot Verified Reviews"}
     }
 }
 

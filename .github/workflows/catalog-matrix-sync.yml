@@ -36,6 +36,11 @@ on:
         required: false
         default: "50"
         type: string
+      awin_limit_per_store:
+        description: "Max canonical products per joined Awin official feed (0 to skip)"
+        required: false
+        default: "1500"
+        type: string
       run_recluster:
         description: "Run safe in-place multi-store entity re-clustering after crawl"
         required: false
@@ -140,9 +145,43 @@ jobs:
             --workers 6 \
             --session-id "${{ needs.init.outputs.session_id }}"
 
+  awin-feeds:
+    name: Sync Awin Official Product Feeds
+    needs: init
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Import Joined Awin Official Datafeeds
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          AWIN_DATAFEED_API_KEY: ${{ secrets.AWIN_DATAFEED_API_KEY }}
+          AWIN_PUBLISHER_ID: ${{ secrets.AWIN_PUBLISHER_ID }}
+          TARGET_STORES: ${{ inputs.stores || 'all' }}
+          AWIN_LIMIT: ${{ inputs.awin_limit_per_store || '1500' }}
+        run: |
+          python3 scripts/sync_awin_feeds.py \
+            --stores "$TARGET_STORES" \
+            --limit-per-store "$AWIN_LIMIT" \
+            --session-id "${{ needs.init.outputs.session_id }}"
+
   post-process:
     name: Recluster, Embeddings & PriceDropWatcher
-    needs: [init, sync-store]
+    needs: [init, sync-store, awin-feeds]
     if: ${{ always() && needs.init.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30

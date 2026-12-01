@@ -2591,6 +2591,9 @@ def get_affiliate_stats_endpoint(limit: int = Query(50, ge=1, le=500)):
     """Retrieve outbound affiliate click telemetry and store breakdowns."""
     stats = db.get_affiliate_click_stats(limit=limit)
     stats["sovrn_active"] = bool(affiliate_manager.sovrn_api_key)
+    stats["awin_active"] = bool(affiliate_manager.awin_active)
+    stats["awin_publisher_id"] = affiliate_manager.awin_publisher_id or None
+    stats["awin_stores"] = sorted(affiliate_manager.awin_merchant_ids.keys())
     return stats
 
 
