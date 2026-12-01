@@ -246,7 +246,7 @@ def test_awin_feed_google_format_cisalfa_colorway_and_nike_sku_dedup():
     ]
     items_c, _ = importer.parse_feed_rows(cisalfa_rows, store_id="cisalfa", store_name="Cisalfa Sport")
     assert len(items_c) == 1
-    assert items_c[0]["offer"].product_id == "S5975793_5A2"
+    assert items_c[0]["offer"].product_id == "S5975793|5A2"
     assert items_c[0]["offer"].available_sizes == ["XS", "M"]
     assert items_c[0]["offer"].original_price == 135.0
 
@@ -321,3 +321,79 @@ def test_awin_feed_google_format_cisalfa_colorway_and_nike_sku_dedup():
     assert items_g[0]["offer"].original_price == 150.00
     assert items_g[0]["offer"].available_sizes == ["42", "43"]
     assert len(items_g[0]["offer"].gallery_images) == 3
+
+
+def test_awin_feed_backfill_existing_offers_fills_sizes_and_prices():
+    mock_db = MagicMock()
+    mock_sb = MagicMock()
+    mock_db.supabase = mock_sb
+
+    patches = []
+
+    def fake_request(endpoint, method="GET", data=None, **kwargs):
+        if method == "GET" and endpoint.startswith("store_offers?"):
+            return {
+                "status": 200,
+                "data": [
+                    {
+                        "id": "adidas:JP9217",
+                        "raw_title": "Scarpe da running Duramo SL 2",
+                        "current_price": 65.00,
+                        "original_price": None,
+                        "discount_pct": None,
+                        "product_url": "https://www.adidas.it/it/scarpe-da-running-duramo-sl-2/JP9217.html",
+                        "available_sizes": [],
+                        "gallery_images": [],
+                    }
+                ],
+            }
+        if method == "PATCH":
+            patches.append((endpoint, data))
+            return {"status": 204, "data": None}
+        return {"status": 200, "data": []}
+
+    mock_sb._request.side_effect = fake_request
+    importer = AwinFeedImporter(api_key="dummy", publisher_id="2519255", db=mock_db)
+
+    feed_rows = [
+        {
+            "merchant_product_id": "JP9217-0001",
+            "product_name": "Scarpe da running Duramo SL 2",
+            "brand_name": "Adidas",
+            "search_price": "45.50",
+            "product_price_old": "65.00",
+            "currency": "EUR",
+            "in_stock": "1",
+            "merchant_deep_link": "https://www.adidas.it/scarpe-da-running-duramo-sl-2/JP9217.html",
+            "merchant_image_url": "https://assets.adidas.com/jp9217-1.jpg",
+            "Fashion:size": "42",
+            "Fashion:suitable_for": "Uomo",
+            "merchant_category": "Scarpe,Running",
+        },
+        {
+            "merchant_product_id": "JP9217-0002",
+            "product_name": "Scarpe da running Duramo SL 2",
+            "brand_name": "Adidas",
+            "search_price": "45.50",
+            "product_price_old": "65.00",
+            "currency": "EUR",
+            "in_stock": "1",
+            "merchant_deep_link": "https://www.adidas.it/scarpe-da-running-duramo-sl-2/JP9217.html",
+            "merchant_image_url": "https://assets.adidas.com/jp9217-1.jpg",
+            "Fashion:size": "43 1/3",
+            "Fashion:suitable_for": "Uomo",
+            "merchant_category": "Scarpe,Running",
+        },
+    ]
+    importer.parse_feed_rows(feed_rows, store_id="adidas", store_name="Adidas", max_items=10)
+    stats = importer.backfill_existing_offers_from_feed("adidas", importer._last_grouped_products)
+
+    assert stats["existing_scanned"] == 1
+    assert stats["existing_matched"] == 1
+    assert stats["existing_updated"] == 1
+    assert stats["existing_sizes_filled"] == 1
+    assert stats["existing_price_changes"] == 1
+    assert patches[0][1]["current_price"] == 45.50
+    assert patches[0][1]["original_price"] == 65.00
+    assert patches[0][1]["available_sizes"] == ["42", "43.5"]
+    mock_sb.record_price_history_batch.assert_called_once_with({"adidas:JP9217": 45.50})

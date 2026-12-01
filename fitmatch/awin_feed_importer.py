@@ -27,7 +27,9 @@ import sys
 import time
 import urllib.parse
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from curl_cffi import requests as cffi_requests
@@ -266,10 +268,10 @@ def _resolve_canonical_offer_product_id(row: Dict[str, Any], store_id: str) -> s
         # adidas Awin variant IDs look like "KJ9949-0003" -> colorway code "KJ9949"
         return re.sub(r"-\d{3,4}$", "", raw_mpid).strip() or raw_mpid
     if sid == "cisalfa" and "|" in raw_mpid:
-        # Cisalfa variant IDs look like "S5975793|5A2|XS" -> colorway key "S5975793_5A2"
+        # Cisalfa existing DB IDs use pipe separator: "S5975793|5A2|XS" -> colorway key "S5975793|5A2"
         parts = [p.strip() for p in raw_mpid.split("|") if p.strip()]
         if len(parts) >= 2:
-            return f"{parts[0]}_{parts[1]}"
+            return f"{parts[0]}|{parts[1]}"
     return _ci_get(row, "parent_product_id", "item_group_id", "merchant_product_id", "id", "aw_product_id")
 
 
@@ -350,6 +352,7 @@ class AwinFeedImporter:
         self.timeout = timeout
         self.normalizer = ProductNormalizer()
         self.crawler = CategoryCrawler(db=self.db, fast_mode=True)
+        self._last_grouped_products: Dict[str, _GroupedFeedProduct] = {}
 
     def fetch_joined_feeds(self, target_stores: Optional[List[str]] = None) -> List[AwinFeedDescriptor]:
         """Download Awin master feed list CSV and resolve best Italian feed per joined FitMatch store."""
@@ -679,6 +682,7 @@ class AwinFeedImporter:
                         break
             cat_keys = next_keys
 
+        self._last_grouped_products = grouped
         stats = {
             "rows_read": rows_read,
             "grouped_unique": len(grouped),
@@ -689,6 +693,150 @@ class AwinFeedImporter:
             "selected": len(selected),
         }
         return selected, stats
+
+    @staticmethod
+    def _normalize_match_url(url: str) -> str:
+        parsed = urllib.parse.urlparse((url or "").strip())
+        host = (parsed.netloc or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        path = urllib.parse.unquote(parsed.path or "").strip("/").lower()
+        # Strip leading locale segment like /it/ or /it-it/ so adidas /it/slug/SKU.html matches /slug/SKU.html
+        path = re.sub(r"^(?:it|it-it|en|fr|gb|de|eu_it)/", "", path)
+        return f"{host}/{path}"
+
+    def backfill_existing_offers_from_feed(
+        self,
+        store_id: str,
+        grouped: Dict[str, _GroupedFeedProduct],
+        max_workers: int = 8,
+    ) -> Dict[str, int]:
+        """
+        Update ALL existing active DB offers for `store_id` that match any product in the full
+        downloaded Awin feed — refreshing live price, RRP, normalized sizes, richer gallery,
+        and `last_checked_at` in place with zero extra HTTP scraping and zero DB row bloat.
+        """
+        sb = getattr(self.db, "supabase", None)
+        if not sb or not grouped or not getattr(sb, "_request", None):
+            return {"existing_scanned": 0, "existing_matched": 0, "existing_updated": 0, "existing_sizes_filled": 0, "existing_price_changes": 0}
+
+        sid = store_id.lower().strip()
+        by_oid: Dict[str, _GroupedFeedProduct] = {}
+        by_url: Dict[str, _GroupedFeedProduct] = {}
+        for prod in grouped.values():
+            if prod.product_id:
+                by_oid[f"{sid}:{prod.product_id}".lower()] = prod
+            if prod.url:
+                by_url[self._normalize_match_url(prod.url)] = prod
+
+        # Paginate all active existing offers for this store
+        existing_rows: List[Dict[str, Any]] = []
+        offset = 0
+        q_sid = urllib.parse.quote(sid, safe="")
+        while True:
+            res = sb._request(
+                f"store_offers?store_id=eq.{q_sid}&in_stock=neq.false"
+                f"&select=id,raw_title,current_price,original_price,discount_pct,product_url,available_sizes,gallery_images"
+                f"&order=id.asc&limit=1000&offset={offset}"
+            )
+            data = res.get("data") if isinstance(res, dict) else None
+            if not isinstance(data, list) or not data:
+                break
+            existing_rows.extend(r for r in data if isinstance(r, dict))
+            if len(data) < 1000:
+                break
+            offset += 1000
+
+        if not existing_rows:
+            return {"existing_scanned": 0, "existing_matched": 0, "existing_updated": 0, "existing_sizes_filled": 0, "existing_price_changes": 0}
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        patches: List[Tuple[str, Dict[str, Any], bool, bool, Optional[float]]] = []
+
+        for row in existing_rows:
+            oid = str(row.get("id") or "")
+            if not oid:
+                continue
+            prod = by_oid.get(oid.lower())
+            if prod is None and row.get("product_url"):
+                prod = by_url.get(self._normalize_match_url(str(row["product_url"])))
+            if prod is None:
+                continue
+
+            old_sizes = row.get("available_sizes") if isinstance(row.get("available_sizes"), list) else []
+            old_gallery = row.get("gallery_images") if isinstance(row.get("gallery_images"), list) else []
+            old_price = float(row["current_price"]) if row.get("current_price") is not None else None
+            old_orig = float(row["original_price"]) if row.get("original_price") is not None else None
+
+            cat = self.crawler._detect_category(f"{prod.title} {prod.category_hint}".strip(), url=prod.url)
+            gender_src = f"{prod.title} {prod.gender_hint}".strip()
+            gender = self.normalizer.extract_gender(gender_src, prod.url)
+            size_gender = "women" if is_female_context(gender=gender, title=gender_src) else None
+            fresh_sizes = normalize_sizes(prod.raw_sizes, gender=size_gender, category=cat)
+
+            patch: Dict[str, Any] = {"last_checked_at": now_iso}
+            price_changed = False
+            sizes_filled = False
+
+            if prod.price > 0 and (old_price is None or abs(prod.price - old_price) > 0.01):
+                patch["current_price"] = round(float(prod.price), 2)
+                price_changed = True
+            new_orig = round(float(prod.original_price), 2) if (prod.original_price and prod.original_price > prod.price) else None
+            if new_orig != old_orig:
+                patch["original_price"] = new_orig
+            new_disc = round((1.0 - prod.price / new_orig) * 100.0, 1) if (new_orig and new_orig > prod.price) else None
+            if new_disc != row.get("discount_pct"):
+                patch["discount_pct"] = new_disc
+
+            if fresh_sizes and sorted(fresh_sizes) != sorted(str(s) for s in old_sizes):
+                patch["available_sizes"] = fresh_sizes
+                if not old_sizes:
+                    sizes_filled = True
+
+            if prod.gallery_images and len(prod.gallery_images) > len(old_gallery):
+                patch["gallery_images"] = prod.gallery_images[:8]
+
+            # Upgrade stale non-IT Nike URLs (/fr/ or /gb/) to official Italian URL from Awin feed
+            cur_url = str(row.get("product_url") or "")
+            if sid == "nike" and prod.url and any(seg in cur_url for seg in ("/fr/t/", "/gb/t/", "/de/t/")):
+                patch["product_url"] = prod.url
+
+            patches.append((oid, patch, sizes_filled, price_changed, prod.price))
+
+        updated = 0
+        sizes_filled_total = 0
+        changed_prices: Dict[str, float] = {}
+
+        def _apply_patch(item: Tuple[str, Dict[str, Any], bool, bool, Optional[float]]) -> Tuple[bool, bool, bool, str, Optional[float]]:
+            oid_, p_, sf_, pc_, pr_ = item
+            q_id = urllib.parse.quote(oid_, safe="")
+            resp = sb._request(f"store_offers?id=eq.{q_id}", method="PATCH", data=p_)
+            ok = isinstance(resp, dict) and resp.get("status") in (200, 204)
+            return ok, sf_, pc_, oid_, pr_
+
+        if patches:
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(patches))) as ex:
+                for ok, sf, pc, oid_, pr_ in ex.map(_apply_patch, patches):
+                    if ok:
+                        updated += 1
+                        if sf:
+                            sizes_filled_total += 1
+                        if pc and pr_ is not None:
+                            changed_prices[oid_] = pr_
+
+        if changed_prices:
+            try:
+                sb.record_price_history_batch(changed_prices)
+            except Exception as exc:
+                logger.debug(f"[AwinFeed] Backfill price_history note for '{sid}': {exc}")
+
+        return {
+            "existing_scanned": len(existing_rows),
+            "existing_matched": len(patches),
+            "existing_updated": updated,
+            "existing_sizes_filled": sizes_filled_total,
+            "existing_price_changes": len(changed_prices),
+        }
 
     def _download_feed_rows(self, feed_url: str) -> Iterable[Dict[str, Any]]:
         """Download and transparently decompress an Awin CSV or CSV.GZ datafeed."""
@@ -724,6 +872,7 @@ class AwinFeedImporter:
         self.ensure_store_registered(sid, advertiser_name=descriptor.advertiser_name)
         rows_iter = self._download_feed_rows(descriptor.feed_url)
         items, parse_stats = self.parse_feed_rows(rows_iter, store_id=sid, store_name=store_name, max_items=max_items)
+        backfill_stats = self.backfill_existing_offers_from_feed(sid, self._last_grouped_products)
 
         indexed = 0
         batch_size = 40
@@ -736,7 +885,7 @@ class AwinFeedImporter:
                 self.db.record_crawl_log(
                     store_id=sid,
                     category="awin_feed",
-                    items_found=indexed,
+                    items_found=indexed + backfill_stats["existing_updated"],
                     duration_seconds=duration,
                     session_id=session_id,
                 )
@@ -746,6 +895,8 @@ class AwinFeedImporter:
         logger.info(
             f"[AwinFeed] Synced '{sid}' (MID {descriptor.advertiser_id}): "
             f"rows={parse_stats['rows_read']}, grouped={parse_stats['grouped_unique']}, "
+            f"backfilled={backfill_stats['existing_updated']}/{backfill_stats['existing_scanned']} "
+            f"(+{backfill_stats['existing_sizes_filled']} sizes filled, {backfill_stats['existing_price_changes']} price changes), "
             f"indexed={indexed}/{max_items} in {duration}s."
         )
         return {
@@ -755,6 +906,7 @@ class AwinFeedImporter:
             "indexed": indexed,
             "duration_seconds": duration,
             **parse_stats,
+            **backfill_stats,
         }
 
     def sync_all_joined_feeds(

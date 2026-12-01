@@ -112,13 +112,14 @@ def main() -> int:
         f"- **Feeds discovered:** {result.get('feeds_discovered', 0)}",
         f"- **Total offers upserted:** {result.get('total_indexed', 0)} ({result.get('duration_seconds', 0)}s)",
         "",
-        "| Store | MID | Feed Rows | Grouped | Indexed | Duration |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| Store | MID | Feed Rows | Grouped | Backfilled (+Sizes) | Indexed | Duration |",
+        "|---|---:|---:|---:|---:|---:|---:|",
     ]
     for st in result.get("stores") or []:
         lines.append(
             f"| `{st.get('store_id')}` | `{st.get('advertiser_id')}` | "
             f"{st.get('rows_read', 0)} | {st.get('grouped_unique', 0)} | "
+            f"{st.get('existing_updated', 0)} (+{st.get('existing_sizes_filled', 0)}) | "
             f"{st.get('indexed', 0)} | {st.get('duration_seconds', 0)}s |"
         )
     _append_step_summary("\n".join(lines) + "\n")
