@@ -64,6 +64,70 @@ class PriceDropWatcher:
             service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
             self.supabase = SupabaseClient(api_key=service_key) if service_key else SupabaseClient()
         self.push_service = push_service or APNsPushService()
+        self.pipeline_secret = (os.environ.get("PIPELINE_ADMIN_SECRET") or "").strip() or None
+
+    def _fetch_wishlists(self) -> List[Dict[str, Any]]:
+        if self.pipeline_secret:
+            resp = self.supabase._request(
+                "rpc/pipeline_get_active_wishlists",
+                method="POST",
+                data={"p_secret": self.pipeline_secret, "p_limit": 1000},
+            )
+            if resp.get("status") in (200, 201) and isinstance(resp.get("data"), list) and resp["data"]:
+                return resp["data"]
+        resp = self.supabase._request("wishlists?select=*&limit=1000")
+        return resp.get("data") or []
+
+    def _insert_notification(self, notif_payload: Dict[str, Any]) -> bool:
+        if self.pipeline_secret:
+            resp = self.supabase._request(
+                "rpc/pipeline_insert_notification",
+                method="POST",
+                data={"p_secret": self.pipeline_secret, "p_payload": notif_payload},
+            )
+            if resp.get("status") in (200, 201) and resp.get("data") is True:
+                return True
+        resp = self.supabase._request("notifications", method="POST", data=notif_payload)
+        return resp.get("status") in (200, 201, 204)
+
+    def _fetch_device_tokens(self, device_id: Optional[str], user_id: Optional[str]) -> List[Dict[str, Any]]:
+        if self.pipeline_secret:
+            resp = self.supabase._request(
+                "rpc/pipeline_get_device_tokens",
+                method="POST",
+                data={
+                    "p_secret": self.pipeline_secret,
+                    "p_device_id": str(device_id) if device_id else None,
+                    "p_user_id": str(user_id) if user_id else None,
+                },
+            )
+            if resp.get("status") in (200, 201) and isinstance(resp.get("data"), list) and resp["data"]:
+                return resp["data"]
+        if not device_id:
+            return []
+        q_dev = urllib.parse.quote(str(device_id), safe="")
+        tokens_resp = self.supabase._request(f"device_tokens?device_id=eq.{q_dev}&is_active=eq.true&select=*")
+        return tokens_resp.get("data") or []
+
+    def _update_wishlist_snapshot(self, wishlist_id: str, patch_payload: Dict[str, Any]) -> bool:
+        if self.pipeline_secret:
+            resp = self.supabase._request(
+                "rpc/pipeline_update_wishlist_snapshot",
+                method="POST",
+                data={
+                    "p_secret": self.pipeline_secret,
+                    "p_wishlist_id": str(wishlist_id),
+                    "p_patch": patch_payload,
+                },
+            )
+            if resp.get("status") in (200, 201) and resp.get("data") is True:
+                return True
+        resp = self.supabase._request(
+            f"wishlists?id=eq.{wishlist_id}",
+            method="PATCH",
+            data=patch_payload,
+        )
+        return resp.get("status") in (200, 204)
 
     def _fetch_live_offers_for_group(
         self,
@@ -116,10 +180,9 @@ class PriceDropWatcher:
             "items_updated": []
         }
 
-        # 1. Fetch active wishlist items from Supabase
+        # 1. Fetch active wishlist items from Supabase (both guest and authenticated via secure RPC)
         try:
-            resp = self.supabase._request("wishlists?select=*&limit=1000")
-            wishlist_rows = resp.get("data") or []
+            wishlist_rows = self._fetch_wishlists()
         except Exception as e:
             logger.error(f"[Watcher] Failed to fetch wishlists from Supabase: {e}")
             return stats
@@ -242,17 +305,15 @@ class PriceDropWatcher:
                     "is_read": False
                 }
                 try:
-                    self.supabase._request("notifications", method="POST", data=notif_payload)
-                    stats["notifications_dispatched"] += 1
+                    if self._insert_notification(notif_payload):
+                        stats["notifications_dispatched"] += 1
                 except Exception as e:
                     logger.error(f"[Watcher] Error recording notification in Supabase: {e}")
 
-                # 2. Find device tokens and dispatch APNs push
-                if device_id:
+                # 2. Find device tokens (by device_id or user_id) and dispatch APNs push
+                if device_id or user_id:
                     try:
-                        q_dev = urllib.parse.quote(str(device_id), safe="")
-                        tokens_resp = self.supabase._request(f"device_tokens?device_id=eq.{q_dev}&is_active=eq.true&select=*")
-                        tokens = tokens_resp.get("data") or []
+                        tokens = self._fetch_device_tokens(device_id, user_id)
                         for t_rec in tokens:
                             token = t_rec.get("device_token")
                             env = t_rec.get("environment", "production")
@@ -311,11 +372,7 @@ class PriceDropWatcher:
                         if resolved_pid and not item.get("product_id"):
                             patch_payload["product_id"] = resolved_pid
 
-                        self.supabase._request(
-                            f"wishlists?id=eq.{w_id}",
-                            method="PATCH",
-                            data=patch_payload
-                        )
+                        self._update_wishlist_snapshot(str(w_id), patch_payload)
                         stats["items_updated"].append({"id": w_id, "name": c_name, "new_price": best_price})
                 except Exception as e:
                     logger.error(f"[Watcher] Error updating wishlist item price: {e}")

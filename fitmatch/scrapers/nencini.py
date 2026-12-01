@@ -21,6 +21,123 @@ class NenciniSportScraper(BaseScraper):
     free_shipping_threshold = 100.0
     standard_shipping_cost = 5.90
     courier = "BRT / UPS / DHL"
+    doofinder_url = "https://eu1-search.doofinder.com/5/search"
+    doofinder_hashid = "efae58a0586fb34bd8501982dc946459"
+
+    def _clean_product_url(self, raw_url: str) -> str:
+        full = urllib.parse.urljoin(self.base_url, raw_url.strip())
+        parsed = urllib.parse.urlsplit(full)
+        if parsed.query:
+            qs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=False)
+            filtered = [(k, v) for k, v in qs if k.lower() != "country_code"]
+            query = urllib.parse.urlencode(filtered)
+            return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, query, ""))
+        return full
+
+    def _extract_doofinder_sizes(self, item: Dict[str, Any], title: str, url: str) -> List[str]:
+        raw_sizes: List[str] = []
+        for k, v in item.items():
+            kl = str(k).lower()
+            if "taglia" in kl or kl in ("misura", "misure"):
+                if isinstance(v, list):
+                    raw_sizes.extend(str(x).strip() for x in v if x)
+                elif isinstance(v, str) and v.strip():
+                    raw_sizes.append(v.strip())
+        if not raw_sizes and item.get("size"):
+            sz = item.get("size")
+            if isinstance(sz, list):
+                raw_sizes.extend(str(x).strip() for x in sz if x)
+            elif isinstance(sz, str) and sz.strip():
+                raw_sizes.append(sz.strip())
+        if not raw_sizes:
+            return []
+        raw_gender = str(item.get("gender") or item.get("genere") or "").lower()
+        gender = "women" if any(w in raw_gender for w in ("female", "donna", "woman")) else (
+            "men" if any(w in raw_gender for w in ("male", "uomo", "man")) else None
+        )
+        return self.normalize_sizes_for_product(raw_sizes, title=title, url=url, gender=gender)
+
+    def fetch_doofinder_page(self, query: str, rpp: int = 50, page: int = 1) -> List[Offer]:
+        """Query Nencini Sport's public Doofinder Cloud Search API (immune to origin datacenter WAF)."""
+        headers = {
+            **self.headers,
+            "Origin": self.base_url,
+            "Referer": f"{self.base_url}/",
+            "Accept": "application/json",
+        }
+        params = {
+            "hashid": self.doofinder_hashid,
+            "query": query.strip(),
+            "rpp": max(1, min(int(rpp), 100)),
+            "page": max(1, int(page)),
+        }
+        try:
+            resp = self.session.get(
+                self.doofinder_url,
+                params=params,
+                headers=headers,
+                impersonate="chrome",
+                timeout=self.timeout,
+            )
+            if resp.status_code != 200:
+                return []
+            data = resp.json()
+        except Exception:
+            return []
+
+        results = data.get("results") if isinstance(data, dict) else None
+        if not isinstance(results, list):
+            return []
+
+        offers: List[Offer] = []
+        seen_urls = set()
+        for item in results:
+            if not isinstance(item, dict):
+                continue
+            avail = str(item.get("availability") or "in stock").strip().lower()
+            if avail and "out" in avail:
+                continue
+            title = (item.get("title") or "").strip()
+            raw_link = (item.get("link") or "").strip()
+            if not title or not raw_link:
+                continue
+            product_url = self._clean_product_url(raw_link)
+            if product_url in seen_urls:
+                continue
+            seen_urls.add(product_url)
+
+            base_price = self.parse_price(item.get("price"))
+            sale_price = self.parse_price(item.get("sale_price") or item.get("best_price"))
+            price = sale_price if (sale_price and sale_price > 0) else base_price
+            if not price or price <= 0:
+                continue
+            orig_price = base_price if (base_price and base_price > price) else None
+
+            raw_brand = (item.get("brand") or "").strip()
+            brand = raw_brand.title() if raw_brand.isupper() else (raw_brand or None)
+            img_url = (item.get("image_link") or "").strip() or None
+            if img_url:
+                img_url = urllib.parse.urljoin(self.base_url, img_url)
+            pid = str(item.get("group_id") or item.get("ordinamento") or item.get("id") or "") or None
+            sizes = self._extract_doofinder_sizes(item, title=title, url=product_url)
+
+            offers.append(
+                Offer(
+                    store_id=self.store_id,
+                    store_name=self.store_name,
+                    product_id=pid,
+                    title=title,
+                    brand=brand,
+                    price=price,
+                    original_price=orig_price,
+                    url=product_url,
+                    image_url=img_url,
+                    gallery_images=[img_url] if img_url else [],
+                    available_sizes=sizes,
+                    in_stock=True,
+                )
+            )
+        return offers
 
     def _ensure_session(self):
         """Warm up session on homepage to receive the required CSRF / security cookies."""
@@ -31,6 +148,10 @@ class NenciniSportScraper(BaseScraper):
                 pass
 
     def search(self, query: str, limit: int = 10) -> List[Offer]:
+        doofinder_offers = self.fetch_doofinder_page(query, rpp=max(limit, 12), page=1)
+        if doofinder_offers:
+            return doofinder_offers[:limit]
+
         self._ensure_session()
         search_url = f"{self.base_url}/it/search.html"
         params = {"searchkey": query}

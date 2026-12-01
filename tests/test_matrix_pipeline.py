@@ -261,3 +261,140 @@ def test_api_disables_scheduler_automatically_on_render(monkeypatch):
 
     mock_start.assert_not_called()
     mock_emb.assert_not_called()
+
+
+def test_nencini_doofinder_parses_prices_sizes_and_filters_oos():
+    from fitmatch.scrapers.nencini import NenciniSportScraper
+
+    scraper = NenciniSportScraper()
+    fake_resp = MagicMock(status_code=200)
+    fake_resp.json.return_value = {
+        "results": [
+            {
+                "title": "Nike Pegasus 42 Uomo",
+                "brand": "NIKE",
+                "price": 140.0,
+                "sale_price": 98.0,
+                "link": "https://www.nencinisport.it/it/nike-pegasus-42.html?country_code=IT",
+                "image_link": "https://www.nencinisport.it/images/peg42.jpg",
+                "group_id": "4114754",
+                "availability": "in stock",
+                "gender": "male",
+                "taglia calzature": ["42", "43", "44"],
+            },
+            {
+                "title": "Scarpa Esaurita",
+                "brand": "NIKE",
+                "price": 100.0,
+                "link": "https://www.nencinisport.it/it/esaurita.html",
+                "availability": "out of stock",
+            },
+        ]
+    }
+    scraper.session.get = MagicMock(return_value=fake_resp)
+
+    offers = scraper.search("nike pegasus", limit=5)
+    assert len(offers) == 1
+    assert offers[0].price == 98.0
+    assert offers[0].original_price == 140.0
+    assert offers[0].url == "https://www.nencinisport.it/it/nike-pegasus-42.html"
+    assert "42" in offers[0].available_sizes and "44" in offers[0].available_sizes
+
+
+def test_sportler_listing_boxes_parses_gtm_and_rejects_challenge():
+    from fitmatch.scrapers.sportler import SportlerScraper
+
+    scraper = SportlerScraper()
+    assert scraper.parse_listing_boxes("<html>Client Challenge</html>") == []
+
+    html = """
+    <div class="singleProductBox" data-gtm-product-click='{"ecommerce":{"items":[{"item_id":"M99","price":"52","discount":"13.00","item_name":"Surge 5 M - scarpe running - uomo","item_brand":"Under Armour"}]}}'>
+      <a class="activeVariant" href="/it/p/ua-surge-5-12038935?filterFarbe=Black">
+        <img data-srcset="https://img2.sportler.com/small.jpg 220w, https://img2.sportler.com/large.jpg 652w" />
+      </a>
+    </div>
+    """
+    offers = scraper.parse_listing_boxes(html, limit=10)
+    assert len(offers) == 1
+    assert offers[0].price == 52.0
+    assert offers[0].original_price == 65.0
+    assert offers[0].url == "https://www.sportler.com/it/p/ua-surge-5-12038935"
+    assert offers[0].image_url == "https://img2.sportler.com/large.jpg"
+
+
+def test_price_drop_watcher_uses_secure_rpcs_when_secret_configured(monkeypatch):
+    import asyncio
+    from fitmatch.price_drop_watcher import PriceDropWatcher
+
+    monkeypatch.setenv("PIPELINE_ADMIN_SECRET", "test-secret-0123456789abcdef")
+
+    mock_sb = MagicMock()
+    rpc_endpoints = []
+
+    def fake_request(endpoint, method="GET", data=None, **kwargs):
+        rpc_endpoints.append(endpoint)
+        if endpoint == "rpc/pipeline_get_active_wishlists":
+            return {
+                "status": 200,
+                "data": [
+                    {
+                        "id": "11111111-1111-1111-1111-111111111111",
+                        "user_id": "22222222-2222-2222-2222-222222222222",
+                        "device_id": "dev-1",
+                        "product_id": "nike pegasus 42 [shoes]",
+                        "canonical_name": "Nike Pegasus 42",
+                        "current_price": 140.0,
+                        "original_price": 150.0,
+                        "is_alert_enabled": True,
+                    }
+                ],
+            }
+        if endpoint.startswith("store_offers?product_id=eq."):
+            return {
+                "status": 200,
+                "data": [
+                    {
+                        "id": "nencini:1",
+                        "product_id": "nike pegasus 42 [shoes]",
+                        "store_id": "nencini",
+                        "store_name": "Nencini Sport",
+                        "current_price": 98.0,
+                        "original_price": 140.0,
+                        "discount_pct": 30.0,
+                        "product_url": "https://www.nencinisport.it/it/nike-pegasus-42.html",
+                        "image_url": "https://www.nencinisport.it/img.jpg",
+                        "available_sizes": ["42", "43"],
+                    }
+                ],
+            }
+        if endpoint == "rpc/pipeline_insert_notification":
+            return {"status": 200, "data": True}
+        if endpoint == "rpc/pipeline_get_device_tokens":
+            return {
+                "status": 200,
+                "data": [{"device_token": "tok-abc", "environment": "sandbox", "min_discount_pct": 5}],
+            }
+        if endpoint == "rpc/pipeline_update_wishlist_snapshot":
+            return {"status": 200, "data": True}
+        return {"status": 200, "data": []}
+
+    mock_sb._request.side_effect = fake_request
+    mock_push = MagicMock()
+
+    async def fake_send_push(**kwargs):
+        return True
+
+    mock_push.send_push.side_effect = fake_send_push
+
+    watcher = PriceDropWatcher(supabase=mock_sb, push_service=mock_push)
+    stats = asyncio.run(watcher.run_check())
+
+    assert stats["wishlist_items_scanned"] == 1
+    assert stats["drops_detected"] == 1
+    assert stats["notifications_dispatched"] == 1
+    assert stats["devices_notified"] == 1
+    assert "rpc/pipeline_get_active_wishlists" in rpc_endpoints
+    assert "rpc/pipeline_insert_notification" in rpc_endpoints
+    assert "rpc/pipeline_get_device_tokens" in rpc_endpoints
+    assert "rpc/pipeline_update_wishlist_snapshot" in rpc_endpoints
+

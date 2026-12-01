@@ -26,7 +26,103 @@ class SportlerScraper(BaseScraper):
     free_shipping_threshold = 100.0
     standard_shipping_cost = 4.95
     courier = "SDA / Corriere Espresso"
-    suggest_url = "https://www.sportler.com/it/FactFinderSuggestRequestProxy"
+    suggest_url = "https://www.sportler.com/it/FactFinderSuggestRequestProxy/cid-121.html"
+
+    @staticmethod
+    def _pick_best_srcset_image(img_el: Any) -> Optional[str]:
+        if not img_el:
+            return None
+        srcset = img_el.get("data-srcset") or img_el.get("srcset") or ""
+        best_url = None
+        best_width = -1
+        for chunk in srcset.split(","):
+            parts = chunk.strip().split()
+            if not parts:
+                continue
+            cand_url = parts[0].strip()
+            if not cand_url.startswith("http"):
+                continue
+            width = 0
+            if len(parts) > 1 and parts[1].lower().endswith("w"):
+                try:
+                    width = int(parts[1][:-1])
+                except ValueError:
+                    width = 0
+            if width >= best_width:
+                best_width = width
+                best_url = cand_url
+        if best_url:
+            return best_url
+        for attr in ("data-src", "src"):
+            val = (img_el.get(attr) or "").strip()
+            if val.startswith("http"):
+                return val
+        return None
+
+    def parse_listing_boxes(self, html: str, limit: int = 120) -> List[Offer]:
+        """Parse Sportler category listing `.singleProductBox` cards directly without hitting PDPs."""
+        if not html or "Client Challenge" in html or "/_fs-ch-" in html:
+            return []
+        soup = BeautifulSoup(html, "html.parser")
+        boxes = soup.select(".singleProductBox[data-gtm-product-click]")
+        offers: List[Offer] = []
+        seen_urls = set()
+
+        for box in boxes:
+            try:
+                raw_gtm = box.get("data-gtm-product-click") or ""
+                gtm = json.loads(raw_gtm)
+                items = (gtm.get("ecommerce") or {}).get("items") or []
+                if not items:
+                    continue
+                it = items[0]
+
+                price = self.parse_price(it.get("price"))
+                if not price or price <= 0:
+                    continue
+                disc = self.parse_price(it.get("discount"))
+                orig_price = round(price + disc, 2) if (disc and disc > 0) else None
+
+                link_el = box.select_one("a.activeVariant[href], a[data-gtm-action='click-productbox'][href], a[href*='/it/p/']")
+                if not link_el or not link_el.get("href"):
+                    continue
+                raw_href = link_el["href"].split("?")[0].strip()
+                product_url = urllib.parse.urljoin(self.base_url, raw_href)
+                if product_url in seen_urls:
+                    continue
+                seen_urls.add(product_url)
+
+                brand = (it.get("item_brand") or "").strip() or None
+                raw_name = (it.get("item_name") or "").strip()
+                if not raw_name:
+                    continue
+                title = f"{brand} {raw_name}" if (brand and not raw_name.lower().startswith(brand.lower())) else raw_name
+                brand = self.normalizer.extract_brand(title, brand, url=product_url)
+
+                img_url = self._pick_best_srcset_image(box.select_one("img"))
+                pid = str(it.get("item_id") or "").strip() or None
+
+                offers.append(
+                    Offer(
+                        store_id=self.store_id,
+                        store_name=self.store_name,
+                        product_id=pid,
+                        title=title,
+                        brand=brand,
+                        price=price,
+                        original_price=orig_price,
+                        url=product_url,
+                        image_url=img_url,
+                        gallery_images=[img_url] if img_url else [],
+                        available_sizes=[],
+                        in_stock=True,
+                    )
+                )
+                if len(offers) >= limit:
+                    break
+            except Exception:
+                continue
+        return offers
 
     def __init__(self, timeout: int = 12):
         super().__init__(timeout=timeout)

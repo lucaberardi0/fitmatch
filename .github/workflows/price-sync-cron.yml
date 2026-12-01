@@ -61,6 +61,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PIPELINE_ADMIN_SECRET: ${{ secrets.PIPELINE_ADMIN_SECRET }}
           SCRAPER_PROXY_URL: ${{ secrets.SCRAPER_PROXY_URL }}
           SCRAPER_PROXY_STORES: ${{ secrets.SCRAPER_PROXY_STORES }}
           SCRAPER_PROXY_NENCINI: ${{ secrets.SCRAPER_PROXY_NENCINI }}

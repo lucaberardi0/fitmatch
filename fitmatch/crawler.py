@@ -612,146 +612,200 @@ class CategoryCrawler:
         return total_indexed
 
     def crawl_nencini(self, max_items: int = 500) -> int:
-        """Crawl Nencini Sport catalog with pagination across departments."""
+        """Crawl Nencini Sport via Doofinder Cloud API (WAF-immune, full sizes) with HTML fallback."""
         start_time = time.time()
-        logger.info(f"[Nencini Sport] Starting category crawl (target: {max_items} items)...")
-        self.nencini._ensure_session()
-        base_cat_urls = [
-            "https://www.nencinisport.it/it/sport/running/scarpe/",
-            "https://www.nencinisport.it/it/sport/running/abbigliamento/",
-            "https://www.nencinisport.it/it/sport/running/accessori/",
-            "https://www.nencinisport.it/it/sport/trail-running/",
-            "https://www.nencinisport.it/it/sport/ciclismo/",
-            "https://www.nencinisport.it/it/sport/padel/",
-            "https://www.nencinisport.it/it/sport/tennis/",
-            "https://www.nencinisport.it/it/sport/calcio-calcetto/",
-            "https://www.nencinisport.it/it/sport/basket/",
-            "https://www.nencinisport.it/it/sport/sci/",
-            "https://www.nencinisport.it/it/sport/nuoto/",
-            "https://www.nencinisport.it/it/scarpe/"
-        ]
+        logger.info(f"[Nencini Sport] Starting catalog crawl (target: {max_items} items)...")
         total_indexed = 0
         seen_urls = set()
         batch: List[Dict[str, Any]] = []
 
-        for cat_idx, base_cat_url in enumerate(base_cat_urls):
+        # 1. Primary path: Doofinder Cloud API (returns prices, discounts, images & in-stock sizes directly)
+        doofinder_queries = [
+            "scarpe running", "trail running", "abbigliamento running", "garmin",
+            "padel", "racchetta padel", "tennis", "scarpe tennis",
+            "scarpe calcio", "calcetto", "basket", "sci", "scarponi sci",
+            "nuoto", "ciclismo", "trekking", "hoka", "asics", "salomon", "nike",
+        ]
+        for q_idx, q in enumerate(doofinder_queries):
             if total_indexed >= max_items:
                 break
-            cat_cap = self._bucket_cap(total_indexed, max_items, len(base_cat_urls) - cat_idx)
-            cat_indexed = 0
+            q_cap = self._bucket_cap(total_indexed, max_items, len(doofinder_queries) - q_idx)
+            q_indexed = 0
             page = 1
-            while total_indexed < max_items and cat_indexed < cat_cap:
-                url = f"{base_cat_url}?page={page}"
-                html = self.nencini._fetch_html(url)
-                if not html:
+            while total_indexed < max_items and q_indexed < q_cap and page <= 10:
+                offers = self.nencini.fetch_doofinder_page(q, rpp=min(100, q_cap - q_indexed + 10), page=page)
+                if not offers:
                     break
-
-                soup = BeautifulSoup(html, "html.parser")
-                cards = soup.select(".product-card")
-                if not cards:
-                    break
-
-                items_in_page = 0
-                for card in cards:
-                    try:
-                        link_el = card.select_one("a.card-img-link") or card.select_one(".product-title a")
-                        if not link_el or not link_el.get("href"):
-                            continue
-
-                        raw_href = link_el["href"]
-                        product_url = urllib.parse.urljoin(self.nencini.base_url, raw_href)
-                        if product_url in seen_urls:
-                            continue
-                        seen_urls.add(product_url)
-
-                        title = None
-                        if link_el.has_attr("data-gtmname"):
-                            title = link_el["data-gtmname"].strip()
-                        if not title:
-                            t_el = card.select_one(".product-title a, .product-title")
-                            title = t_el.get_text(strip=True) if t_el else None
-
-                        price = None
-                        if link_el.has_attr("data-gtmprice"):
-                            price = self.nencini.parse_price(link_el["data-gtmprice"])
-                        if not price:
-                            p_el = card.select_one(".price, .current-price")
-                            price = self.nencini.parse_price(p_el.get_text()) if p_el else None
-
-                        if not title or not price:
-                            continue
-
-                        orig_price = None
-                        old_p_el = card.select_one(".old-price, .regular-price")
-                        if old_p_el:
-                            orig_price = self.nencini.parse_price(old_p_el.get_text())
-
-                        brand = None
-                        if link_el.has_attr("data-gtmbrand"):
-                            brand = link_el["data-gtmbrand"].strip()
-                        brand = self.normalizer.extract_brand(title, brand)
-
-                        img_el = card.select_one("img.img-fluid, img")
-                        img_url = (img_el.get("src") or img_el.get("data-src")) if img_el else None
-
-                        pid = None
-                        if link_el.has_attr("data-gtmid"):
-                            pid = str(link_el["data-gtmid"])
-                        if self.fast_mode:
-                            pdp = {}
-                        else:
-                            time.sleep(0.12)
-                            pdp = self.nencini.fetch_pdp_details(product_url, title=title)
-                        gallery = pdp.get("gallery_images") or ([img_url] if img_url else [])
-                        if img_url and img_url not in gallery:
-                            gallery.insert(0, img_url)
-
-                        offer = Offer(
-                            store_id=self.nencini.store_id,
-                            store_name=self.nencini.store_name,
-                            product_id=pid,
-                            title=title,
-                            brand=brand,
-                            price=price,
-                            original_price=orig_price,
-                            url=product_url,
-                            image_url=img_url or (gallery[0] if gallery else None),
-                            gallery_images=gallery[:8],
-                            available_sizes=pdp.get("sizes") or [],
-                            in_stock=True if pdp.get("in_stock") is None else bool(pdp["in_stock"]),
-                        )
-
-                        cluster_key = self.normalizer.extract_cluster_key(offer)
-                        canonical_base, _ = self.normalizer.clean_title(offer.title)
-                        gender = self.normalizer.extract_gender(offer.title, offer.url)
-                        canonical = f"{brand} {canonical_base.title()}" if brand and brand.lower() not in canonical_base.lower() else canonical_base.title()
-                        category = self._detect_category(offer.title, url=offer.url)
-
-                        batch.append({
-                            "cluster_key": cluster_key,
-                            "canonical_name": canonical,
-                            "brand": brand,
-                            "category": category,
-                            "gender": gender,
-                            "offer": offer
-                        })
-
-                        total_indexed += 1
-                        cat_indexed += 1
-                        items_in_page += 1
-                        if len(batch) >= self.BATCH_SIZE:
-                            self._flush_batch(batch)
-
-                        if total_indexed >= max_items or cat_indexed >= cat_cap:
-                            break
-                    except Exception:
+                added_in_page = 0
+                for offer in offers:
+                    if not offer.url or offer.url in seen_urls:
                         continue
+                    seen_urls.add(offer.url)
+                    brand = self.normalizer.extract_brand(offer.title, offer.brand, url=offer.url)
+                    offer.brand = brand
+                    category = self._detect_category(offer.title, url=offer.url)
+                    if category == "non_sport":
+                        continue
+                    cluster_key = self.normalizer.extract_cluster_key(offer)
+                    canonical_base, _ = self.normalizer.clean_title(offer.title)
+                    gender = self.normalizer.extract_gender(offer.title, offer.url)
+                    canonical = f"{brand} {canonical_base.title()}" if brand and brand.lower() not in canonical_base.lower() else canonical_base.title()
 
-                if items_in_page == 0:
+                    batch.append({
+                        "cluster_key": cluster_key,
+                        "canonical_name": canonical,
+                        "brand": brand,
+                        "category": category,
+                        "gender": gender,
+                        "offer": offer,
+                    })
+                    total_indexed += 1
+                    q_indexed += 1
+                    added_in_page += 1
+                    if len(batch) >= self.BATCH_SIZE:
+                        self._flush_batch(batch)
+                    if total_indexed >= max_items or q_indexed >= q_cap:
+                        break
+                if added_in_page == 0:
                     break
-
                 page += 1
-                time.sleep(0.2)
+                time.sleep(0.1)
+
+        # 2. Fallback to HTML category scraping only if Doofinder yielded zero items
+        if total_indexed == 0:
+            self.nencini._ensure_session()
+            base_cat_urls = [
+                "https://www.nencinisport.it/it/sport/running/scarpe/",
+                "https://www.nencinisport.it/it/sport/running/abbigliamento/",
+                "https://www.nencinisport.it/it/sport/running/accessori/",
+                "https://www.nencinisport.it/it/sport/trail-running/",
+                "https://www.nencinisport.it/it/sport/ciclismo/",
+                "https://www.nencinisport.it/it/sport/padel/",
+                "https://www.nencinisport.it/it/sport/tennis/",
+                "https://www.nencinisport.it/it/sport/calcio-calcetto/",
+                "https://www.nencinisport.it/it/sport/basket/",
+                "https://www.nencinisport.it/it/sport/sci/",
+                "https://www.nencinisport.it/it/sport/nuoto/",
+                "https://www.nencinisport.it/it/scarpe/"
+            ]
+            for cat_idx, base_cat_url in enumerate(base_cat_urls):
+                if total_indexed >= max_items:
+                    break
+                cat_cap = self._bucket_cap(total_indexed, max_items, len(base_cat_urls) - cat_idx)
+                cat_indexed = 0
+                page = 1
+                while total_indexed < max_items and cat_indexed < cat_cap:
+                    url = f"{base_cat_url}?page={page}"
+                    html = self.nencini._fetch_html(url)
+                    if not html:
+                        break
+
+                    soup = BeautifulSoup(html, "html.parser")
+                    cards = soup.select(".product-card")
+                    if not cards:
+                        break
+
+                    items_in_page = 0
+                    for card in cards:
+                        try:
+                            link_el = card.select_one("a.card-img-link") or card.select_one(".product-title a")
+                            if not link_el or not link_el.get("href"):
+                                continue
+
+                            raw_href = link_el["href"]
+                            product_url = urllib.parse.urljoin(self.nencini.base_url, raw_href)
+                            if product_url in seen_urls:
+                                continue
+                            seen_urls.add(product_url)
+
+                            title = None
+                            if link_el.has_attr("data-gtmname"):
+                                title = link_el["data-gtmname"].strip()
+                            if not title:
+                                t_el = card.select_one(".product-title a, .product-title")
+                                title = t_el.get_text(strip=True) if t_el else None
+
+                            price = None
+                            if link_el.has_attr("data-gtmprice"):
+                                price = self.nencini.parse_price(link_el["data-gtmprice"])
+                            if not price:
+                                p_el = card.select_one(".price, .current-price")
+                                price = self.nencini.parse_price(p_el.get_text()) if p_el else None
+
+                            if not title or not price:
+                                continue
+
+                            orig_price = None
+                            old_p_el = card.select_one(".old-price, .regular-price")
+                            if old_p_el:
+                                orig_price = self.nencini.parse_price(old_p_el.get_text())
+
+                            brand = None
+                            if link_el.has_attr("data-gtmbrand"):
+                                brand = link_el["data-gtmbrand"].strip()
+                            brand = self.normalizer.extract_brand(title, brand)
+
+                            img_el = card.select_one("img.img-fluid, img")
+                            img_url = (img_el.get("src") or img_el.get("data-src")) if img_el else None
+
+                            pid = None
+                            if link_el.has_attr("data-gtmid"):
+                                pid = str(link_el["data-gtmid"])
+                            if self.fast_mode:
+                                pdp = {}
+                            else:
+                                time.sleep(0.12)
+                                pdp = self.nencini.fetch_pdp_details(product_url, title=title)
+                            gallery = pdp.get("gallery_images") or ([img_url] if img_url else [])
+                            if img_url and img_url not in gallery:
+                                gallery.insert(0, img_url)
+
+                            offer = Offer(
+                                store_id=self.nencini.store_id,
+                                store_name=self.nencini.store_name,
+                                product_id=pid,
+                                title=title,
+                                brand=brand,
+                                price=price,
+                                original_price=orig_price,
+                                url=product_url,
+                                image_url=img_url or (gallery[0] if gallery else None),
+                                gallery_images=gallery[:8],
+                                available_sizes=pdp.get("sizes") or [],
+                                in_stock=True if pdp.get("in_stock") is None else bool(pdp["in_stock"]),
+                            )
+
+                            cluster_key = self.normalizer.extract_cluster_key(offer)
+                            canonical_base, _ = self.normalizer.clean_title(offer.title)
+                            gender = self.normalizer.extract_gender(offer.title, offer.url)
+                            canonical = f"{brand} {canonical_base.title()}" if brand and brand.lower() not in canonical_base.lower() else canonical_base.title()
+                            category = self._detect_category(offer.title, url=offer.url)
+
+                            batch.append({
+                                "cluster_key": cluster_key,
+                                "canonical_name": canonical,
+                                "brand": brand,
+                                "category": category,
+                                "gender": gender,
+                                "offer": offer
+                            })
+
+                            total_indexed += 1
+                            cat_indexed += 1
+                            items_in_page += 1
+                            if len(batch) >= self.BATCH_SIZE:
+                                self._flush_batch(batch)
+
+                            if total_indexed >= max_items or cat_indexed >= cat_cap:
+                                break
+                        except Exception:
+                            continue
+
+                    if items_in_page == 0:
+                        break
+
+                    page += 1
+                    time.sleep(0.2)
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -2078,50 +2132,104 @@ class CategoryCrawler:
         return total_indexed
 
     def crawl_sportler(self, max_items: int = 500) -> int:
-        """Crawl Sportler catalog across running, outdoor, cycling and trail queries."""
+        """Crawl Sportler catalog across verified /it/l/ category listings with FactFinder fallback."""
         start_time = time.time()
         logger.info(f"[Sportler] Starting catalog crawl (target: {max_items} items)...")
-        queries = [
-            "running", "trail running", "scarpe running", "scarpa trekking",
-            "garmin", "hoka", "asics", "salomon", "la sportiva", "ciclismo"
+        cat_urls = [
+            "https://www.sportler.com/it/l/scarpe_running-uomo",
+            "https://www.sportler.com/it/l/scarpe_running-donna",
+            "https://www.sportler.com/it/l/scarpe_trail_running-uomo",
+            "https://www.sportler.com/it/l/maglie_running_trail",
+            "https://www.sportler.com/it/l/scarpe_da_montagna-uomo",
+            "https://www.sportler.com/it/l/scarpe_da_trekking-donna",
+            "https://www.sportler.com/it/l/orologi_multifunzione",
+            "https://www.sportler.com/it/l/occhiali",
+            "https://www.sportler.com/it/l/scarpe_training-uomo",
+            "https://www.sportler.com/it/l/scarpe-fitness_training-donna",
+            "https://www.sportler.com/it/l/scarpe-calcio",
+            "https://www.sportler.com/it/l/scarpe_basket",
+            "https://www.sportler.com/it/l/scarpe_ciclismo-uomo",
+            "https://www.sportler.com/it/l/rulli_bicicletta",
+            "https://www.sportler.com/it/l/scarponi_da_sci-uomo",
+            "https://www.sportler.com/it/l/scarponi_da_sci-donna",
         ]
         total_indexed = 0
         seen_urls = set()
         batch: List[Dict[str, Any]] = []
 
-        for q_idx, q in enumerate(queries):
+        def _append_offer(offer: Offer) -> bool:
+            nonlocal total_indexed
+            if not offer.url or offer.url in seen_urls:
+                return False
+            seen_urls.add(offer.url)
+            brand = self.normalizer.extract_brand(offer.title, offer.brand, url=offer.url)
+            offer.brand = brand
+            cleaned_title, _ = self.normalizer.clean_title(offer.title, brand)
+            category = self._detect_category(offer.title, url=offer.url)
+            if category == "non_sport":
+                return False
+            gender = self.normalizer.extract_gender(offer.title, offer.url)
+            cluster_key = self.normalizer.extract_cluster_key(offer)
+            canonical = f"{brand} {cleaned_title}".strip() if brand else cleaned_title
+
+            batch.append({
+                "cluster_key": cluster_key,
+                "canonical_name": canonical,
+                "brand": brand,
+                "category": category,
+                "gender": gender,
+                "offer": offer,
+            })
+            total_indexed += 1
+            if len(batch) >= self.BATCH_SIZE:
+                self._flush_batch(batch)
+            return True
+
+        # 1. Primary path: structured /it/l/ category listings (96 products/page, zero PDP fetches)
+        for cat_idx, base_cat_url in enumerate(cat_urls):
             if total_indexed >= max_items:
                 break
-            q_cap = self._bucket_cap(total_indexed, max_items, len(queries) - q_idx)
-            try:
-                offers = self.sportler.search(q, limit=min(max_items - total_indexed, q_cap, 40))
+            cat_cap = self._bucket_cap(total_indexed, max_items, len(cat_urls) - cat_idx)
+            cat_indexed = 0
+            page = 1
+            while total_indexed < max_items and cat_indexed < cat_cap and page <= 6:
+                url = f"{base_cat_url}?page={page}" if page > 1 else base_cat_url
+                html = self.sportler._fetch_html(url)
+                if not html:
+                    break
+                offers = self.sportler.parse_listing_boxes(html, limit=cat_cap - cat_indexed + 10)
+                if not offers:
+                    break
+                added_in_page = 0
                 for offer in offers:
-                    if offer.url in seen_urls:
-                        continue
-                    seen_urls.add(offer.url)
-                    brand = self.normalizer.extract_brand(offer.title, offer.brand, url=offer.url)
-                    cleaned_title, _ = self.normalizer.clean_title(offer.title, brand)
-                    category = self._detect_category(offer.title, url=offer.url)
-                    gender = self.normalizer.extract_gender(offer.title, offer.url)
-                    cluster_key = self.normalizer.extract_cluster_key(offer)
-                    canonical = f"{brand} {cleaned_title}".strip() if brand else cleaned_title
-
-                    batch.append({
-                        "cluster_key": cluster_key,
-                        "canonical_name": canonical,
-                        "brand": brand,
-                        "category": category,
-                        "gender": gender,
-                        "offer": offer,
-                    })
-                    total_indexed += 1
-                    if len(batch) >= self.BATCH_SIZE:
-                        self._flush_batch(batch)
-
-                    if total_indexed >= max_items:
+                    if _append_offer(offer):
+                        cat_indexed += 1
+                        added_in_page += 1
+                    if total_indexed >= max_items or cat_indexed >= cat_cap:
                         break
-            except Exception as e:
-                logger.debug(f"[Sportler] Crawl query {q} error: {e}")
+                if added_in_page == 0:
+                    break
+                page += 1
+                time.sleep(0.2)
+
+        # 2. Fallback to FactFinder suggest search if category listings yielded 0 items
+        if total_indexed == 0:
+            queries = [
+                "running", "trail running", "scarpe running", "scarpa trekking",
+                "garmin", "hoka", "asics", "salomon", "la sportiva", "ciclismo"
+            ]
+            for q_idx, q in enumerate(queries):
+                if total_indexed >= max_items:
+                    break
+                q_cap = self._bucket_cap(total_indexed, max_items, len(queries) - q_idx)
+                try:
+                    offers = self.sportler.search(q, limit=min(max_items - total_indexed, q_cap, 40))
+                    for offer in offers:
+                        _append_offer(offer)
+                        if total_indexed >= max_items:
+                            break
+                except Exception as e:
+                    logger.debug(f"[Sportler] Crawl query {q} error: {e}")
 
         self._flush_batch(batch)
         duration = time.time() - start_time

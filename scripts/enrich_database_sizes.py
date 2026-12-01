@@ -115,7 +115,7 @@ def extract_details_for_offer(scraper, store_id: str, purl: str, raw_title: str)
             else:
                 sizes = scraper.fetch_sizes(purl, title=raw_title)
 
-            if not sizes and clean_sid in ("top4running", "misterrunning", "deporvillage"):
+            if not sizes and clean_sid in ("top4running", "misterrunning", "deporvillage", "nencini"):
                 res = scraper.search(raw_title, limit=5)
                 for o in res:
                     if _urls_match(purl, o.url):
