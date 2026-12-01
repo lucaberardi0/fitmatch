@@ -174,6 +174,7 @@ class AffiliateManager:
     """Manages outbound link monetization (Awin Direct + Sovrn fallback) and click attribution."""
 
     AWIN_CREAD_BASE = "https://www.awin1.com/cread.php"
+    AWIN_DARWIN_FEED_LIST_TMPL = "https://ui.awin.com/productdata-darwin-download/publisher/{publisher_id}/{api_key}/1/feedList"
     AWIN_FEED_LIST_BASE = "https://productdata.awin.com/datafeed/list/apikey"
 
     def __init__(
@@ -263,13 +264,24 @@ class AffiliateManager:
             try:
                 from curl_cffi import requests as cffi_requests
 
-                url = f"{self.AWIN_FEED_LIST_BASE}/{urllib.parse.quote(self._awin_datafeed_api_key, safe='')}"
-                resp = cffi_requests.get(url, timeout=6)
-                if resp.status_code != 200 or not resp.text:
-                    logger.warning(f"[Awin] Feed list discovery returned HTTP {resp.status_code}")
+                candidate_urls = [
+                    self.AWIN_DARWIN_FEED_LIST_TMPL.format(
+                        publisher_id=urllib.parse.quote(self._awin_publisher_id, safe=""),
+                        api_key=urllib.parse.quote(self._awin_datafeed_api_key, safe=""),
+                    ),
+                    f"{self.AWIN_FEED_LIST_BASE}/{urllib.parse.quote(self._awin_datafeed_api_key, safe='')}",
+                ]
+                csv_text = ""
+                for list_url in candidate_urls:
+                    resp = cffi_requests.get(list_url, timeout=10)
+                    if resp.status_code == 200 and resp.text and "Advertiser ID" in resp.text[:500]:
+                        csv_text = resp.text
+                        break
+                if not csv_text:
+                    logger.warning("[Awin] Feed list discovery failed across candidate endpoints.")
                     return
 
-                reader = csv.DictReader(io.StringIO(resp.text))
+                reader = csv.DictReader(io.StringIO(csv_text))
                 discovered: Dict[str, str] = {}
                 for row in reader:
                     status = str(row.get("Membership Status") or row.get("membership_status") or "").strip().lower()

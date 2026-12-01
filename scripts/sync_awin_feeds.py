@@ -79,7 +79,10 @@ def main() -> int:
     if args.stores and args.stores.strip().lower() != "all":
         target_stores = [s.strip().lower() for s in args.stores.split(",") if s.strip()]
 
-    importer = AwinFeedImporter(api_key=api_key)
+    importer = AwinFeedImporter(
+        api_key=api_key,
+        publisher_id=os.getenv("AWIN_PUBLISHER_ID", "").strip(),
+    )
 
     if args.dry_run:
         feeds = importer.fetch_joined_feeds(target_stores=target_stores)

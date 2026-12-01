@@ -207,3 +207,117 @@ def test_api_outbound_redirect_endpoint():
     assert "by_store" in data
     assert "awin_active" in data
     assert "sovrn_active" in data
+
+
+def test_awin_feed_google_format_cisalfa_colorway_and_nike_sku_dedup():
+    mock_db = MagicMock()
+    importer = AwinFeedImporter(api_key="dummy", publisher_id="2519255", db=mock_db)
+
+    # 1. Cisalfa collapses |<COLOR>|<SIZE> rows into 1 colorway offer
+    cisalfa_rows = [
+        {
+            "merchant_product_id": "S5975793|5A2|XS",
+            "parent_product_id": "S5975793",
+            "product_name": "The North Face Stormgap W - Pile - Donna",
+            "brand_name": "The North Face",
+            "search_price": "73",
+            "product_price_old": "135.0 EUR",
+            "in_stock": "1",
+            "merchant_deep_link": "https://www.cisalfasport.it/it-it/p/pile-S5975793%7C5A2%7CXS.html",
+            "merchant_image_url": "https://www.cisalfasport.it/img1.jpg",
+            "Fashion:size": "XS",
+            "Fashion:suitable_for": "female",
+            "merchant_category": "donna>Abbigliamento>Outdoor>PILE",
+        },
+        {
+            "merchant_product_id": "S5975793|5A2|M",
+            "parent_product_id": "S5975793",
+            "product_name": "The North Face Stormgap W - Pile - Donna",
+            "brand_name": "The North Face",
+            "search_price": "73",
+            "product_price_old": "135.0 EUR",
+            "in_stock": "1",
+            "merchant_deep_link": "https://www.cisalfasport.it/it-it/p/pile-S5975793%7C5A2%7CM.html",
+            "merchant_image_url": "https://www.cisalfasport.it/img1.jpg",
+            "Fashion:size": "M",
+            "Fashion:suitable_for": "female",
+            "merchant_category": "donna>Abbigliamento>Outdoor>PILE",
+        },
+    ]
+    items_c, _ = importer.parse_feed_rows(cisalfa_rows, store_id="cisalfa", store_name="Cisalfa Sport")
+    assert len(items_c) == 1
+    assert items_c[0]["offer"].product_id == "S5975793_5A2"
+    assert items_c[0]["offer"].available_sizes == ["XS", "M"]
+    assert items_c[0]["offer"].original_price == 135.0
+
+    # 2. Nike keeps distinct colorways separate even when sharing parent_product_id
+    nike_rows = [
+        {
+            "merchant_product_id": "001",
+            "parent_product_id": "FD2722",
+            "mpn": "FD2722-101",
+            "product_name": "Nike Pegasus 41 Scarpe Running Uomo - Bianco",
+            "brand_name": "Nike",
+            "search_price": "119.99",
+            "product_price_old": "139.99",
+            "currency": "EUR",
+            "in_stock": "1",
+            "merchant_deep_link": "https://www.nike.com/it/t/pegasus-41/FD2722-101",
+            "merchant_image_url": "https://static.nike.com/101.jpg",
+            "Fashion:size": "42",
+        },
+        {
+            "merchant_product_id": "002",
+            "parent_product_id": "FD2722",
+            "mpn": "FD2722-001",
+            "product_name": "Nike Pegasus 41 Scarpe Running Uomo - Nero",
+            "brand_name": "Nike",
+            "search_price": "109.99",
+            "product_price_old": "139.99",
+            "currency": "EUR",
+            "in_stock": "1",
+            "merchant_deep_link": "https://www.nike.com/it/t/pegasus-41/FD2722-001",
+            "merchant_image_url": "https://static.nike.com/001.jpg",
+            "Fashion:size": "43",
+        },
+    ]
+    items_n, _ = importer.parse_feed_rows(nike_rows, store_id="nike", store_name="Nike")
+    assert len(items_n) == 2
+    assert {it["offer"].product_id for it in items_n} == {"FD2722-101", "FD2722-001"}
+
+    # 3. Google Product Feed format columns work out of the box
+    google_rows = [
+        {
+            "id": "G-1",
+            "title": "Hoka Clifton 9 Scarpe Running Uomo",
+            "brand": "Hoka",
+            "price": "150.00 EUR",
+            "sale_price": "114.90 EUR",
+            "availability": "in_stock",
+            "link": "https://www.bstn.com/eu_it/p/hoka-clifton-9?size=42",
+            "image_link": "https://img.bstn.com/clifton-1.jpg",
+            "additional_image_link": "https://img.bstn.com/clifton-2.jpg,https://img.bstn.com/clifton-3.jpg",
+            "size": "42",
+            "gender": "male",
+            "google_product_category": "Apparel & Accessories > Shoes > Running Shoes",
+        },
+        {
+            "id": "G-2",
+            "title": "Hoka Clifton 9 Scarpe Running Uomo",
+            "brand": "Hoka",
+            "price": "150.00 EUR",
+            "sale_price": "114.90 EUR",
+            "availability": "in_stock",
+            "link": "https://www.bstn.com/eu_it/p/hoka-clifton-9?size=43",
+            "image_link": "https://img.bstn.com/clifton-1.jpg",
+            "size": "43",
+            "gender": "male",
+            "google_product_category": "Apparel & Accessories > Shoes > Running Shoes",
+        },
+    ]
+    items_g, _ = importer.parse_feed_rows(google_rows, store_id="bstn", store_name="BSTN")
+    assert len(items_g) == 1
+    assert items_g[0]["offer"].price == 114.90
+    assert items_g[0]["offer"].original_price == 150.00
+    assert items_g[0]["offer"].available_sizes == ["42", "43"]
+    assert len(items_g[0]["offer"].gallery_images) == 3

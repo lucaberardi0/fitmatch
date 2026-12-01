@@ -46,6 +46,7 @@ try:
 except OverflowError:
     csv.field_size_limit(1_000_000)
 
+AWIN_DARWIN_FEED_LIST_TMPL = "https://ui.awin.com/productdata-darwin-download/publisher/{publisher_id}/{api_key}/1/feedList"
 AWIN_FEED_LIST_BASE = "https://productdata.awin.com/datafeed/list/apikey"
 
 # Canonical store display info for Awin-sourced stores (especially new stores like BSTN / Footpatrol)
@@ -152,6 +153,7 @@ class AwinFeedDescriptor:
     store_id: str
     feed_id: str
     feed_url: str
+    feed_name: str = ""
     product_count: int = 0
     language: str = ""
     primary_region: str = ""
@@ -237,8 +239,8 @@ def _strip_size_query_params(url: str) -> str:
 
 
 def _extract_merchant_url(row: Dict[str, Any]) -> str:
-    """Extract clean destination merchant URL (preferring `merchant_deep_link` over `aw_deep_link`)."""
-    merchant_url = _ci_get(row, "merchant_deep_link")
+    """Extract clean destination merchant URL (supports both Awin and Google Product Feed columns)."""
+    merchant_url = _ci_get(row, "merchant_deep_link", "link")
     if merchant_url.startswith("http"):
         return _strip_size_query_params(merchant_url)
     aw_url = _ci_get(row, "aw_deep_link")
@@ -252,22 +254,59 @@ def _extract_merchant_url(row: Dict[str, Any]) -> str:
     return ""
 
 
+def _resolve_canonical_offer_product_id(row: Dict[str, Any], store_id: str) -> str:
+    """Resolve colorway-level merchant SKU matching existing FitMatch scrapers (zero duplicates)."""
+    raw_mpid = _ci_get(row, "merchant_product_id", "id", "aw_product_id")
+    mpn = _ci_get(row, "mpn")
+    sid = (store_id or "").lower().strip()
+
+    if sid == "nike" and mpn:
+        return mpn
+    if sid == "adidas" and raw_mpid:
+        # adidas Awin variant IDs look like "KJ9949-0003" -> colorway code "KJ9949"
+        return re.sub(r"-\d{3,4}$", "", raw_mpid).strip() or raw_mpid
+    if sid == "cisalfa" and "|" in raw_mpid:
+        # Cisalfa variant IDs look like "S5975793|5A2|XS" -> colorway key "S5975793_5A2"
+        parts = [p.strip() for p in raw_mpid.split("|") if p.strip()]
+        if len(parts) >= 2:
+            return f"{parts[0]}_{parts[1]}"
+    return _ci_get(row, "parent_product_id", "item_group_id", "merchant_product_id", "id", "aw_product_id")
+
+
 def _build_variant_group_key(
     row: Dict[str, Any],
+    store_id: str,
     merchant_url: str,
     title: str,
     brand: Optional[str],
     colour: str,
 ) -> str:
-    parent_id = _ci_get(row, "parent_product_id", "item_group_id", "product_model")
-    if parent_id:
-        return f"parent:{parent_id.lower()}"
+    """Group all size rows belonging to the exact same colorway while keeping distinct colorways separate."""
+    sid = (store_id or "").lower().strip()
+    raw_mpid = _ci_get(row, "merchant_product_id", "id")
+
+    # Cisalfa embeds |<COLOR>|<SIZE> in merchant_product_id and URL filename
+    if sid == "cisalfa" and "|" in raw_mpid:
+        parts = [p.strip().lower() for p in raw_mpid.split("|") if p.strip()]
+        if len(parts) >= 2:
+            return f"cisalfa:{parts[0]}|{parts[1]}"
+
+    # For Nike, adidas, BSTN, Footpatrol (and most Awin/Google feeds), the cleaned merchant URL
+    # uniquely identifies the colorway while sharing across every size row!
     if merchant_url:
         parsed = urllib.parse.urlparse(merchant_url)
-        norm_url = f"{parsed.netloc.lower()}{parsed.path.rstrip('/').lower()}"
+        path_clean = parsed.path.rstrip("/").lower()
+        if sid == "cisalfa":
+            # Fallback for Cisalfa URLs carrying %7C<COLOR>%7C<SIZE>.html
+            path_clean = re.sub(r"(?:%7c|\|)[^/|%]+(?=\.html$)", "", path_clean, flags=re.IGNORECASE)
+        norm_url = f"{parsed.netloc.lower()}{path_clean}"
         if parsed.query:
             norm_url += f"?{parsed.query}"
         return f"url:{norm_url}"
+
+    item_group = _ci_get(row, "item_group_id", "parent_product_id", "product_model")
+    if item_group:
+        return f"group:{item_group.lower()}|{colour.lower()}"
     base_title = re.sub(r"\b(?:eu|us|uk)?\s*(?:[34]\d(?:\.\d)?|xxs|xs|s|m|l|xl|xxl)\b", "", title.lower()).strip()
     return f"title:{(brand or '').lower()}|{base_title}|{colour.lower()}"
 
@@ -297,10 +336,16 @@ class AwinFeedImporter:
     def __init__(
         self,
         api_key: Optional[str] = None,
+        publisher_id: Optional[str] = None,
         db: Optional[Database] = None,
         timeout: int = 30,
     ):
         self.api_key = (api_key if api_key is not None else os.getenv("AWIN_DATAFEED_API_KEY", "")).strip()
+        self.publisher_id = (
+            str(publisher_id).strip()
+            if publisher_id is not None
+            else os.getenv("AWIN_PUBLISHER_ID", "").strip()
+        )
         self.db = db or Database()
         self.timeout = timeout
         self.normalizer = ProductNormalizer()
@@ -312,12 +357,24 @@ class AwinFeedImporter:
             logger.info("[AwinFeed] AWIN_DATAFEED_API_KEY not configured; skipping feed discovery.")
             return []
 
-        list_url = f"{AWIN_FEED_LIST_BASE}/{urllib.parse.quote(self.api_key, safe='')}"
-        resp = cffi_requests.get(list_url, timeout=self.timeout)
-        if resp.status_code != 200 or not resp.text:
-            raise RuntimeError(f"Awin feed list API returned HTTP {resp.status_code}")
+        candidate_urls: List[str] = []
+        if self.publisher_id:
+            candidate_urls.append(
+                AWIN_DARWIN_FEED_LIST_TMPL.format(
+                    publisher_id=urllib.parse.quote(self.publisher_id, safe=""),
+                    api_key=urllib.parse.quote(self.api_key, safe=""),
+                )
+            )
+        candidate_urls.append(f"{AWIN_FEED_LIST_BASE}/{urllib.parse.quote(self.api_key, safe='')}")
 
-        return self.parse_feed_list_csv(resp.text, target_stores=target_stores)
+        last_status = 0
+        for list_url in candidate_urls:
+            resp = cffi_requests.get(list_url, timeout=self.timeout)
+            last_status = resp.status_code
+            if resp.status_code == 200 and resp.text and "Advertiser ID" in resp.text[:500]:
+                return self.parse_feed_list_csv(resp.text, target_stores=target_stores)
+
+        raise RuntimeError(f"Awin feed list API returned HTTP {last_status}")
 
     @staticmethod
     def parse_feed_list_csv(csv_text: str, target_stores: Optional[List[str]] = None) -> List[AwinFeedDescriptor]:
@@ -336,6 +393,7 @@ class AwinFeedImporter:
             lang = _ci_get(row, "Language", "language")
             region = _ci_get(row, "Primary Region", "primary_region")
             feed_id = _ci_get(row, "Feed ID", "feed_id") or mid
+            feed_name = _ci_get(row, "Feed Name", "feed_name")
             last_imp = _ci_get(row, "Last Imported", "last_imported")
             raw_count = _ci_get(row, "No of products", "no_of_products")
             try:
@@ -359,6 +417,7 @@ class AwinFeedImporter:
                     store_id=sid,
                     feed_id=feed_id,
                     feed_url=feed_url,
+                    feed_name=feed_name,
                     product_count=p_count,
                     language=lang,
                     primary_region=region,
@@ -368,12 +427,14 @@ class AwinFeedImporter:
 
         selected: List[AwinFeedDescriptor] = []
         for sid, feeds in sorted(candidates_by_store.items()):
-            # Prefer Italian language / region first, then largest product catalog
+            # Prefer Italian language / region, then largest product catalog (e.g. variant feed with sizes),
+            # then non-CSS feeds on ties.
             feeds.sort(
                 key=lambda f: (
                     1 if f.language.lower().startswith("it") else 0,
                     1 if f.primary_region.lower() in {"it", "italy", "italia"} else 0,
                     f.product_count,
+                    0 if "css" in f.feed_name.lower() else 1,
                 ),
                 reverse=True,
             )
@@ -429,7 +490,10 @@ class AwinFeedImporter:
         for row in rows:
             rows_read += 1
             currency = _ci_get(row, "currency").upper()
-            if currency and currency != "EUR":
+            raw_price_check = _ci_get(row, "search_price", "price", "sale_price").upper()
+            if (currency and currency != "EUR") or any(
+                c in raw_price_check for c in ("GBP", "USD", "CHF", "PLN", "SEK", "£", "$")
+            ):
                 skipped_non_eur += 1
                 continue
             if not _is_row_in_stock(row):
@@ -437,32 +501,55 @@ class AwinFeedImporter:
                 continue
 
             title = _ci_get(row, "product_name", "title")
-            price = _parse_float(_ci_get(row, "search_price", "store_price", "display_price"))
+            # Support both Awin (`search_price`, `product_price_old`, `rrp_price`, `store_price`)
+            # and Google Product Feed (`sale_price`, `price`) columns.
+            sale_p = _parse_float(_ci_get(row, "sale_price"))
+            base_google_p = _parse_float(_ci_get(row, "price"))
+            search_p = _parse_float(_ci_get(row, "search_price", "display_price"))
+            store_p = _parse_float(_ci_get(row, "store_price"))
+
+            if sale_p and base_google_p and sale_p < base_google_p:
+                price = sale_p
+                rrp = base_google_p
+            else:
+                price = search_p or base_google_p or store_p
+                rrp = _parse_float(_ci_get(row, "rrp_price", "product_price_old", "base_price"))
+                if (not rrp or (price and rrp <= price)) and store_p and price and store_p > price:
+                    rrp = store_p
+
             merchant_url = _extract_merchant_url(row)
             if not title or not price or price < 5.0 or not merchant_url:
                 skipped_invalid += 1
                 continue
 
-            brand = _ci_get(row, "brand_name", "merchant_brand") or self.normalizer.extract_brand(title)
+            brand = _ci_get(row, "brand_name", "brand", "merchant_brand") or self.normalizer.extract_brand(title)
             full_title = (
                 f"{brand} {title}"
                 if brand and brand.lower() not in title.lower()
                 else title
             )
-            rrp = _parse_float(_ci_get(row, "rrp_price", "product_price_old", "base_price"))
             orig_price = rrp if (rrp and rrp > price) else None
 
             colour = _ci_get(row, "colour", "color", "Fashion:colour")
-            size_val = _ci_get(row, "size", "Fashion:size", "fashion_size", "dimensions")
-            category_hint = _ci_get(row, "merchant_category", "category_name", "product_type")
-            gender_hint = _ci_get(row, "suitable_for", "Fashion:suitable_for", "gender")
+            size_val = _ci_get(row, "Fashion:size", "size", "fashion_size", "dimensions")
+            if size_val.lower() in {"undefined", "null", "n/a", "none", "-"}:
+                size_val = ""
+            category_hint = _ci_get(
+                row,
+                "merchant_category",
+                "google_product_category",
+                "merchant_product_category_path",
+                "category_name",
+                "product_type",
+            )
+            gender_hint = _ci_get(row, "Fashion:suitable_for", "suitable_for", "gender")
             mpn = _ci_get(row, "mpn", "model_number")
-            ean = _ci_get(row, "ean", "gtin")
-            pid = _ci_get(row, "parent_product_id", "merchant_product_id", "aw_product_id")
+            ean = _ci_get(row, "ean", "product_GTIN", "gtin")
+            pid = _resolve_canonical_offer_product_id(row, store_id)
 
-            # Collect images
+            # Collect images (Awin + Google `image_link` / `additional_image_link`)
             raw_imgs = [
-                _ci_get(row, "merchant_image_url"),
+                _ci_get(row, "merchant_image_url", "image_link"),
                 _ci_get(row, "large_image"),
                 _ci_get(row, "aw_image_url"),
                 _ci_get(row, "alternate_image"),
@@ -470,13 +557,18 @@ class AwinFeedImporter:
                 _ci_get(row, "alternate_image_three"),
                 _ci_get(row, "alternate_image_four"),
             ]
+            add_imgs = _ci_get(row, "additional_image_link")
+            if add_imgs:
+                for piece in add_imgs.split(","):
+                    if piece.strip():
+                        raw_imgs.append(piece.strip())
             imgs: List[str] = []
             for raw_im in raw_imgs:
                 ci = clean_image_url(raw_im)
                 if ci and ci not in imgs:
                     imgs.append(ci)
 
-            gkey = _build_variant_group_key(row, merchant_url, full_title, brand, colour)
+            gkey = _build_variant_group_key(row, store_id, merchant_url, full_title, brand, colour)
             existing = grouped.get(gkey)
             if existing is None:
                 grouped[gkey] = _GroupedFeedProduct(
