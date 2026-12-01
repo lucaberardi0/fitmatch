@@ -484,10 +484,13 @@ class PumaScraper(BaseScraper):
         sizes = self.extract_verified_sizes_from_variation(var, title=resolved_title, url=product_url)
         gallery = self.extract_gallery_from_images(var.get("images"), preview=var.get("preview"), limit=8)
         in_stock = bool(var.get("orderable")) and bool(sizes)
+        price, orig_price = self.extract_prices(var.get("productPrice") or prod.get("productPrice"))
         return {
             "sizes": sizes,
             "gallery_images": gallery,
             "in_stock": in_stock,
+            "price": price,
+            "original_price": orig_price,
         }
 
     def fetch_sizes(self, product_url: str, title: Optional[str] = None) -> List[str]:

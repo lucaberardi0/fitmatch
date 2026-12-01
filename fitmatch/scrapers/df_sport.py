@@ -142,13 +142,13 @@ class DFSportScraper(BaseScraper):
         return None
 
     def fetch_pdp_details(self, product_url: str, title: Optional[str] = None) -> Dict[str, Any]:
-        """Fetch real-time in-stock sizes and multi-angle gallery via Shopify .js endpoint."""
+        """Fetch real-time price, in-stock sizes, and multi-angle gallery via Shopify .js endpoint."""
         try:
             clean_url = product_url.split("?")[0]
             js_url = f"{clean_url}.js"
             data = self._fetch_json(js_url)
             if not data or not isinstance(data, dict):
-                return {"sizes": [], "gallery_images": [], "in_stock": None}
+                return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
 
             raw_imgs: List[str] = []
             feat = data.get("featured_image")
@@ -161,9 +161,18 @@ class DFSportScraper(BaseScraper):
                     raw_imgs.append(str(im.get("src") or im.get("url")))
             gallery = self.normalize_gallery_urls(raw_imgs, base_url=self.base_url, limit=8)
 
+            def _cents_to_eur(val: Any) -> Optional[float]:
+                if isinstance(val, (int, float)) and val > 0:
+                    return round(float(val) / 100.0, 2)
+                return None
+
             variants = data.get("variants") or []
             if not isinstance(variants, list):
-                return {"sizes": [], "gallery_images": gallery, "in_stock": None}
+                p_top = _cents_to_eur(data.get("price"))
+                c_top = _cents_to_eur(data.get("compare_at_price") or data.get("compare_at_price_max"))
+                if c_top and p_top and c_top <= p_top:
+                    c_top = None
+                return {"sizes": [], "gallery_images": gallery, "in_stock": None, "price": p_top, "original_price": c_top}
 
             options_meta = data.get("options") or []
             size_idx: Optional[int] = None
@@ -175,13 +184,39 @@ class DFSportScraper(BaseScraper):
 
             sizes: List[str] = []
             any_avail = False
+            avail_prices: List[float] = []
+            all_prices: List[float] = []
+            compare_prices: List[float] = []
             for v in variants:
-                if not isinstance(v, dict) or v.get("available") is not True:
+                if not isinstance(v, dict):
+                    continue
+                vp = _cents_to_eur(v.get("price"))
+                vc = _cents_to_eur(v.get("compare_at_price"))
+                if vp:
+                    all_prices.append(vp)
+                if vc:
+                    compare_prices.append(vc)
+                if v.get("available") is not True:
                     continue
                 any_avail = True
+                if vp:
+                    avail_prices.append(vp)
                 sz = self._extract_variant_size(v, size_idx)
                 if sz and sz not in sizes:
                     sizes.append(sz)
+
+            live_price = (
+                min(avail_prices)
+                if avail_prices
+                else (min(all_prices) if all_prices else _cents_to_eur(data.get("price")))
+            )
+            orig_price = (
+                max(compare_prices)
+                if compare_prices
+                else _cents_to_eur(data.get("compare_at_price") or data.get("compare_at_price_max"))
+            )
+            if orig_price and live_price and orig_price <= live_price:
+                orig_price = None
 
             pdp_title = title or data.get("title") or ""
             gender = "women" if is_female_context(title=pdp_title) else None
@@ -192,10 +227,12 @@ class DFSportScraper(BaseScraper):
                 "sizes": norm_sizes,
                 "gallery_images": gallery,
                 "in_stock": any_avail if variants else None,
+                "price": live_price,
+                "original_price": orig_price,
             }
         except Exception as e:
             logger.debug(f"[DFSport] fetch_pdp_details error on {product_url}: {e}")
-            return {"sizes": [], "gallery_images": [], "in_stock": None}
+            return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
 
     def fetch_sizes(self, product_url: str, title: Optional[str] = None) -> List[str]:
         """Fetch real-time in-stock sizes via Shopify .js endpoint (which includes per-variant availability)."""

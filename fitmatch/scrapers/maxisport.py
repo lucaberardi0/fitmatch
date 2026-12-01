@@ -238,7 +238,29 @@ class MaxiSportScraper(BaseScraper):
                     break
             except Exception:
                 pass
-        return {"sizes": sizes, "gallery_images": gallery, "in_stock": in_stock}
+        price = None
+        orig_price = None
+        p_wrap = soup.select_one(".product-info-price [data-price-type='finalPrice'], [data-price-type='finalPrice']")
+        if p_wrap and p_wrap.has_attr("data-price-amount"):
+            price = self.parse_price(p_wrap["data-price-amount"])
+        if not price:
+            jd = self.extract_jsonld_price_and_stock(soup)
+            price = jd.get("price")
+            if in_stock is None:
+                in_stock = jd.get("in_stock")
+        o_wrap = soup.select_one(".product-info-price [data-price-type='oldPrice'], [data-price-type='oldPrice']")
+        if o_wrap and o_wrap.has_attr("data-price-amount"):
+            cand_orig = self.parse_price(o_wrap["data-price-amount"])
+            if price and cand_orig and cand_orig > price:
+                orig_price = cand_orig
+
+        return {
+            "sizes": sizes,
+            "gallery_images": gallery,
+            "in_stock": in_stock,
+            "price": price,
+            "original_price": orig_price,
+        }
 
     def fetch_sizes(self, product_url: str, title: Optional[str] = None) -> List[str]:
         """Extract available sizes from Maxi Sport jsonConfig using gender/category context."""

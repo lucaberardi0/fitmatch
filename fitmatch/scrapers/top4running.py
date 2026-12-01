@@ -109,12 +109,20 @@ class Top4RunningScraper(BaseScraper):
         return offers
 
     def fetch_pdp_details(self, product_url: str, title: Optional[str] = None) -> Dict[str, Any]:
-        """Extract in-stock sizes and full-resolution JSON-LD gallery from Top4Running PDP."""
+        """Extract live price, in-stock sizes and full-resolution JSON-LD gallery from Top4Running PDP."""
         try:
             html = self._fetch_html(product_url)
             if not html:
-                return {"sizes": [], "gallery_images": [], "in_stock": None}
+                return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
             soup = BeautifulSoup(html, "html.parser")
+            ld_ps = self.extract_jsonld_price_and_stock(soup)
+            live_price = ld_ps.get("price")
+            orig_price: Optional[float] = None
+            old_el = soup.select_one(".price-old, .line-through, del, s")
+            if old_el:
+                cand_orig = self.parse_price(old_el.get_text(" ", strip=True))
+                if cand_orig and live_price and cand_orig > live_price:
+                    orig_price = cand_orig
 
             # Full-res product angle photos live cleanly in Product JSON-LD
             gallery = self.extract_jsonld_images(soup, base_url=self.base_url, limit=8)
@@ -128,7 +136,13 @@ class Top4RunningScraper(BaseScraper):
 
             sel = soup.select_one("select#js-detail-select-size, select[name='detail_size']")
             if not sel:
-                return {"sizes": [], "gallery_images": gallery, "in_stock": None}
+                return {
+                    "sizes": [],
+                    "gallery_images": gallery,
+                    "in_stock": ld_ps.get("in_stock"),
+                    "price": live_price,
+                    "original_price": orig_price,
+                }
 
             raw_sizes: List[str] = []
             total_real_opts = 0
@@ -149,11 +163,17 @@ class Top4RunningScraper(BaseScraper):
             gender = "women" if is_female_context(title=pdp_title) or is_female_context(title=product_url) else self.normalizer.extract_gender(pdp_title, product_url)
             category = self.normalizer.detect_article_type(pdp_title) if pdp_title else None
             sizes = normalize_sizes(raw_sizes, gender=gender, category=category)
-            in_stock = (len(raw_sizes) > 0) if total_real_opts >= 1 else None
-            return {"sizes": sizes, "gallery_images": gallery, "in_stock": in_stock}
+            in_stock = (len(raw_sizes) > 0) if total_real_opts >= 1 else ld_ps.get("in_stock")
+            return {
+                "sizes": sizes,
+                "gallery_images": gallery,
+                "in_stock": in_stock,
+                "price": live_price,
+                "original_price": orig_price,
+            }
         except Exception as e:
             logger.debug(f"[Top4Running] fetch_pdp_details error on {product_url}: {e}")
-            return {"sizes": [], "gallery_images": [], "in_stock": None}
+            return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
 
     def fetch_sizes(self, product_url: str, title: Optional[str] = None) -> List[str]:
         """Extract in-stock sizes from Top4Running PDP size selector."""

@@ -23,6 +23,7 @@ from fitmatch.models import SearchResult
 from fitmatch.scrapers.registry import ScraperRegistry
 from fitmatch.push_service import APNsPushService
 from fitmatch.price_drop_watcher import PriceDropWatcher
+from fitmatch.live_refresher import LiveOfferRefresher
 from fitmatch.matcher.normalizer import ProductNormalizer
 from fitmatch.admin_dashboard import get_admin_overview, render_admin_html
 from fitmatch.affiliate import affiliate_manager
@@ -54,6 +55,7 @@ smart_engine = SmartSearchEngine(cache_manager=cache_manager)
 
 push_service = APNsPushService()
 price_watcher = PriceDropWatcher(supabase=db.supabase, push_service=push_service)
+live_refresher = LiveOfferRefresher.get_instance(supabase=db.supabase)
 
 
 @app.on_event("startup")
@@ -486,6 +488,50 @@ def get_product_price_history(
         raise HTTPException(status_code=400, detail="Either canonical_name or product_id must be provided")
 
     return db.get_price_history(product_id=product_id, canonical_name=target_name, days=days)
+
+
+class LiveRefreshProductRequest(BaseModel):
+    product_id: str
+    preferred_offer_url: Optional[str] = None
+    max_age_hours: float = 12.0
+    max_offers: int = 8
+    force: bool = False
+
+
+@app.post("/api/products/live-refresh")
+def live_refresh_product_offers(req: LiveRefreshProductRequest):
+    """
+    On-demand live price, size & stock refresh for a product's stale offers.
+    Designed to be called non-blockingly when a user opens ProductDetailView
+    and existing offers are older than `max_age_hours` (default 12h).
+    """
+    clean_pid = (req.product_id or "").strip()
+    if not clean_pid:
+        raise HTTPException(status_code=400, detail="product_id is required")
+
+    clamped_age = max(0.0, min(float(req.max_age_hours), 168.0))
+    clamped_offers = max(1, min(int(req.max_offers), 10))
+    try:
+        return live_refresher.refresh_product_offers(
+            product_id=clean_pid,
+            preferred_offer_url=req.preferred_offer_url,
+            max_age_hours=clamped_age,
+            max_offers=clamped_offers,
+            timeout_seconds=6.5,
+            force=bool(req.force),
+        )
+    except Exception as e:
+        logger.warning(f"[LiveRefresh] Failed for product '{clean_pid}': {e}")
+        return {
+            "product_id": clean_pid,
+            "refreshed_count": 0,
+            "checked_count": 0,
+            "price_changes": 0,
+            "marked_oos": 0,
+            "skipped_reason": "transient_error",
+            "elapsed_ms": 0,
+            "offers": [],
+        }
 
 
 def _persist_smart_search_turn(

@@ -132,6 +132,8 @@ struct ProductDetailView: View {
     @State private var selectedOfferIndex: Int = 0
     @State private var isHydratingOffers: Bool = false
     @State private var hasHydratedOffers: Bool = false
+    @State private var isLiveRefreshingPrices: Bool = false
+    @State private var hasLiveRefreshed: Bool = false
     @State private var selectedSize: String? = nil
     @State private var selectedVariant: String? = nil
     @State private var selectedImageIndex: Int = 0
@@ -704,8 +706,9 @@ struct ProductDetailView: View {
                 RecentActivityManager.shared.recordProductView(wishlistProductSnapshot)
             }()
             await hydrateMultiStoreOffersIfNeeded()
+            async let liveRefreshTask: Void = liveRefreshStaleOffersIfNeeded()
             await loadRelatedProducts()
-            _ = await (historyTask, recentTask)
+            _ = await (historyTask, recentTask, liveRefreshTask)
         }
     }
 
@@ -844,7 +847,18 @@ struct ProductDetailView: View {
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundColor(.secondary)
 
-                            if let freshness = currentOffer?.freshnessLabel {
+                            if isLiveRefreshingPrices {
+                                Text("·")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(.secondary)
+                                ProgressView()
+                                    .scaleEffect(0.62)
+                                    .frame(width: 12, height: 12)
+                                Text("Verifica live…")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(.shopPurple)
+                                    .lineLimit(1)
+                            } else if let freshness = currentOffer?.freshnessLabel {
                                 Text("·")
                                     .font(.system(size: 11, weight: .bold))
                                     .foregroundColor(.secondary)
@@ -2559,8 +2573,130 @@ struct ProductDetailView: View {
         }
     }
 
-    private func loadPriceHistory() async {
-        guard priceHistory == nil else { return }
+    private func liveRefreshStaleOffersIfNeeded() async {
+        guard !hasLiveRefreshed else { return }
+        let candidatePid = (product.offers.first?.product_id ?? product.id_val)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let pid = candidatePid, !pid.isEmpty else {
+            await MainActor.run { hasLiveRefreshed = true }
+            return
+        }
+
+        // Only trigger on-demand refresh if the selected offer or any of the top 5 offers is older than 12h
+        let offersToInspect: [Offer] = {
+            var list: [Offer] = []
+            if let active = currentOffer {
+                list.append(active)
+            }
+            for o in product.offers.prefix(5) {
+                if !list.contains(where: { $0.url == o.url }) {
+                    list.append(o)
+                }
+            }
+            return list
+        }()
+
+        let needsRefresh = offersToInspect.contains { $0.needsLiveRefresh(maxAgeHours: 12.0) }
+        guard needsRefresh else {
+            await MainActor.run { hasLiveRefreshed = true }
+            return
+        }
+
+        let preferredUrl = currentOffer?.url ?? initialTappedOfferURL
+        await MainActor.run { isLiveRefreshingPrices = true }
+        defer {
+            Task { @MainActor in
+                self.isLiveRefreshingPrices = false
+                self.hasLiveRefreshed = true
+            }
+        }
+
+        guard let response = await APIService.shared.liveRefreshProduct(
+            productId: pid,
+            preferredOfferUrl: preferredUrl,
+            maxAgeHours: 12.0,
+            maxOffers: 8
+        ) else {
+            return
+        }
+        guard !Task.isCancelled, !response.offers.isEmpty, response.refreshed_count > 0 else {
+            return
+        }
+
+        await MainActor.run {
+            let currentlySelectedURL = self.currentOffer?.url ?? self.initialTappedOfferURL
+            let currentlySelectedStore = self.currentOffer?.store_id.lowercased() ?? self.initialTappedStoreId?.lowercased()
+
+            let liveActiveOffers = response.offers.filter { $0.in_stock != false }
+            let explicitlyOOSUrls = Set(response.offers.filter { $0.in_stock == false }.map(\.url))
+
+            // Start from live active offers (fallback to all returned if every offer became OOS)
+            var mergedOffers = liveActiveOffers.isEmpty ? response.offers : liveActiveOffers
+
+            // Keep any existing local offer that wasn't part of the live response and wasn't explicitly marked OOS
+            let returnedUrls = Set(response.offers.map(\.url))
+            for existing in self.product.offers {
+                if !returnedUrls.contains(existing.url) && !explicitlyOOSUrls.contains(existing.url) {
+                    mergedOffers.append(existing)
+                }
+            }
+            mergedOffers.sort {
+                let aStock = $0.in_stock != false
+                let bStock = $1.in_stock != false
+                if aStock != bStock { return aStock }
+                return $0.price < $1.price
+            }
+
+            // Preserve user's selected store/colorway cleanly
+            var targetIdx = 0
+            if let selURL = currentlySelectedURL,
+               let exactIdx = mergedOffers.firstIndex(where: { $0.url == selURL }) {
+                targetIdx = exactIdx
+            } else if let selStore = currentlySelectedStore,
+                      let storeIdx = mergedOffers.firstIndex(where: { $0.store_id.lowercased() == selStore }) {
+                targetIdx = storeIdx
+            }
+
+            let targetOffer = mergedOffers.indices.contains(targetIdx) ? mergedOffers[targetIdx] : mergedOffers.first
+            let activePrices = mergedOffers.filter { $0.in_stock != false }.map(\.price)
+            let minPrice = activePrices.min() ?? mergedOffers.map(\.price).min() ?? self.product.best_price
+            let maxPrice = activePrices.max() ?? mergedOffers.map(\.price).max() ?? self.product.highest_price
+            let distinctStores = Set(mergedOffers.filter { $0.in_stock != false }.map { $0.store_id.lowercased() }).count
+            let crossSavings: Double? = {
+                if let mn = minPrice, let mx = maxPrice, distinctStores > 1, mx - mn > 1.0 {
+                    return mx - mn
+                }
+                return response.cross_store_savings
+            }()
+
+            let updatedProduct = MatchedProduct(
+                id_val: self.product.id_val,
+                canonical_name: self.product.canonical_name,
+                brand: self.product.brand,
+                category: self.product.category,
+                image_url: targetOffer?.allImages.first ?? self.product.image_url,
+                gallery_images: self.product.gallery_images,
+                gender: self.product.gender,
+                offers: mergedOffers,
+                best_price: minPrice,
+                highest_price: maxPrice,
+                cross_store_savings: crossSavings
+            )
+
+            withAnimation(.easeInOut(duration: 0.25)) {
+                self.product = updatedProduct
+                self.selectedOfferIndex = targetIdx
+                self.selectedVariant = targetOffer?.displayVariant
+            }
+        }
+
+        if response.price_changes > 0 {
+            await loadPriceHistory(force: true)
+        }
+    }
+
+    private func loadPriceHistory(force: Bool = false) async {
+        guard force || priceHistory == nil else { return }
         isLoadingPriceHistory = true
         let resolvedPid = product.offers.first?.product_id ?? product.id_val
         do {

@@ -398,3 +398,277 @@ def test_price_drop_watcher_uses_secure_rpcs_when_secret_configured(monkeypatch)
     assert "rpc/pipeline_get_device_tokens" in rpc_endpoints
     assert "rpc/pipeline_update_wishlist_snapshot" in rpc_endpoints
 
+
+
+def test_jsonld_price_and_stock_extraction_product_and_product_group():
+    from bs4 import BeautifulSoup
+
+    html = """
+    <html><head>
+      <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "ProductGroup",
+        "name": "Nike Pegasus 41",
+        "hasVariant": [
+          {"@type": "Product", "size": "42", "offers": {"price": "119.90", "availability": "https://schema.org/OutOfStock"}},
+          {"@type": "Product", "size": "43", "offers": {"price": "109.50", "availability": "https://schema.org/InStock"}}
+        ]
+      }
+      </script>
+    </head></html>
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    res = BaseScraper.extract_jsonld_price_and_stock(soup)
+    assert res["price"] == 109.5
+    assert res["in_stock"] is True
+
+
+def test_shopify_and_df_sport_pdp_extract_live_prices():
+    from fitmatch.scrapers.df_sport import DFSportScraper
+    from fitmatch.scrapers.shopify_stores import SportITScraper
+
+    payload = {
+        "title": "Hoka Clifton 9 Uomo",
+        "type": "Scarpe",
+        "price": 12990,
+        "compare_at_price": 15000,
+        "images": ["//cdn.example.com/clifton-1.jpg"],
+        "options": [{"name": "Taglia"}],
+        "variants": [
+            {"available": False, "price": 12990, "compare_at_price": 15000, "options": ["41"]},
+            {"available": True, "price": 11990, "compare_at_price": 15000, "options": ["42"]},
+            {"available": True, "price": 12490, "compare_at_price": 15000, "options": ["43"]},
+        ],
+    }
+
+    for scraper in (DFSportScraper(), SportITScraper()):
+        with patch.object(scraper, "_fetch_json", return_value=payload):
+            det = scraper.fetch_pdp_details("https://example.com/products/hoka-clifton-9")
+        assert det["price"] == 119.90
+        assert det["original_price"] == 150.00
+        assert det["in_stock"] is True
+        assert "42" in det["sizes"]
+        assert "41" not in det["sizes"]
+
+
+def test_cisalfa_and_maxisport_pdp_extract_live_prices():
+    from fitmatch.scrapers.cisalfa import CisalfaScraper
+    from fitmatch.scrapers.maxisport import MaxiSportScraper
+
+    cisalfa_html = """
+    <html><body>
+      <span class="strike-through list"><span class="value" content="140.00">140,00 €</span></span>
+      <span class="sales"><span class="value" content="99.90">99,90 €</span></span>
+      <div class="cc-size-selector">
+        <button class="size-attribute cc-available" data-display-value="42">42</button>
+        <button class="size-attribute" data-display-value="43">43</button>
+      </div>
+    </body></html>
+    """
+    cisalfa = CisalfaScraper()
+    with patch.object(cisalfa, "_fetch_html", return_value=cisalfa_html):
+        det_c = cisalfa.fetch_pdp_details("https://www.cisalfasport.it/it-it/p/test.html", title="Nike Pegasus 41 Uomo")
+    assert det_c["price"] == 99.90
+    assert det_c["original_price"] == 140.00
+    assert det_c["in_stock"] is True
+
+    maxi_html = """
+    <html><body>
+      <span data-price-type="finalPrice" data-price-amount="89.50">89,50 €</span>
+      <span data-price-type="oldPrice" data-price-amount="130.00">130,00 €</span>
+    </body></html>
+    """
+    maxi = MaxiSportScraper()
+    with patch.object(maxi, "_fetch_html", return_value=maxi_html):
+        det_m = maxi.fetch_pdp_details("https://www.maxisport.com/test.html", title="Asics Novablast 4 Uomo")
+    assert det_m["price"] == 89.50
+    assert det_m["original_price"] == 130.00
+
+
+def test_live_refresher_price_update_404_oos_and_403_safety():
+    from fitmatch.live_refresher import LiveOfferRefresher
+
+    mock_sb = MagicMock()
+    patches = []
+
+    def fake_request(endpoint, method="GET", data=None, **kwargs):
+        if method == "PATCH":
+            patches.append((endpoint, data))
+            return {"status": 204, "data": None}
+        return {"status": 200, "data": []}
+
+    mock_sb._request.side_effect = fake_request
+    mock_sb.record_price_history.return_value = True
+
+    fake_scraper = MagicMock()
+    fake_scraper.store_id = "cisalfa"
+    fake_scraper.fetch_pdp_details.return_value = {
+        "price": 84.90,
+        "original_price": 120.00,
+        "sizes": ["42", "43"],
+        "gallery_images": ["https://cdn.example.com/1.jpg", "https://cdn.example.com/2.jpg"],
+        "in_stock": True,
+    }
+
+    refresher = LiveOfferRefresher(supabase=mock_sb, scrapers_by_store={"cisalfa": fake_scraper})
+    offer_row = {
+        "id": "cisalfa:123",
+        "product_id": "nike pegasus 41 [shoes]",
+        "store_id": "cisalfa",
+        "store_name": "Cisalfa Sport",
+        "raw_title": "Nike Pegasus 41 Uomo",
+        "current_price": 109.90,
+        "original_price": 120.00,
+        "discount_pct": 8.4,
+        "product_url": "https://www.cisalfasport.it/it-it/p/pegasus-41.html",
+        "available_sizes": ["42"],
+        "gallery_images": ["https://cdn.example.com/1.jpg"],
+        "in_stock": True,
+    }
+
+    # 1. Live price drop updates DB + records price_history
+    out = refresher.refresh_single_offer(offer_row, persist=True)
+    assert out["updated"] is True
+    assert out["price_changed"] is True
+    assert out["new_price"] == 84.90
+    assert patches[-1][1]["current_price"] == 84.90
+    assert patches[-1][1]["discount_pct"] == 29.2
+    assert patches[-1][1]["available_sizes"] == ["42", "43"]
+    mock_sb.record_price_history.assert_called_once_with("cisalfa:123", 84.90)
+
+    # 2. Genuine HTTP 404 marks in_stock=False and clears sizes
+    fake_scraper.fetch_pdp_details.return_value = {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
+    with patch.object(refresher, "_probe_http_status", return_value={"state": "dead", "reason": "http_404", "status": 404}):
+        out_dead = refresher.refresh_single_offer(offer_row, persist=True)
+    assert out_dead["updated"] is True
+    assert out_dead["marked_oos"] is True
+    assert patches[-1][1]["in_stock"] is False
+    assert patches[-1][1]["available_sizes"] == []
+
+    # 3. HTTP 403 WAF block NEVER marks offer OOS or modifies DB
+    patch_count_before = len(patches)
+    with patch.object(refresher, "_probe_http_status", return_value={"state": "blocked", "status": 403}):
+        out_403 = refresher.refresh_single_offer(offer_row, persist=True)
+    assert out_403["updated"] is False
+    assert out_403["status"] == "error"
+    assert len(patches) == patch_count_before
+
+
+def test_live_refresher_product_cooldown_and_stale_circuit_breaker():
+    from datetime import datetime, timedelta, timezone
+    from fitmatch.live_refresher import LiveOfferRefresher
+
+    stale_ts = (datetime.now(timezone.utc) - timedelta(hours=36)).isoformat()
+    mock_sb = MagicMock()
+    mock_sb._request.side_effect = lambda ep, method="GET", data=None, **kw: (
+        {
+            "status": 200,
+            "data": [
+                {
+                    "id": "puma:1",
+                    "product_id": "puma velocity nitro 3 [shoes]",
+                    "store_id": "puma",
+                    "store_name": "Puma",
+                    "raw_title": "Puma Velocity Nitro 3",
+                    "current_price": 120.0,
+                    "original_price": 140.0,
+                    "discount_pct": 14.3,
+                    "product_url": "https://eu.puma.com/it/it/pd/velocity-nitro-3/377748.html",
+                    "image_url": "https://images.puma.com/1.jpg",
+                    "gallery_images": ["https://images.puma.com/1.jpg"],
+                    "available_sizes": ["42"],
+                    "in_stock": True,
+                    "last_checked_at": stale_ts,
+                }
+            ],
+        }
+        if method == "GET"
+        else {"status": 204, "data": None}
+    )
+
+    fake_puma = MagicMock()
+    fake_puma.store_id = "puma"
+    fake_puma.fetch_pdp_details.return_value = {
+        "price": 99.0,
+        "original_price": 140.0,
+        "sizes": ["42", "43"],
+        "gallery_images": ["https://images.puma.com/1.jpg"],
+        "in_stock": True,
+    }
+    refresher = LiveOfferRefresher(supabase=mock_sb, scrapers_by_store={"puma": fake_puma}, cooldown_seconds=900)
+
+    res1 = refresher.refresh_product_offers("puma velocity nitro 3 [shoes]", max_age_hours=12.0)
+    assert res1["refreshed_count"] == 1
+    assert res1["price_changes"] == 1
+    assert res1["best_price"] == 99.0
+    assert res1["offers"][0]["price"] == 99.0
+
+    # Immediate second call hits in-memory cooldown and makes 0 live scraper calls
+    fake_puma.fetch_pdp_details.reset_mock()
+    res2 = refresher.refresh_product_offers("puma velocity nitro 3 [shoes]", max_age_hours=12.0)
+    assert res2["skipped_reason"] == "cooldown"
+    assert res2["refreshed_count"] == 0
+    fake_puma.fetch_pdp_details.assert_not_called()
+
+    # Circuit breaker trips early when store is completely blocked
+    blocked_rows = [
+        {
+            "id": f"sportler:{i}",
+            "product_id": f"p{i}",
+            "store_id": "sportler",
+            "store_name": "Sportler",
+            "raw_title": f"Item {i}",
+            "current_price": 100.0,
+            "product_url": f"https://www.sportler.com/it/p/item-{i}",
+            "in_stock": True,
+            "last_checked_at": stale_ts,
+        }
+        for i in range(25)
+    ]
+    mock_sb_cb = MagicMock()
+    mock_sb_cb._request.return_value = {"status": 200, "data": blocked_rows}
+    fake_sportler = MagicMock()
+    fake_sportler.store_id = "sportler"
+    fake_sportler.search.return_value = []
+    cb_refresher = LiveOfferRefresher(supabase=mock_sb_cb, scrapers_by_store={"sportler": fake_sportler})
+    cb_stats = cb_refresher.refresh_stale_offers_for_store("sportler", limit=25, circuit_breaker_threshold=6)
+    assert cb_stats["circuit_broken"] is True
+    assert cb_stats["checked"] < 25
+
+
+def test_api_live_refresh_endpoint():
+    from fastapi.testclient import TestClient
+    import api as api_module
+
+    client = TestClient(api_module.app)
+    expected = {
+        "product_id": "nike pegasus 41 [shoes]",
+        "refreshed_count": 1,
+        "checked_count": 1,
+        "price_changes": 1,
+        "marked_oos": 0,
+        "skipped_reason": None,
+        "elapsed_ms": 412,
+        "best_price": 94.90,
+        "highest_price": 94.90,
+        "cross_store_savings": 0.0,
+        "offers": [],
+    }
+    with patch.object(api_module.live_refresher, "refresh_product_offers", return_value=expected) as mock_fn:
+        resp = client.post(
+            "/api/products/live-refresh",
+            json={
+                "product_id": "nike pegasus 41 [shoes]",
+                "preferred_offer_url": "https://www.cisalfasport.it/p/1",
+                "max_age_hours": 12.0,
+                "max_offers": 6,
+            },
+        )
+    assert resp.status_code == 200
+    assert resp.json()["refreshed_count"] == 1
+    assert resp.json()["best_price"] == 94.90
+    mock_fn.assert_called_once()
+
+    bad = client.post("/api/products/live-refresh", json={"product_id": "   "})
+    assert bad.status_code == 400

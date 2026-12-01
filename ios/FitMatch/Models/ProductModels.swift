@@ -577,6 +577,16 @@ struct Offer: Identifiable, Codable, Hashable {
         return Int(seconds / 86_400)
     }
 
+    var ageHours: Double? {
+        guard let d = parsedLastCheckedDate else { return nil }
+        return max(0, Date().timeIntervalSince(d) / 3600.0)
+    }
+
+    func needsLiveRefresh(maxAgeHours: Double = 12.0) -> Bool {
+        guard let age = ageHours else { return true }
+        return age >= maxAgeHours
+    }
+
     var isStaleOffer: Bool {
         guard let days = freshnessDaysAgo else { return false }
         return days >= 7
@@ -891,6 +901,20 @@ struct SearchResponse: Codable {
     let stores_queried: [String]
     let total_offers_found: Int
     let matched_products: [MatchedProduct]
+}
+
+struct LiveRefreshProductResponse: Codable {
+    let product_id: String
+    let refreshed_count: Int
+    let checked_count: Int
+    let price_changes: Int
+    let marked_oos: Int
+    let skipped_reason: String?
+    let elapsed_ms: Int
+    let best_price: Double?
+    let highest_price: Double?
+    let cross_store_savings: Double?
+    let offers: [Offer]
 }
 
 struct TopSaving: Identifiable, Codable {

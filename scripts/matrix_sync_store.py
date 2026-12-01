@@ -26,6 +26,7 @@ load_dotenv()
 
 from fitmatch.crawler import CategoryCrawler
 from fitmatch.db import Database
+from fitmatch.live_refresher import LiveOfferRefresher
 from scripts.enrich_database_sizes import _BLOCKED_PDP_STORES, enrich_sizes_for_store
 from scripts.verify_and_purge_offers import verify_and_purge_offers
 
@@ -54,11 +55,13 @@ def run_store_slice(
     enrich_limit: int = 60,
     gallery_limit: int = 20,
     verify_limit: int = 50,
+    stale_refresh_limit: int = 250,
+    stale_min_age_hours: float = 24.0,
     workers: int = 6,
     session_id: Optional[str] = None,
     db: Optional[Database] = None,
 ) -> Dict[str, Any]:
-    """Execute crawl + enrichment + stale verification for a single store."""
+    """Execute crawl + enrichment + stale price/stock rotation for a single store."""
     clean_store = store_id.lower().strip()
     start_time = time.time()
     database = db or Database()
@@ -70,6 +73,11 @@ def run_store_slice(
         "crawled": 0,
         "enriched_sizes": 0,
         "enriched_galleries": 0,
+        "stale_checked": 0,
+        "stale_updated": 0,
+        "stale_price_changes": 0,
+        "stale_marked_oos": 0,
+        "stale_circuit_broken": False,
         "verified_audited": 0,
         "verified_deleted": 0,
         "verified_marked_oos": 0,
@@ -130,7 +138,31 @@ def run_store_slice(
             logger.warning(f"[{clean_store}] Gallery enrichment warning: {exc}")
             result["errors"].append(f"enrich_galleries: {exc}")
 
-    # 4. Dead-link & OOS audit on stalest active offers for this store
+    # 4. Stale-offer rotation: refresh live price, RRP, sizes, stock/OOS & price_history on oldest active offers
+    if stale_refresh_limit > 0:
+        try:
+            refresher = LiveOfferRefresher(supabase=getattr(database, "supabase", None))
+            s_stats = refresher.refresh_stale_offers_for_store(
+                store_id=clean_store,
+                limit=stale_refresh_limit,
+                min_age_hours=stale_min_age_hours,
+                max_workers=workers,
+            )
+            result["stale_checked"] = int(s_stats.get("checked", 0))
+            result["stale_updated"] = int(s_stats.get("updated", 0))
+            result["stale_price_changes"] = int(s_stats.get("price_changes", 0))
+            result["stale_marked_oos"] = int(s_stats.get("marked_oos", 0))
+            result["stale_circuit_broken"] = bool(s_stats.get("circuit_broken", False))
+            logger.info(
+                f"[{clean_store}] Stale rotation finished: checked={result['stale_checked']}, "
+                f"updated={result['stale_updated']}, price_changes={result['stale_price_changes']}, "
+                f"marked_oos={result['stale_marked_oos']}, circuit_broken={result['stale_circuit_broken']}."
+            )
+        except Exception as exc:
+            logger.warning(f"[{clean_store}] Stale rotation warning: {exc}")
+            result["errors"].append(f"stale_refresh: {exc}")
+
+    # 5. Dead-link & OOS audit on remaining stalest active offers for this store
     if verify_limit > 0 and clean_store not in _BLOCKED_PDP_STORES:
         try:
             v_stats = verify_and_purge_offers(
@@ -154,7 +186,11 @@ def run_store_slice(
         f"### {badge} Store `{clean_store}` ({result['duration_seconds']}s)\n"
         f"- **Crawled:** {result['crawled']} (target {limit}, fast_mode={fast_mode})\n"
         f"- **Enriched:** {result['enriched_sizes']} sizes, {result['enriched_galleries']} galleries\n"
-        f"- **Stale Audit:** {result['verified_audited']} checked, "
+        f"- **Stale Rotation:** {result['stale_updated']}/{result['stale_checked']} refreshed, "
+        f"{result['stale_price_changes']} price changes, {result['stale_marked_oos']} marked OOS"
+        + (" (circuit-broken)" if result["stale_circuit_broken"] else "")
+        + "\n"
+        f"- **Dead-Link Audit:** {result['verified_audited']} checked, "
         f"{result['verified_deleted']} purged, {result['verified_marked_oos']} marked OOS\n"
     )
     if result["errors"]:
@@ -172,6 +208,8 @@ def main() -> int:
     parser.add_argument("--no-fast", dest="fast", action="store_false", help="Enable synchronous PDP calls during crawl")
     parser.add_argument("--enrich-limit", type=int, default=60, help="Offers missing sizes to enrich for this store")
     parser.add_argument("--gallery-limit", type=int, default=20, help="Active offers to backfill multi-image galleries")
+    parser.add_argument("--stale-refresh-limit", type=int, default=250, help="Oldest active DB offers to live-refresh per store")
+    parser.add_argument("--stale-min-age-hours", type=float, default=24.0, help="Minimum offer age (hours) before stale rotation")
     parser.add_argument("--verify-limit", type=int, default=50, help="Stalest active offers to verify for 404/OOS")
     parser.add_argument("--workers", type=int, default=6, help="Concurrent worker threads for enrichment")
     parser.add_argument("--session-id", type=str, default=None, help="Parent sync_sessions UUID")
@@ -185,6 +223,8 @@ def main() -> int:
         enrich_limit=args.enrich_limit,
         gallery_limit=args.gallery_limit,
         verify_limit=args.verify_limit,
+        stale_refresh_limit=args.stale_refresh_limit,
+        stale_min_age_hours=args.stale_min_age_hours,
         workers=args.workers,
         session_id=args.session_id or None,
     )

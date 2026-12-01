@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import List, Optional, Any
+from typing import Dict, List, Optional, Any
 from bs4 import BeautifulSoup
 from fitmatch.scrapers.base import BaseScraper
 from fitmatch.models import Offer, normalize_sizes, is_female_context
@@ -157,6 +157,38 @@ class DeporvillageScraper(BaseScraper):
             if in_stock and v.get("size"):
                 raw_sizes.append(str(v["size"]).strip())
         return raw_sizes
+
+    def fetch_pdp_details(self, product_url: str, title: Optional[str] = None) -> Dict[str, Any]:
+        """Extract live price, stock, and in-stock sizes from Deporvillage PDP JSON-LD."""
+        try:
+            html = self._fetch_html(product_url)
+            if not html:
+                return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
+            soup = BeautifulSoup(html, "html.parser")
+            ld_ps = self.extract_jsonld_price_and_stock(soup)
+            raw_sizes: List[str] = []
+            for sc in soup.find_all("script", type="application/ld+json"):
+                if not sc.string or "hasVariant" not in sc.string:
+                    continue
+                try:
+                    data = json.loads(sc.string)
+                    raw_sizes.extend(self._collect_variants_from_ld(data))
+                except Exception:
+                    continue
+            pdp_title = title or (soup.find("h1").get_text(strip=True) if soup.find("h1") else "")
+            gender = "women" if is_female_context(title=pdp_title) or is_female_context(title=product_url) else self.normalizer.extract_gender(pdp_title, product_url)
+            category = self.normalizer.detect_article_type(pdp_title) if pdp_title else None
+            sizes = normalize_sizes(raw_sizes, gender=gender, category=category)
+            return {
+                "sizes": sizes,
+                "gallery_images": self.extract_jsonld_images(soup, base_url=self.base_url, limit=8),
+                "in_stock": True if sizes else ld_ps.get("in_stock"),
+                "price": ld_ps.get("price"),
+                "original_price": None,
+            }
+        except Exception as e:
+            logger.debug(f"[Deporvillage] fetch_pdp_details error on {product_url}: {e}")
+            return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
 
     def fetch_sizes(self, product_url: str, title: Optional[str] = None) -> List[str]:
         """Extract live in-stock sizes from Deporvillage PDP JSON-LD ProductGroup variants."""

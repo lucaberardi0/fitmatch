@@ -460,6 +460,54 @@ class TradeinnScraper(BaseScraper):
                 raw_sizes.append(str(v["size"]).strip())
         return found_name
 
+    def fetch_pdp_details(self, product_url: str, title: Optional[str] = None) -> Dict[str, Any]:
+        """Fetch live Italy price, RRP, sizes, and stock via fast Tradeinn DC API (with HTML JSON-LD fallback)."""
+        try:
+            id_match = re.search(r"/(\d{6,12})/p(?:$|[/?#])", product_url or "")
+            if id_match:
+                dc_res = self.fetch_product_details(
+                    id_match.group(1),
+                    title=title,
+                    product_url=product_url,
+                    allow_html_fallback=False,
+                )
+                if dc_res.get("dc_ok"):
+                    return {
+                        "sizes": dc_res.get("sizes") or [],
+                        "gallery_images": [],
+                        "in_stock": dc_res.get("in_stock"),
+                        "price": dc_res.get("price"),
+                        "original_price": dc_res.get("original_price"),
+                    }
+
+            html = self._fetch_html(product_url)
+            if not html:
+                return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
+            soup = BeautifulSoup(html, "html.parser") if "<" in html else None
+            ld_ps = self.extract_jsonld_price_and_stock(soup) if soup is not None else {"price": None, "in_stock": None}
+            raw_sizes: List[str] = []
+            resolved_title = title
+            if soup is not None:
+                for sc in soup.find_all("script", type="application/ld+json"):
+                    if sc.string and "hasVariant" in sc.string:
+                        try:
+                            n = self._collect_variants(json.loads(sc.string), raw_sizes)
+                            if n and not resolved_title:
+                                resolved_title = n
+                        except Exception:
+                            pass
+            sizes = self.normalize_sizes_for_product(raw_sizes, title=resolved_title, url=product_url, soup=soup)
+            return {
+                "sizes": sizes,
+                "gallery_images": self.extract_jsonld_images(soup, base_url=self.base_url, limit=8) if soup is not None else [],
+                "in_stock": ld_ps.get("in_stock"),
+                "price": ld_ps.get("price"),
+                "original_price": None,
+            }
+        except Exception as e:
+            logger.debug(f"[Tradeinn] fetch_pdp_details error on {product_url}: {e}")
+            return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
+
     def fetch_sizes(self, product_url: str, title: Optional[str] = None, use_dc: bool = True) -> List[str]:
         """Extract verified in-stock sizes from Tradeinn DC API (fast path) or HTML JSON-LD fallback."""
         try:

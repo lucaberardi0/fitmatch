@@ -198,6 +198,72 @@ class NikeScraper(BaseScraper):
             category = "shoes"
         return gender, category
 
+    def fetch_pdp_details(self, product_url: str, title: Optional[str] = None) -> Dict[str, Any]:
+        """Fetch live price, RRP, EU in-stock sizes, and stock status from Nike PDP + GTIN stock API."""
+        try:
+            html = self._fetch_html(product_url)
+            if not html:
+                return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
+
+            soup = BeautifulSoup(html, "html.parser")
+            tag = soup.find("script", id="__NEXT_DATA__")
+            if not tag or not tag.string:
+                ld_ps = self.extract_jsonld_price_and_stock(soup)
+                return {
+                    "sizes": [],
+                    "gallery_images": self.extract_jsonld_images(soup, base_url=self.base_url, limit=8),
+                    "in_stock": ld_ps.get("in_stock"),
+                    "price": ld_ps.get("price"),
+                    "original_price": None,
+                }
+
+            data = json.loads(tag.string)
+            sp = data.get("props", {}).get("pageProps", {}).get("selectedProduct") or {}
+
+            prices = sp.get("prices") or {}
+            live_price = self.parse_price(prices.get("currentPrice"))
+            init_price = self.parse_price(prices.get("initialPrice"))
+            orig_price = init_price if (init_price and live_price and init_price > live_price) else None
+
+            sizes_raw = sp.get("sizes") or []
+            norm_sizes: List[str] = []
+            in_stock: Optional[bool] = None
+            if sizes_raw:
+                style_color = self._extract_style_color(sp, product_url)
+                in_stock_gtins = self._fetch_in_stock_gtins(style_color) if style_color else None
+                if in_stock_gtins is not None:
+                    active_sizes = []
+                    for s in sizes_raw:
+                        if not isinstance(s, dict) or s.get("status") != "ACTIVE":
+                            continue
+                        s_gtins = {
+                            str(g.get("gtin"))
+                            for g in (s.get("gtins") or [])
+                            if isinstance(g, dict) and g.get("gtin")
+                        }
+                        if s.get("gtin"):
+                            s_gtins.add(str(s["gtin"]))
+                        if not (s_gtins & in_stock_gtins):
+                            continue
+                        label = s.get("localizedLabel") or s.get("label")
+                        if label:
+                            active_sizes.append(str(label))
+                    pdp_title = title or sp.get("title") or sp.get("subTitle")
+                    gender, category = self._detect_nike_context(sp, pdp_title)
+                    norm_sizes = normalize_sizes(active_sizes, gender=gender, category=category)
+                    in_stock = len(norm_sizes) > 0
+
+            return {
+                "sizes": norm_sizes,
+                "gallery_images": self.extract_jsonld_images(soup, base_url=self.base_url, limit=8),
+                "in_stock": in_stock,
+                "price": live_price,
+                "original_price": orig_price,
+            }
+        except Exception as e:
+            logger.debug(f"[Nike] fetch_pdp_details error on {product_url}: {e}")
+            return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
+
     def fetch_sizes(self, product_url: str, title: Optional[str] = None) -> List[str]:
         """Fetch verified EU in-stock sizes from Nike PDP state intersected with deliver/available_gtins."""
         try:

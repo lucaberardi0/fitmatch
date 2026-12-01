@@ -171,6 +171,72 @@ class RunningWarehouseScraper(BaseScraper):
 
         return offers
 
+    def fetch_pdp_details(self, product_url: str, title: Optional[str] = None) -> dict:
+        """Fetch live price, SRP, in-stock sizes, and stock status from Running Warehouse EU PDP."""
+        try:
+            html = self._fetch_html(product_url)
+            if not html:
+                return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
+
+            soup = BeautifulSoup(html, "html.parser")
+            ld_ps = self.extract_jsonld_price_and_stock(soup)
+            live_price = ld_ps.get("price")
+            if not live_price:
+                price_el = soup.select_one(".afterpay-price, .product_price, .price, [itemprop='price']")
+                if price_el:
+                    live_price = self.parse_price(price_el.get("content") or price_el.get_text(" ", strip=True))
+            orig_price: Optional[float] = None
+            m_srp = re.search(r"SRP\s*([0-9]+[\.,][0-9]{2})", soup.get_text(" ", strip=True))
+            if m_srp:
+                cand_orig = self.parse_price(m_srp.group(1))
+                if cand_orig and live_price and cand_orig > live_price:
+                    orig_price = cand_orig
+
+            rows = soup.select("table.styled_subproduct_list tr.subproduct")
+            sizes: List[str] = []
+            for row in rows:
+                stock_el = row.select_one(".stock .available")
+                if stock_el and stock_el.text.strip() == "0":
+                    continue
+
+                eu_items = row.select("span.styleitem[data-eu]")
+                found_eu = False
+                for item in eu_items:
+                    eu_val = item.get("data-eu")
+                    if eu_val and eu_val.strip():
+                        sizes.append(eu_val.strip())
+                        found_eu = True
+
+                if not found_eu:
+                    for item in row.select("ul.stylelist li"):
+                        lbl = item.select_one("span.style")
+                        if lbl and any(w in lbl.text.lower() for w in ["tagli", "misur", "size"]):
+                            val_el = item.select_one("span.styleitem")
+                            if val_el:
+                                s_text = val_el.get("data-eu") or val_el.get("data-us") or val_el.text.strip()
+                                if s_text:
+                                    sizes.append(s_text)
+                                    found_eu = True
+
+                if not found_eu:
+                    txt = row.text
+                    m = re.search(r"((?:US|EU)\s*[0-9]+(?:[-/][0-9]+|\.[0-9]+)?)", txt, re.IGNORECASE)
+                    if m:
+                        val = re.sub(r"\.0$", "", m.group(1))
+                        sizes.append(val)
+
+            norm_sizes = self.normalize_sizes_for_product(sizes, title=title, url=product_url, soup=soup)
+            in_stock = (len(norm_sizes) > 0) if rows else ld_ps.get("in_stock")
+            return {
+                "sizes": norm_sizes,
+                "gallery_images": self.extract_jsonld_images(soup, base_url=self.base_url, limit=8),
+                "in_stock": in_stock,
+                "price": live_price,
+                "original_price": orig_price,
+            }
+        except Exception:
+            return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
+
     def fetch_sizes(self, product_url: str, title: Optional[str] = None) -> List[str]:
         """Fetch real-time in-stock sizes directly from the product detail page."""
         try:

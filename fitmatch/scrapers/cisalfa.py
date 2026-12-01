@@ -161,7 +161,32 @@ class CisalfaScraper(BaseScraper):
                 sizes.append(val.strip().replace(",", "."))
         norm_sizes = self.normalize_sizes_for_product(sizes, title=title, url=product_url, soup=soup)
         in_stock = (len(sizes) > 0) if len(all_size_els) >= 2 else None
-        return {"sizes": norm_sizes, "gallery_images": gallery, "in_stock": in_stock}
+
+        price = None
+        orig_price = None
+        sales_val = soup.select_one(".prices .sales .value[content], .sales .value[content]")
+        if sales_val and sales_val.get("content"):
+            price = self.parse_price(sales_val["content"])
+        if not price:
+            jd = self.extract_jsonld_price_and_stock(soup)
+            price = jd.get("price")
+            if in_stock is None:
+                in_stock = jd.get("in_stock")
+        strike_val = soup.select_one(
+            ".prices .strike-through .value[content], .strike-through .value[content], s.value[content], .strike .value[content]"
+        )
+        if strike_val and strike_val.get("content"):
+            cand_orig = self.parse_price(strike_val["content"])
+            if price and cand_orig and cand_orig > price:
+                orig_price = cand_orig
+
+        return {
+            "sizes": norm_sizes,
+            "gallery_images": gallery,
+            "in_stock": in_stock,
+            "price": price,
+            "original_price": orig_price,
+        }
 
     def fetch_sizes(self, product_url: str, title: Optional[str] = None) -> List[str]:
         """Extract available sizes from Cisalfa product detail page."""

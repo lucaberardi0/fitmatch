@@ -144,16 +144,58 @@ class ShopifyBaseScraper(BaseScraper):
         return self.normalize_gallery_urls(raw_imgs, base_url=self.base_url, limit=8)
 
     def fetch_pdp_details(self, product_url: str, title: Optional[str] = None) -> Dict[str, Any]:
-        """Extract verified in-stock sizes, multi-angle gallery, and stock state from Shopify /products/<handle>.js."""
+        """Extract verified in-stock sizes, multi-angle gallery, live price, and stock state from Shopify /products/<handle>.js."""
         js_url = self._extract_js_url(product_url)
         pj = self._fetch_json(js_url)
         if not pj or not isinstance(pj, dict):
-            return {"sizes": [], "gallery_images": [], "in_stock": None}
+            return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
         sizes = self._extract_sizes_from_js(pj, product_url=product_url, title=title or pj.get("title"))
         gallery = self._extract_gallery_from_js(pj)
         variants = [v for v in (pj.get("variants") or []) if isinstance(v, dict)]
         in_stock = any(v.get("available") is True for v in variants) if variants else None
-        return {"sizes": sizes, "gallery_images": gallery, "in_stock": in_stock}
+
+        target_variant = None
+        if "?" in product_url:
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(product_url).query)
+            if qs.get("variant"):
+                vid = str(qs["variant"][0])
+                target_variant = next((v for v in variants if str(v.get("id")) == vid), None)
+
+        avail_prices = [v.get("price") for v in variants if v.get("available") is True and v.get("price")]
+        if target_variant and target_variant.get("price") is not None:
+            raw_price_cents = target_variant.get("price")
+        elif avail_prices:
+            raw_price_cents = min(avail_prices)
+        else:
+            raw_price_cents = pj.get("price")
+        price = round(float(raw_price_cents) / 100.0, 2) if raw_price_cents and float(raw_price_cents) > 0 else None
+
+        raw_compare_cents = (
+            target_variant.get("compare_at_price")
+            if target_variant and target_variant.get("compare_at_price") is not None
+            else pj.get("compare_at_price")
+        )
+        if not raw_compare_cents:
+            avail_compares = [
+                v.get("compare_at_price")
+                for v in variants
+                if v.get("available") is True and v.get("compare_at_price")
+            ]
+            if avail_compares:
+                raw_compare_cents = max(avail_compares)
+        orig_price = (
+            round(float(raw_compare_cents) / 100.0, 2)
+            if price and raw_compare_cents and float(raw_compare_cents) / 100.0 > price
+            else None
+        )
+
+        return {
+            "sizes": sizes,
+            "gallery_images": gallery,
+            "in_stock": in_stock,
+            "price": price,
+            "original_price": orig_price,
+        }
 
     def fetch_sizes(self, product_url: str, title: Optional[str] = None) -> List[str]:
         """Extract verified in-stock variant sizes from Shopify /products/<handle>.js."""

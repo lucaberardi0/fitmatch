@@ -35,6 +35,9 @@ class APIService: ObservableObject {
     // Client-side "Segui già" feed cache (memory + disk SWR) & in-flight deduplication
     private var followingFeedCache: [String: (bundle: FollowingFeedBundle, expiry: Date)] = [:]
     private var inFlightFollowingTasks: [String: Task<FollowingFeedBundle, Error>] = [:]
+    // On-demand product live refresh cooldown & in-flight deduplication
+    private var liveRefreshCooldowns: [String: Date] = [:]
+    private var inFlightLiveRefreshTasks: [String: Task<LiveRefreshProductResponse?, Never>] = [:]
     private let followingFeedCacheFileURL: URL = {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         return caches.appendingPathComponent("fitmatch_following_feed_v2.json")
@@ -168,6 +171,64 @@ class APIService: ObservableObject {
             productId: productId,
             days: days
         )
+    }
+
+    /// Triggers non-blocking on-demand live refresh on the backend for a product's stale offers.
+    /// Fails silently (returns nil) on timeout/cold-start so ProductDetailView always stays fast.
+    func liveRefreshProduct(
+        productId: String,
+        preferredOfferUrl: String? = nil,
+        maxAgeHours: Double = 12.0,
+        maxOffers: Int = 8
+    ) async -> LiveRefreshProductResponse? {
+        let cleanPid = productId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanPid.isEmpty else { return nil }
+
+        if let expiry = liveRefreshCooldowns[cleanPid], expiry > Date() {
+            return nil
+        }
+        if let existing = inFlightLiveRefreshTasks[cleanPid] {
+            return await existing.value
+        }
+
+        let targetBaseURL = self.baseURL
+        let urlSession = self.session
+        let task = Task<LiveRefreshProductResponse?, Never> {
+            guard let url = URL(string: "\(targetBaseURL)/api/products/live-refresh") else { return nil }
+            var payload: [String: Any] = [
+                "product_id": cleanPid,
+                "max_age_hours": maxAgeHours,
+                "max_offers": maxOffers
+            ]
+            if let pref = preferredOfferUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !pref.isEmpty {
+                payload["preferred_offer_url"] = pref
+            }
+            guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
+
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = bodyData
+            req.timeoutInterval = 10.0
+
+            do {
+                let (data, response) = try await urlSession.data(for: req)
+                guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                    return nil
+                }
+                return try JSONDecoder().decode(LiveRefreshProductResponse.self, from: data)
+            } catch {
+                return nil
+            }
+        }
+
+        inFlightLiveRefreshTasks[cleanPid] = task
+        let result = await task.value
+        inFlightLiveRefreshTasks[cleanPid] = nil
+        if result != nil {
+            liveRefreshCooldowns[cleanPid] = Date().addingTimeInterval(600)
+        }
+        return result
     }
 
     private func isMoreExamplesQuery(_ query: String) -> Bool {

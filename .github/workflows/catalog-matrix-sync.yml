@@ -26,6 +26,11 @@ on:
         required: false
         default: "20"
         type: string
+      stale_refresh_limit:
+        description: "Oldest existing DB offers to live-refresh (price/stock/sizes) per store"
+        required: false
+        default: "250"
+        type: string
       verify_limit:
         description: "Stalest active offers to audit for 404/OOS per store"
         required: false
@@ -121,6 +126,7 @@ jobs:
           TARGET_LIMIT: ${{ inputs.limit_per_store || '800' }}
           ENRICH_LIMIT: ${{ inputs.enrich_limit || '60' }}
           GALLERY_LIMIT: ${{ inputs.gallery_limit || '20' }}
+          STALE_REFRESH_LIMIT: ${{ inputs.stale_refresh_limit || '250' }}
           VERIFY_LIMIT: ${{ inputs.verify_limit || '50' }}
         run: |
           python3 scripts/matrix_sync_store.py \
@@ -129,6 +135,7 @@ jobs:
             --fast \
             --enrich-limit "$ENRICH_LIMIT" \
             --gallery-limit "$GALLERY_LIMIT" \
+            --stale-refresh-limit "$STALE_REFRESH_LIMIT" \
             --verify-limit "$VERIFY_LIMIT" \
             --workers 6 \
             --session-id "${{ needs.init.outputs.session_id }}"

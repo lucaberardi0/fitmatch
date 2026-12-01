@@ -80,12 +80,20 @@ class MisterRunningScraper(BaseScraper):
         return offers
 
     def fetch_pdp_details(self, product_url: str, title: Optional[str] = None) -> Dict[str, Any]:
-        """Extract verified in-stock EU sizes and active-colorway gallery angles from MisterRunning PDP."""
+        """Extract verified live price, in-stock EU sizes and active-colorway gallery angles from MisterRunning PDP."""
         try:
             html = self._fetch_html(product_url)
             if not html:
-                return {"sizes": [], "gallery_images": [], "in_stock": None}
+                return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
             soup = BeautifulSoup(html, "html.parser")
+            ld_ps = self.extract_jsonld_price_and_stock(soup)
+            live_price = ld_ps.get("price")
+            orig_price: Optional[float] = None
+            old_el = soup.select_one(".price_listino, .old-price, del, s")
+            if old_el:
+                cand_orig = self.parse_price(old_el.get_text(" ", strip=True))
+                if cand_orig and live_price and cand_orig > live_price:
+                    orig_price = cand_orig
 
             # Active colorway gallery only (div.gallery excludes sibling color swatches in ul.varianti)
             raw_gallery: List[str] = []
@@ -121,11 +129,17 @@ class MisterRunningScraper(BaseScraper):
             gender = "women" if is_female_context(title=pdp_title) or is_female_context(title=product_url) else self.normalizer.extract_gender(pdp_title, product_url)
             category = self.normalizer.detect_article_type(pdp_title) if pdp_title else None
             sizes = normalize_sizes(raw_sizes, gender=gender, category=category)
-            in_stock = (len(raw_sizes) > 0) if len(all_size_els) >= 2 else None
-            return {"sizes": sizes, "gallery_images": gallery, "in_stock": in_stock}
+            in_stock = (len(raw_sizes) > 0) if len(all_size_els) >= 2 else ld_ps.get("in_stock")
+            return {
+                "sizes": sizes,
+                "gallery_images": gallery,
+                "in_stock": in_stock,
+                "price": live_price,
+                "original_price": orig_price,
+            }
         except Exception as e:
             logger.debug(f"[MisterRunning] fetch_pdp_details error on {product_url}: {e}")
-            return {"sizes": [], "gallery_images": [], "in_stock": None}
+            return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
 
     def fetch_sizes(self, product_url: str, title: Optional[str] = None) -> List[str]:
         """Extract verified in-stock EU sizes from MisterRunning PDP (.opt.opt_on)."""

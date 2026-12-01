@@ -82,12 +82,66 @@ class BaseScraper(ABC):
         return []
 
     def fetch_pdp_details(self, product_url: str, title: Optional[str] = None) -> Dict[str, Any]:
-        """Fetch sizes, gallery_images, and optional in_stock status from a PDP in a single HTTP request."""
+        """Fetch sizes, gallery_images, optional price/original_price, and stock status from a PDP."""
         return {
             "sizes": self.fetch_sizes(product_url, title=title),
             "gallery_images": [],
             "in_stock": None,
+            "price": None,
+            "original_price": None,
         }
+
+    @classmethod
+    def extract_jsonld_price_and_stock(cls, soup: Any) -> Dict[str, Any]:
+        """Extract live price and schema.org availability from Product JSON-LD blocks."""
+        if soup is None:
+            return {"price": None, "in_stock": None}
+        best_price: Optional[float] = None
+        any_in_stock: Optional[bool] = None
+        for sc in soup.find_all("script", type="application/ld+json"):
+            raw = sc.string or sc.get_text() or ""
+            if not raw.strip():
+                continue
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                continue
+            stack = parsed if isinstance(parsed, list) else [parsed]
+            while stack:
+                node = stack.pop(0)
+                if not isinstance(node, dict):
+                    continue
+                if isinstance(node.get("@graph"), list):
+                    stack.extend(node["@graph"])
+                ntype = node.get("@type")
+                types = ntype if isinstance(ntype, list) else [ntype]
+                if not any(str(t).lower() in ("product", "productgroup") for t in types if t):
+                    continue
+                offer_list: List[Any] = []
+                offers_raw = node.get("offers")
+                if isinstance(offers_raw, list):
+                    offer_list.extend(offers_raw)
+                elif isinstance(offers_raw, dict):
+                    offer_list.append(offers_raw)
+                for variant in (node.get("hasVariant") or []):
+                    if isinstance(variant, dict):
+                        v_off = variant.get("offers")
+                        if isinstance(v_off, list):
+                            offer_list.extend(v_off)
+                        elif isinstance(v_off, dict):
+                            offer_list.append(v_off)
+                for off in offer_list:
+                    if not isinstance(off, dict):
+                        continue
+                    p = cls.parse_price(off.get("price") or off.get("lowPrice"))
+                    if p and p > 0 and (best_price is None or p < best_price):
+                        best_price = p
+                    avail = str(off.get("availability") or "").lower()
+                    if "instock" in avail or "limitedavailability" in avail or "preorder" in avail:
+                        any_in_stock = True
+                    elif ("outofstock" in avail or "soldout" in avail or "discontinued" in avail) and any_in_stock is None:
+                        any_in_stock = False
+        return {"price": best_price, "in_stock": any_in_stock}
 
     @staticmethod
     def normalize_gallery_urls(urls: List[Any], base_url: Optional[str] = None, limit: int = 8) -> List[str]:
