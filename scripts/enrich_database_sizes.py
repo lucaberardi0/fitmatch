@@ -318,6 +318,18 @@ def enrich_sizes_for_store(
                     if p.get("product_id"):
                         candidate_orphan_pids.append(str(p["product_id"]))
                     count += 1
+                else:
+                    patch_res = sb._request(
+                        f"store_offers?id=eq.{enc_id}",
+                        method="PATCH",
+                        data={
+                            "in_stock": False,
+                            "available_sizes": [],
+                            "last_checked_at": datetime.now(timezone.utc).isoformat(),
+                        },
+                    )
+                    if patch_res.get("status") in (200, 204):
+                        count += 1
                 continue
             patch_body = {k: v for k, v in p.items() if k != "id" and not k.startswith("_")}
             res = sb._request(f"store_offers?id=eq.{enc_id}", method="PATCH", data=patch_body)

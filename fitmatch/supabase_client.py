@@ -233,9 +233,16 @@ STORE_METADATA = {
 class SupabaseClient:
     """Production client for synchronizing and querying FitMatch data directly on Supabase PostgreSQL."""
 
-    def __init__(self, base_url: str = SUPABASE_URL, api_key: str = SUPABASE_KEY):
-        self.base_url = f"{base_url.rstrip('/')}/rest/v1"
-        self.api_key = api_key
+    def __init__(self, base_url: Optional[str] = None, api_key: Optional[str] = None):
+        resolved_url = (base_url or os.environ.get("SUPABASE_URL") or SUPABASE_URL).rstrip("/")
+        resolved_key = (
+            api_key
+            or os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+            or os.environ.get("SUPABASE_KEY")
+            or SUPABASE_KEY
+        )
+        self.base_url = f"{resolved_url}/rest/v1"
+        self.api_key = resolved_key
         self._stats_cache: Optional[Dict[str, Any]] = None
         self._stats_cache_ts: float = 0
         self._embedding_cache: Dict[str, List[float]] = {}
@@ -767,6 +774,24 @@ class SupabaseClient:
             self._request("crawl_logs", method="POST", data=data)
         except Exception as e:
             logger.warning(f"[CrawlLog] Note saving crawl log: {e}")
+
+    def get_crawl_logs_for_session(self, session_id: str) -> List[Dict[str, Any]]:
+        """Retrieve all crawl_logs entries linked to a specific sync session."""
+        if not session_id:
+            return []
+        q_sid = urllib.parse.quote(str(session_id), safe="")
+        res = self._request(
+            f"crawl_logs?session_id=eq.{q_sid}&select=store_id,category,items_found,duration_seconds,crawled_at&order=crawled_at.asc&limit=200"
+        )
+        return res.get("data") or []
+
+    def get_pipeline_health_snapshot(self) -> Dict[str, Any]:
+        """Fetch compact DB storage & catalog freshness metrics via SQL RPC."""
+        res = self._request("rpc/get_pipeline_health_snapshot", method="POST", data={})
+        data = res.get("data")
+        if isinstance(data, dict):
+            return data
+        return {}
 
     # MARK: - Sync Sessions Tracking
 

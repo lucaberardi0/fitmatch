@@ -1,3 +1,5 @@
+import math
+import re
 import time
 import logging
 import urllib.parse
@@ -37,6 +39,30 @@ class CategoryCrawler:
     """Orchestrates comprehensive crawling of multi-store catalogs and indexes products in the database."""
 
     BATCH_SIZE = 40
+
+    ALL_STORE_IDS: List[str] = [
+        "cisalfa",
+        "maxisport",
+        "misterrunning",
+        "nencini",
+        "top4running",
+        "runningwarehouse",
+        "deporvillage",
+        "alltricks",
+        "decathlon",
+        "sportler",
+        "nike",
+        "adidas",
+        "puma",
+        "tradeinn",
+        "df_sportspecialist",
+        "sportit",
+        "tennis_point",
+        "basketballstore",
+        "nonsolosport",
+        "intersport",
+        "bshopzone",
+    ]
 
     SHOPIFY_CRAWL_CONFIG: Dict[str, Dict[str, List[str]]] = {
         "sportit": {
@@ -82,10 +108,11 @@ class CategoryCrawler:
         },
     }
 
-    def __init__(self, db: Optional[Database] = None):
+    def __init__(self, db: Optional[Database] = None, fast_mode: bool = False):
         self.db = db or Database()
         self.normalizer = ProductNormalizer()
         self.current_session_id: Optional[str] = None
+        self.fast_mode: bool = fast_mode
         self.cisalfa = CisalfaScraper()
         self.maxisport = MaxiSportScraper()
         self.misterrunning = MisterRunningScraper()
@@ -107,6 +134,16 @@ class CategoryCrawler:
         self.nonsolosport = NonSoloSportScraper()
         self.intersport = IntersportScraper()
         self.bshopzone = BshopzoneScraper()
+
+    @staticmethod
+    def _bucket_cap(total_indexed: int, max_items: int, remaining_buckets: int) -> int:
+        """Compute fair per-category/query budget with automatic redistribution of unused quota."""
+        remaining = max(0, max_items - total_indexed)
+        if remaining == 0:
+            return 0
+        if remaining_buckets <= 1:
+            return remaining
+        return max(4, math.ceil(remaining / remaining_buckets))
 
     def _flush_batch(self, batch: List[Dict[str, Any]]) -> int:
         """Helper to flush pending offers to DB in a single transaction."""
@@ -212,12 +249,17 @@ class CategoryCrawler:
         ]
         page_size = 36
         total_indexed = 0
+        seen_urls = set()
         batch: List[Dict[str, Any]] = []
 
-        for base_cat_url in base_cat_urls:
+        for cat_idx, base_cat_url in enumerate(base_cat_urls):
+            if total_indexed >= max_items:
+                break
+            cat_cap = self._bucket_cap(total_indexed, max_items, len(base_cat_urls) - cat_idx)
+            cat_indexed = 0
             offset = 0
             empty_pages = 0
-            while total_indexed < max_items:
+            while total_indexed < max_items and cat_indexed < cat_cap:
                 url = f"{base_cat_url}?start={offset}&sz={page_size}"
                 html = self.cisalfa._fetch_html(url)
                 if not html:
@@ -244,6 +286,9 @@ class CategoryCrawler:
                         title = title_el.get_text(strip=True)
                         raw_href = link_el["href"]
                         product_url = urllib.parse.urljoin(self.cisalfa.base_url, raw_href)
+                        if product_url in seen_urls:
+                            continue
+                        seen_urls.add(product_url)
 
                         # Price
                         price = None
@@ -270,7 +315,7 @@ class CategoryCrawler:
 
                         pid_el = tile.select_one("[data-itemid]")
                         pid = pid_el["data-itemid"] if pid_el and pid_el.get("data-itemid") else None
-                        pdp = self.cisalfa.fetch_pdp_details(product_url, title=title)
+                        pdp = {} if self.fast_mode else self.cisalfa.fetch_pdp_details(product_url, title=title)
                         gallery = pdp.get("gallery_images") or ([img_url] if img_url else [])
                         if img_url and img_url not in gallery:
                             gallery.insert(0, img_url)
@@ -306,11 +351,12 @@ class CategoryCrawler:
                         })
 
                         total_indexed += 1
+                        cat_indexed += 1
                         items_in_page += 1
                         if len(batch) >= self.BATCH_SIZE:
                             self._flush_batch(batch)
 
-                        if total_indexed >= max_items:
+                        if total_indexed >= max_items or cat_indexed >= cat_cap:
                             break
                     except Exception as e:
                         logger.debug(f"[Cisalfa] Item parse error: {e}")
@@ -321,8 +367,6 @@ class CategoryCrawler:
 
                 offset += page_size
                 time.sleep(0.2)
-            if total_indexed >= max_items:
-                break
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -346,11 +390,16 @@ class CategoryCrawler:
             "https://www.maxisport.com/ciclismo/"
         ]
         total_indexed = 0
+        seen_urls = set()
         batch: List[Dict[str, Any]] = []
 
-        for base_cat_url in base_cat_urls:
+        for cat_idx, base_cat_url in enumerate(base_cat_urls):
+            if total_indexed >= max_items:
+                break
+            cat_cap = self._bucket_cap(total_indexed, max_items, len(base_cat_urls) - cat_idx)
+            cat_indexed = 0
             page = 1
-            while total_indexed < max_items:
+            while total_indexed < max_items and cat_indexed < cat_cap:
                 url = f"{base_cat_url}?p={page}"
                 html = self.maxisport._fetch_html(url)
                 if not html:
@@ -370,6 +419,9 @@ class CategoryCrawler:
 
                         title = link_el.get_text(strip=True)
                         product_url = link_el["href"]
+                        if product_url in seen_urls:
+                            continue
+                        seen_urls.add(product_url)
 
                         # Price
                         price = None
@@ -391,7 +443,7 @@ class CategoryCrawler:
 
                         pid_el = item.select_one("[data-product-id]")
                         pid = pid_el["data-product-id"] if pid_el and pid_el.get("data-product-id") else None
-                        pdp = self.maxisport.fetch_pdp_details(product_url, title=title)
+                        pdp = {} if self.fast_mode else self.maxisport.fetch_pdp_details(product_url, title=title)
                         gallery = pdp.get("gallery_images") or ([img_url] if img_url else [])
                         if img_url and img_url not in gallery:
                             gallery.insert(0, img_url)
@@ -427,11 +479,12 @@ class CategoryCrawler:
                         })
 
                         total_indexed += 1
+                        cat_indexed += 1
                         items_in_page += 1
                         if len(batch) >= self.BATCH_SIZE:
                             self._flush_batch(batch)
 
-                        if total_indexed >= max_items:
+                        if total_indexed >= max_items or cat_indexed >= cat_cap:
                             break
                     except Exception:
                         continue
@@ -441,8 +494,6 @@ class CategoryCrawler:
 
                 page += 1
                 time.sleep(0.2)
-            if total_indexed >= max_items:
-                break
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -457,6 +508,7 @@ class CategoryCrawler:
         import json
         batch_size = 50
         total_indexed = 0
+        seen_urls = set()
         batch: List[Dict[str, Any]] = []
         queries = [
             "running", "scarpe", "trail", "trekking", "outdoor", "gore-tex",
@@ -465,9 +517,13 @@ class CategoryCrawler:
             "asics", "hoka", "nike", "adidas", "salomon", "saucony", "on running", "brooks"
         ]
 
-        for q in queries:
+        for q_idx, q in enumerate(queries):
+            if total_indexed >= max_items:
+                break
+            q_cap = self._bucket_cap(total_indexed, max_items, len(queries) - q_idx)
+            q_indexed = 0
             offset = 0
-            while total_indexed < max_items:
+            while total_indexed < max_items and q_indexed < q_cap:
                 params = {
                     "key": self.misterrunning.clerk_key,
                     "query": q,
@@ -483,13 +539,15 @@ class CategoryCrawler:
                 if not products:
                     break
 
+                added_in_page = 0
                 for p in products:
                     try:
                         name = p.get("name")
                         price = self.misterrunning.parse_price(p.get("price"))
                         url = p.get("url")
-                        if not name or not price or not url:
+                        if not name or not price or not url or url in seen_urls:
                             continue
+                        seen_urls.add(url)
 
                         orig_price = self.misterrunning.parse_price(p.get("list_price"))
                         brand = self.normalizer.extract_brand(name, p.get("brand"), url=url)
@@ -531,19 +589,21 @@ class CategoryCrawler:
                         })
 
                         total_indexed += 1
+                        q_indexed += 1
+                        added_in_page += 1
                         if len(batch) >= self.BATCH_SIZE:
                             self._flush_batch(batch)
 
-                        if total_indexed >= max_items:
+                        if total_indexed >= max_items or q_indexed >= q_cap:
                             break
                     except Exception:
                         continue
 
+                if added_in_page == 0:
+                    break
+
                 offset += batch_size
                 time.sleep(0.1)
-
-            if total_indexed >= max_items:
-                break
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -571,11 +631,16 @@ class CategoryCrawler:
             "https://www.nencinisport.it/it/scarpe/"
         ]
         total_indexed = 0
+        seen_urls = set()
         batch: List[Dict[str, Any]] = []
 
-        for base_cat_url in base_cat_urls:
+        for cat_idx, base_cat_url in enumerate(base_cat_urls):
+            if total_indexed >= max_items:
+                break
+            cat_cap = self._bucket_cap(total_indexed, max_items, len(base_cat_urls) - cat_idx)
+            cat_indexed = 0
             page = 1
-            while total_indexed < max_items:
+            while total_indexed < max_items and cat_indexed < cat_cap:
                 url = f"{base_cat_url}?page={page}"
                 html = self.nencini._fetch_html(url)
                 if not html:
@@ -595,6 +660,9 @@ class CategoryCrawler:
 
                         raw_href = link_el["href"]
                         product_url = urllib.parse.urljoin(self.nencini.base_url, raw_href)
+                        if product_url in seen_urls:
+                            continue
+                        seen_urls.add(product_url)
 
                         title = None
                         if link_el.has_attr("data-gtmname"):
@@ -629,8 +697,11 @@ class CategoryCrawler:
                         pid = None
                         if link_el.has_attr("data-gtmid"):
                             pid = str(link_el["data-gtmid"])
-                        time.sleep(0.12)
-                        pdp = self.nencini.fetch_pdp_details(product_url, title=title)
+                        if self.fast_mode:
+                            pdp = {}
+                        else:
+                            time.sleep(0.12)
+                            pdp = self.nencini.fetch_pdp_details(product_url, title=title)
                         gallery = pdp.get("gallery_images") or ([img_url] if img_url else [])
                         if img_url and img_url not in gallery:
                             gallery.insert(0, img_url)
@@ -666,11 +737,12 @@ class CategoryCrawler:
                         })
 
                         total_indexed += 1
+                        cat_indexed += 1
                         items_in_page += 1
                         if len(batch) >= self.BATCH_SIZE:
                             self._flush_batch(batch)
 
-                        if total_indexed >= max_items:
+                        if total_indexed >= max_items or cat_indexed >= cat_cap:
                             break
                     except Exception:
                         continue
@@ -680,8 +752,6 @@ class CategoryCrawler:
 
                 page += 1
                 time.sleep(0.2)
-            if total_indexed >= max_items:
-                break
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -694,6 +764,7 @@ class CategoryCrawler:
         start_time = time.time()
         logger.info(f"[Top4Running] Starting catalog crawl (target: {max_items} items)...")
         total_indexed = 0
+        seen_urls = set()
         batch: List[Dict[str, Any]] = []
         queries = [
             "running", "scarpe", "trail", "trekking", "gore-tex", "maratona", "abbigliamento",
@@ -701,9 +772,13 @@ class CategoryCrawler:
             "brooks", "puma", "garmin", "polar", "coros", "zaino", "maglia termica"
         ]
 
-        for q in queries:
+        for q_idx, q in enumerate(queries):
+            if total_indexed >= max_items:
+                break
+            q_cap = self._bucket_cap(total_indexed, max_items, len(queries) - q_idx)
+            q_indexed = 0
             page = 1
-            while total_indexed < max_items:
+            while total_indexed < max_items and q_indexed < q_cap:
                 params = {
                     "tracker_id": self.top4running.tracker_id,
                     "q": q,
@@ -735,6 +810,9 @@ class CategoryCrawler:
                     orig_price = self.top4running.parse_price(attrs.get("price_old_amount"))
                     img_url = attrs.get("image_link")
                     product_url = urllib.parse.urljoin(self.top4running.base_url, raw_url)
+                    if product_url in seen_urls:
+                        continue
+                    seen_urls.add(product_url)
                     pid = str(h.get("id") or attrs.get("id") or "")
                     raw_sizes = attrs.get("sizes_eu") or attrs.get("sizes_default") or attrs.get("Size") or []
                     gender = self.normalizer.extract_gender(full_title, product_url)
@@ -769,11 +847,12 @@ class CategoryCrawler:
                     })
 
                     total_indexed += 1
+                    q_indexed += 1
                     hits_found += 1
                     if len(batch) >= self.BATCH_SIZE:
                         self._flush_batch(batch)
 
-                    if total_indexed >= max_items:
+                    if total_indexed >= max_items or q_indexed >= q_cap:
                         break
 
                 if hits_found == 0:
@@ -781,9 +860,6 @@ class CategoryCrawler:
 
                 page += 1
                 time.sleep(0.1)
-
-            if total_indexed >= max_items:
-                break
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -796,6 +872,7 @@ class CategoryCrawler:
         start_time = time.time()
         logger.info(f"[Running Warehouse] Starting catalog crawl (target: {max_items} items)...")
         total_indexed = 0
+        seen_urls = set()
         batch: List[Dict[str, Any]] = []
         cat_urls = [
             "https://www.runningwarehouse.eu/catpage-RWMRSSALE-IT.html",
@@ -811,7 +888,11 @@ class CategoryCrawler:
             "https://www.runningwarehouse.eu/catpage-RWACCNUTR-IT.html",
         ]
 
-        for cat_url in cat_urls:
+        for cat_idx, cat_url in enumerate(cat_urls):
+            if total_indexed >= max_items:
+                break
+            cat_cap = self._bucket_cap(total_indexed, max_items, len(cat_urls) - cat_idx)
+            cat_indexed = 0
             html = self.runningwarehouse._fetch_html(cat_url)
             if not html:
                 continue
@@ -836,6 +917,9 @@ class CategoryCrawler:
 
                     raw_href = link_el["href"]
                     product_url = urllib.parse.urljoin(self.runningwarehouse.base_url, raw_href)
+                    if product_url in seen_urls:
+                        continue
+                    seen_urls.add(product_url)
 
                     # Prices
                     price = self.runningwarehouse.parse_price(cell.get("data-gtm_impression_price"))
@@ -880,8 +964,11 @@ class CategoryCrawler:
                             if u not in gallery_urls:
                                 gallery_urls.append(u)
 
-                    time.sleep(0.3)
-                    sizes = self.runningwarehouse.fetch_sizes(product_url, title=title)
+                    if self.fast_mode:
+                        sizes = []
+                    else:
+                        time.sleep(0.3)
+                        sizes = self.runningwarehouse.fetch_sizes(product_url, title=title)
 
                     offer = Offer(
                         store_id=self.runningwarehouse.store_id,
@@ -914,16 +1001,14 @@ class CategoryCrawler:
                     })
 
                     total_indexed += 1
+                    cat_indexed += 1
                     if len(batch) >= self.BATCH_SIZE:
                         self._flush_batch(batch)
 
-                    if total_indexed >= max_items:
+                    if total_indexed >= max_items or cat_indexed >= cat_cap:
                         break
                 except Exception:
                     continue
-
-            if total_indexed >= max_items:
-                break
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -936,6 +1021,7 @@ class CategoryCrawler:
         start_time = time.time()
         logger.info(f"[Deporvillage] Starting catalog crawl (target: {max_items} items)...")
         total_indexed = 0
+        seen_urls = set()
         batch: List[Dict[str, Any]] = []
 
         url = f"https://{self.deporvillage.app_id}-dsn.algolia.net/1/indexes/{self.deporvillage.index_name}/query"
@@ -953,9 +1039,13 @@ class CategoryCrawler:
             "calcio", "tennis", "basket", "sci", "scarponi sci", "nuoto", "enervit", "maurten"
         ]
 
-        for q in queries:
+        for q_idx, q in enumerate(queries):
+            if total_indexed >= max_items:
+                break
+            q_cap = self._bucket_cap(total_indexed, max_items, len(queries) - q_idx)
+            q_indexed = 0
             page = 0
-            while total_indexed < max_items:
+            while total_indexed < max_items and q_indexed < q_cap:
                 payload = {
                     "query": q,
                     "hitsPerPage": 100,
@@ -980,6 +1070,7 @@ class CategoryCrawler:
                 if not hits:
                     break
 
+                added_in_page = 0
                 for h in hits:
                     title = h.get("title") or h.get("name")
                     url_str = h.get("url")
@@ -993,8 +1084,9 @@ class CategoryCrawler:
                         pvp = None
 
                     price = self.deporvillage.parse_price(raw_price)
-                    if not title or not price or not url_str:
+                    if not title or not price or not url_str or url_str in seen_urls:
                         continue
+                    seen_urls.add(url_str)
 
                     # Brand
                     brand_info = h.get("brand")
@@ -1060,17 +1152,19 @@ class CategoryCrawler:
                     })
 
                     total_indexed += 1
+                    q_indexed += 1
+                    added_in_page += 1
                     if len(batch) >= self.BATCH_SIZE:
                         self._flush_batch(batch)
 
-                    if total_indexed >= max_items:
+                    if total_indexed >= max_items or q_indexed >= q_cap:
                         break
+
+                if added_in_page == 0:
+                    break
 
                 page += 1
                 time.sleep(0.1)
-
-            if total_indexed >= max_items:
-                break
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -1083,6 +1177,7 @@ class CategoryCrawler:
         start_time = time.time()
         logger.info(f"[Alltricks] Starting catalog crawl (target: {max_items} items)...")
         total_indexed = 0
+        seen_urls = set()
         batch: List[Dict[str, Any]] = []
         queries = [
             "running", "scarpe", "trail running", "trekking", "outdoor", "giacca gore-tex",
@@ -1090,9 +1185,13 @@ class CategoryCrawler:
             "maglia termica", "ciclismo", "fitness"
         ]
 
-        for q in queries:
+        for q_idx, q in enumerate(queries):
+            if total_indexed >= max_items:
+                break
+            q_cap = self._bucket_cap(total_indexed, max_items, len(queries) - q_idx)
+            q_indexed = 0
             page = 1
-            while total_indexed < max_items:
+            while total_indexed < max_items and q_indexed < q_cap:
                 quoted = urllib.parse.quote(q)
                 url = f"{self.alltricks.api_base}/{quoted}?key={self.alltricks.api_key}&num_results_per_page=30&page={page}"
                 data = self.alltricks._fetch_json(url)
@@ -1103,6 +1202,7 @@ class CategoryCrawler:
                 if not results:
                     break
 
+                added_in_page = 0
                 for item in results:
                     title = item.get("value")
                     d = item.get("data") or {}
@@ -1111,8 +1211,9 @@ class CategoryCrawler:
                     raw_price = d.get("sale_price") or d.get("price")
                     price = self.alltricks.parse_price(raw_price)
 
-                    if not title or not price or not raw_url:
+                    if not title or not price or not raw_url or raw_url in seen_urls:
                         continue
+                    seen_urls.add(raw_url)
 
                     brand = d.get("brand")
                     if not brand or not isinstance(brand, str):
@@ -1125,8 +1226,11 @@ class CategoryCrawler:
 
                     img_url = d.get("image_url")
                     pid = str(d.get("id") or item.get("variation_id") or "")
-                    time.sleep(0.12)
-                    pdp = self.alltricks.fetch_pdp_details(raw_url, title=full_title)
+                    if self.fast_mode:
+                        pdp = {}
+                    else:
+                        time.sleep(0.12)
+                        pdp = self.alltricks.fetch_pdp_details(raw_url, title=full_title)
                     gallery = pdp.get("gallery_images") or ([img_url] if img_url else [])
                     if img_url and img_url not in gallery:
                         gallery.insert(0, img_url)
@@ -1162,17 +1266,19 @@ class CategoryCrawler:
                     })
 
                     total_indexed += 1
+                    q_indexed += 1
+                    added_in_page += 1
                     if len(batch) >= self.BATCH_SIZE:
                         self._flush_batch(batch)
 
-                    if total_indexed >= max_items:
+                    if total_indexed >= max_items or q_indexed >= q_cap:
                         break
+
+                if added_in_page == 0:
+                    break
 
                 page += 1
                 time.sleep(0.1)
-
-            if total_indexed >= max_items:
-                break
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -1185,6 +1291,7 @@ class CategoryCrawler:
         start_time = time.time()
         logger.info(f"[Decathlon] Starting catalog crawl (target: {max_items} items)...")
         total_indexed = 0
+        seen_urls = set()
         batch: List[Dict[str, Any]] = []
 
         # Category pages + search terms for maximum catalog coverage
@@ -1206,9 +1313,11 @@ class CategoryCrawler:
             "https://www.decathlon.it/search?Ntt=gel+energetici+running",
         ]
 
-        for cat_url in cat_urls:
+        for cat_idx, cat_url in enumerate(cat_urls):
             if total_indexed >= max_items:
                 break
+            cat_cap = self._bucket_cap(total_indexed, max_items, len(cat_urls) - cat_idx)
+            cat_indexed = 0
             html = self.decathlon._fetch_html(cat_url)
             if not html:
                 continue
@@ -1235,6 +1344,9 @@ class CategoryCrawler:
                         continue
                     raw_href = link_el["href"]
                     product_url = urllib.parse.urljoin(self.decathlon.base_url, raw_href)
+                    if product_url in seen_urls:
+                        continue
+                    seen_urls.add(product_url)
                     clean_rel = raw_href.split("?")[0]
                     raw_sizes = raw_url_to_sizes.get(clean_rel) or raw_url_to_sizes.get(raw_href) or []
                     gender = self.normalizer.extract_gender(title, product_url)
@@ -1303,10 +1415,11 @@ class CategoryCrawler:
                     })
 
                     total_indexed += 1
+                    cat_indexed += 1
                     if len(batch) >= self.BATCH_SIZE:
                         self._flush_batch(batch)
 
-                    if total_indexed >= max_items:
+                    if total_indexed >= max_items or cat_indexed >= cat_cap:
                         break
                 except Exception:
                     continue
@@ -1448,20 +1561,22 @@ class CategoryCrawler:
         total_indexed = 0
         seen_urls = set()
 
-        for cat_url, default_cat, default_gender in base_cat_urls:
+        for cat_idx, (cat_url, default_cat, default_gender) in enumerate(base_cat_urls):
             if total_indexed >= max_items:
                 break
+            cat_cap = self._bucket_cap(total_indexed, max_items, len(base_cat_urls) - cat_idx)
+            cat_indexed = 0
             try:
                 html = self.nike._fetch_html(cat_url)
                 if not html:
                     continue
 
-                offers = self.nike._parse_wall_products(html, limit=max_items - total_indexed)
+                offers = self.nike._parse_wall_products(html, limit=min(max_items - total_indexed, cat_cap))
                 for offer in offers:
                     if offer.url in seen_urls:
                         continue
                     seen_urls.add(offer.url)
-                    if not offer.available_sizes:
+                    if not offer.available_sizes and not self.fast_mode:
                         offer.available_sizes = self.nike.fetch_sizes(offer.url)
 
                     cluster_key = self.normalizer.extract_cluster_key(offer)
@@ -1479,11 +1594,12 @@ class CategoryCrawler:
                         "offer": offer
                     })
                     total_indexed += 1
+                    cat_indexed += 1
 
                     if len(batch) >= self.BATCH_SIZE:
                         self._flush_batch(batch)
 
-                    if total_indexed >= max_items:
+                    if total_indexed >= max_items or cat_indexed >= cat_cap:
                         break
             except Exception as e:
                 logger.error(f"[Nike] Error crawling category {cat_url}: {e}")
@@ -1499,6 +1615,7 @@ class CategoryCrawler:
         start_time = time.time()
         logger.info(f"[Adidas] Starting catalog crawl (target: {max_items} items)...")
         total_indexed = 0
+        seen_urls = set()
         batch: List[Dict[str, Any]] = []
 
         categories = [
@@ -1511,9 +1628,13 @@ class CategoryCrawler:
             ("abbigliamento-running", "apparel", "Unisex"),
         ]
 
-        for query_tag, fallback_cat, default_gender in categories:
+        for cat_idx, (query_tag, fallback_cat, default_gender) in enumerate(categories):
+            if total_indexed >= max_items:
+                break
+            cat_cap = self._bucket_cap(total_indexed, max_items, len(categories) - cat_idx)
+            cat_indexed = 0
             start_idx = 0
-            while total_indexed < max_items:
+            while total_indexed < max_items and cat_indexed < cat_cap:
                 params = {
                     "sitePath": "it",
                     "query": query_tag,
@@ -1550,6 +1671,9 @@ class CategoryCrawler:
                         if not link:
                             continue
                         url = urllib.parse.urljoin(self.adidas.base_url, link)
+                        if url in seen_urls:
+                            continue
+                        seen_urls.add(url)
 
                         gallery = self.adidas.extract_gallery_from_item(p, limit=8)
                         img_url = gallery[0] if gallery else None
@@ -1592,10 +1716,11 @@ class CategoryCrawler:
                         })
 
                         total_indexed += 1
+                        cat_indexed += 1
                         if len(batch) >= self.BATCH_SIZE:
                             self._flush_batch(batch)
 
-                        if total_indexed >= max_items:
+                        if total_indexed >= max_items or cat_indexed >= cat_cap:
                             break
                     except Exception as e:
                         logger.debug(f"[Adidas] Offer parse error: {e}")
@@ -1606,9 +1731,6 @@ class CategoryCrawler:
                 if total_count is not None and start_idx >= int(total_count):
                     break
                 time.sleep(0.15)
-
-            if total_indexed >= max_items:
-                break
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -1685,12 +1807,12 @@ class CategoryCrawler:
             ),
         ]
 
-        per_cat_cap = max(25, max_items // 6)
         page_size = 48
 
-        for location, fallback_cat, default_gender in categories:
+        for cat_idx, (location, fallback_cat, default_gender) in enumerate(categories):
             if total_indexed >= max_items:
                 break
+            per_cat_cap = self._bucket_cap(total_indexed, max_items, len(categories) - cat_idx)
             start_idx = 0
             cat_indexed = 0
 
@@ -1859,12 +1981,19 @@ class CategoryCrawler:
             "ciclismo", "rullo", "oakley", "enervit"
         ]
         total_indexed = 0
+        seen_urls = set()
         batch: List[Dict[str, Any]] = []
 
-        for q in queries:
+        for q_idx, q in enumerate(queries):
+            if total_indexed >= max_items:
+                break
+            q_cap = self._bucket_cap(total_indexed, max_items, len(queries) - q_idx)
             try:
-                offers = self.tradeinn.search(q, limit=min(max_items - total_indexed, 40))
+                offers = self.tradeinn.search(q, limit=min(max_items - total_indexed, q_cap, 60))
                 for offer in offers:
+                    if not offer.url or offer.url in seen_urls:
+                        continue
+                    seen_urls.add(offer.url)
                     brand = self.normalizer.extract_brand(offer.title, offer.brand, url=offer.url)
                     cleaned_title, _ = self.normalizer.clean_title(offer.title, brand)
                     category = self._detect_category(offer.title, url=offer.url)
@@ -1888,8 +2017,6 @@ class CategoryCrawler:
                         break
             except Exception as e:
                 logger.debug(f"[Tradeinn] Crawl query {q} error: {e}")
-            if total_indexed >= max_items:
-                break
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -1907,12 +2034,19 @@ class CategoryCrawler:
             "nuoto", "ciclismo", "trekking", "salewa", "asics", "hoka"
         ]
         total_indexed = 0
+        seen_urls = set()
         batch: List[Dict[str, Any]] = []
 
-        for q in queries:
+        for q_idx, q in enumerate(queries):
+            if total_indexed >= max_items:
+                break
+            q_cap = self._bucket_cap(total_indexed, max_items, len(queries) - q_idx)
             try:
-                offers = self.df_sport.search(q, limit=min(max_items - total_indexed, 40))
+                offers = self.df_sport.search(q, limit=min(max_items - total_indexed, q_cap, 60))
                 for offer in offers:
+                    if not offer.url or offer.url in seen_urls:
+                        continue
+                    seen_urls.add(offer.url)
                     brand = self.normalizer.extract_brand(offer.title, offer.brand, url=offer.url)
                     cleaned_title, _ = self.normalizer.clean_title(offer.title, brand)
                     category = self._detect_category(offer.title, url=offer.url)
@@ -1936,8 +2070,6 @@ class CategoryCrawler:
                         break
             except Exception as e:
                 logger.debug(f"[DFSport] Crawl query {q} error: {e}")
-            if total_indexed >= max_items:
-                break
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -1957,9 +2089,12 @@ class CategoryCrawler:
         seen_urls = set()
         batch: List[Dict[str, Any]] = []
 
-        for q in queries:
+        for q_idx, q in enumerate(queries):
+            if total_indexed >= max_items:
+                break
+            q_cap = self._bucket_cap(total_indexed, max_items, len(queries) - q_idx)
             try:
-                offers = self.sportler.search(q, limit=min(max_items - total_indexed, 40))
+                offers = self.sportler.search(q, limit=min(max_items - total_indexed, q_cap, 40))
                 for offer in offers:
                     if offer.url in seen_urls:
                         continue
@@ -1987,8 +2122,6 @@ class CategoryCrawler:
                         break
             except Exception as e:
                 logger.debug(f"[Sportler] Crawl query {q} error: {e}")
-            if total_indexed >= max_items:
-                break
 
         self._flush_batch(batch)
         duration = time.time() - start_time
@@ -2036,21 +2169,22 @@ class CategoryCrawler:
                 if len(batch) >= self.BATCH_SIZE:
                     self._flush_batch(batch)
 
-        per_collection_cap = max(25, min(60, max_items // max(len(collections), 1) + 10))
-        for col in collections:
+        for col_idx, col in enumerate(collections):
             if total_indexed >= max_items:
                 break
+            col_cap = min(250, self._bucket_cap(total_indexed, max_items, len(collections) - col_idx))
             try:
-                offers = scraper.fetch_collection_offers(col, limit=per_collection_cap)
+                offers = scraper.fetch_collection_offers(col, limit=col_cap)
                 _index_offers(offers)
             except Exception as e:
                 logger.debug(f"[{scraper.store_name}] Collection '{col}' crawl error: {e}")
 
-        for q in queries:
+        for q_idx, q in enumerate(queries):
             if total_indexed >= max_items:
                 break
+            q_cap = min(40, self._bucket_cap(total_indexed, max_items, len(queries) - q_idx))
             try:
-                offers = scraper.search(q, limit=min(max_items - total_indexed, 30))
+                offers = scraper.search(q, limit=min(max_items - total_indexed, q_cap))
                 _index_offers(offers)
             except Exception as e:
                 logger.debug(f"[{scraper.store_name}] Query '{q}' crawl error: {e}")
@@ -2079,7 +2213,13 @@ class CategoryCrawler:
     def crawl_bshopzone(self, max_items: int = 500) -> int:
         return self._crawl_shopify_store(self.bshopzone, max_items=max_items)
 
-    def crawl_store(self, store_id: str, max_items: int = 500, session_id: Optional[str] = None) -> int:
+    def crawl_store(
+        self,
+        store_id: str,
+        max_items: int = 500,
+        session_id: Optional[str] = None,
+        fast_mode: Optional[bool] = None,
+    ) -> int:
         """Crawl a specific store by its ID."""
         crawlers = {
             "cisalfa": self.crawl_cisalfa,
@@ -2108,21 +2248,29 @@ class CategoryCrawler:
         crawler_fn = crawlers.get(store_id.lower())
         if not crawler_fn:
             raise ValueError(f"Unknown store_id '{store_id}'. Supported: {list(crawlers.keys())}")
+        prev_fast = self.fast_mode
+        if fast_mode is not None:
+            self.fast_mode = fast_mode
         self.current_session_id = session_id
         try:
             return crawler_fn(max_items=max_items)
         finally:
             self.current_session_id = None
+            self.fast_mode = prev_fast
 
     def run_full_sync(
         self,
         limit_per_store: int = 500,
         stores: Optional[List[str]] = None,
-        session_id: Optional[str] = None
+        session_id: Optional[str] = None,
+        fast_mode: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Run crawling across selected or all partner stores and populate the database."""
         start_time = time.time()
         counts: Dict[str, int] = {}
+        prev_fast = self.fast_mode
+        if fast_mode is not None:
+            self.fast_mode = fast_mode
         self.current_session_id = session_id
 
         all_stores = [
@@ -2192,6 +2340,7 @@ class CategoryCrawler:
                             logger.error(f"Store crawl worker error: {e}")
         finally:
             self.current_session_id = None
+            self.fast_mode = prev_fast
 
         elapsed = round(time.time() - start_time, 2)
         stats = self.db.get_stats()

@@ -134,6 +134,7 @@ def verify_and_purge_offers(
     max_items: int = 1500,
     execute: bool = False,
     store_id: Optional[str] = None,
+    touch_live: bool = False,
 ) -> Dict[str, int]:
     sb = SupabaseClient()
     logger.info("=" * 60)
@@ -153,7 +154,7 @@ def verify_and_purge_offers(
         limit = min(batch_size, max_items - total_audited)
         endpoint = (
             f"store_offers?select=id,product_id,store_id,raw_title,product_url,available_sizes"
-            f"{store_filter}&order=last_checked_at.asc.nullsfirst,id.asc&limit={limit}&offset={offset}"
+            f"{store_filter}&in_stock=neq.false&order=last_checked_at.asc.nullsfirst,id.asc&limit={limit}&offset={offset}"
         )
         res = sb._request(endpoint)
         offers = res.get("data") or []
@@ -167,15 +168,30 @@ def verify_and_purge_offers(
         to_delete = [r for r in audit_results if r["action"] == "delete"]
         to_mark_oos = [r for r in audit_results if r["action"] == "mark_out_of_stock"]
         kept = [r for r in audit_results if r["action"] == "keep"]
+        verified_live_ids = [str(r["id"]) for r in kept if r.get("status") == 200 and r.get("id")]
 
         for d in to_delete:
             logger.info(f"  [DELETE] Offer {d['id']} | Reason: {d['reason']} | URL: {d['url']}")
             if execute:
                 q_id = urllib.parse.quote(str(d["id"]), safe="")
-                sb._request(f"store_offers?id=eq.{q_id}", method="DELETE")
-                total_deleted += 1
-                if d.get("product_id"):
-                    candidate_orphan_pids.append(str(d["product_id"]))
+                del_res = sb._request(f"store_offers?id=eq.{q_id}", method="DELETE")
+                if del_res.get("status") in (200, 204):
+                    total_deleted += 1
+                    if d.get("product_id"):
+                        candidate_orphan_pids.append(str(d["product_id"]))
+                else:
+                    # Graceful RLS fallback (e.g. anon key without DELETE privilege): hide offer via in_stock=False
+                    patch_res = sb._request(
+                        f"store_offers?id=eq.{q_id}",
+                        method="PATCH",
+                        data={
+                            "in_stock": False,
+                            "available_sizes": [],
+                            "last_checked_at": datetime.now(timezone.utc).isoformat(),
+                        },
+                    )
+                    if patch_res.get("status") in (200, 204):
+                        total_marked_oos += 1
 
         for o in to_mark_oos:
             logger.info(f"  [OUT_OF_STOCK] Offer {o['id']} | URL: {o['url']}")
@@ -188,9 +204,25 @@ def verify_and_purge_offers(
                 )
                 total_marked_oos += 1
 
+        # Optionally advance last_checked_at on verified HTTP 200 offers so the audit queue rotates across the whole catalog
+        touched_live = 0
+        if execute and touch_live and verified_live_ids:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            for idx in range(0, len(verified_live_ids), 25):
+                chunk = verified_live_ids[idx:idx + 25]
+                id_list = ",".join(f'"{oid}"' for oid in chunk)
+                q_in = urllib.parse.quote(f"({id_list})", safe="")
+                touch_res = sb._request(
+                    f"store_offers?id=in.{q_in}",
+                    method="PATCH",
+                    data={"last_checked_at": now_iso},
+                )
+                if touch_res.get("status") in (200, 204):
+                    touched_live += len(chunk)
+
         total_audited += len(offers)
-        # Deleted rows leave and marked OOS rows move to end of asc queue; only kept rows remain at this prefix
-        offset += len(kept) if execute else len(offers)
+        # Deleted, OOS, and touched live rows move out of the prefix; only untouched kept rows remain
+        offset += (len(kept) - touched_live) if execute else len(offers)
 
         if len(offers) < limit:
             break

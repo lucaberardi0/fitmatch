@@ -1,0 +1,178 @@
+name: FitMatch Full Catalog Matrix Sync
+
+on:
+  schedule:
+    # Nightly full multi-store catalog sync at 02:30 UTC directly on GitHub Actions runners
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+    inputs:
+      stores:
+        description: "Stores to sync: 'all' or comma-separated IDs (e.g. cisalfa,puma,deporvillage)"
+        required: false
+        default: "all"
+        type: string
+      limit_per_store:
+        description: "Target products to crawl per store (balanced across all categories)"
+        required: false
+        default: "800"
+        type: string
+      enrich_limit:
+        description: "Missing-size offers to enrich per store"
+        required: false
+        default: "60"
+        type: string
+      gallery_limit:
+        description: "Multi-angle gallery backfill offers per store"
+        required: false
+        default: "20"
+        type: string
+      verify_limit:
+        description: "Stalest active offers to audit for 404/OOS per store"
+        required: false
+        default: "50"
+        type: string
+      run_recluster:
+        description: "Run safe in-place multi-store entity re-clustering after crawl"
+        required: false
+        default: true
+        type: boolean
+      embed_limit:
+        description: "Max new active products to generate vector embeddings for (0 to skip)"
+        required: false
+        default: "500"
+        type: string
+
+concurrency:
+  group: fitmatch-catalog-matrix
+  cancel-in-progress: false
+
+jobs:
+  init:
+    name: Initialize Sync Session & Store Matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      session_id: ${{ steps.init.outputs.session_id }}
+      stores_json: ${{ steps.init.outputs.stores_json }}
+      db_size_mb: ${{ steps.init.outputs.db_size_mb }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Open Sync Session & Resolve Matrix
+        id: init
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TARGET_STORES: ${{ inputs.stores || 'all' }}
+          TARGET_LIMIT: ${{ inputs.limit_per_store || '800' }}
+        run: |
+          python3 scripts/matrix_orchestrator.py init \
+            --session-type discovery \
+            --trigger-source github_actions_matrix \
+            --stores "$TARGET_STORES" \
+            --limit "$TARGET_LIMIT"
+
+  sync-store:
+    name: Sync ${{ matrix.store }}
+    needs: init
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        store: ${{ fromJson(needs.init.outputs.stores_json) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Crawl, Enrich & Verify Store Catalog
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SCRAPER_PROXY_URL: ${{ secrets.SCRAPER_PROXY_URL }}
+          SCRAPER_PROXY_STORES: ${{ secrets.SCRAPER_PROXY_STORES }}
+          SCRAPER_PROXY_NENCINI: ${{ secrets.SCRAPER_PROXY_NENCINI }}
+          SCRAPER_PROXY_SPORTLER: ${{ secrets.SCRAPER_PROXY_SPORTLER }}
+          TARGET_LIMIT: ${{ inputs.limit_per_store || '800' }}
+          ENRICH_LIMIT: ${{ inputs.enrich_limit || '60' }}
+          GALLERY_LIMIT: ${{ inputs.gallery_limit || '20' }}
+          VERIFY_LIMIT: ${{ inputs.verify_limit || '50' }}
+        run: |
+          python3 scripts/matrix_sync_store.py \
+            --store "${{ matrix.store }}" \
+            --limit "$TARGET_LIMIT" \
+            --fast \
+            --enrich-limit "$ENRICH_LIMIT" \
+            --gallery-limit "$GALLERY_LIMIT" \
+            --verify-limit "$VERIFY_LIMIT" \
+            --workers 6 \
+            --session-id "${{ needs.init.outputs.session_id }}"
+
+  post-process:
+    name: Recluster, Embeddings & PriceDropWatcher
+    needs: [init, sync-store]
+    if: ${{ always() && needs.init.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Post-Processing & Close Session
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          APNS_KEY_ID: ${{ secrets.APNS_KEY_ID }}
+          APNS_TEAM_ID: ${{ secrets.APNS_TEAM_ID }}
+          APNS_BUNDLE_ID: ${{ secrets.APNS_BUNDLE_ID }}
+          APNS_USE_SANDBOX: ${{ secrets.APNS_USE_SANDBOX }}
+          APNS_KEY_P8: ${{ secrets.APNS_KEY_P8 }}
+          RUN_RECLUSTER: ${{ github.event_name == 'workflow_dispatch' && !inputs.run_recluster && 'false' || 'true' }}
+          EMBED_LIMIT: ${{ inputs.embed_limit || '500' }}
+        run: |
+          RECLUSTER_FLAG="--recluster"
+          if [ "$RUN_RECLUSTER" = "false" ]; then
+            RECLUSTER_FLAG="--no-recluster"
+          fi
+          python3 scripts/matrix_orchestrator.py post-process \
+            --session-id "${{ needs.init.outputs.session_id }}" \
+            $RECLUSTER_FLAG \
+            --embed-limit "$EMBED_LIMIT" \
+            --embed-batch-size 50 \
+            --watch-drops

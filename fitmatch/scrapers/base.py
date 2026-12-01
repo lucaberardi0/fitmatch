@@ -1,5 +1,7 @@
+import os
 import re
 import json
+import time
 import urllib.parse
 import logging
 from abc import ABC, abstractmethod
@@ -9,6 +11,8 @@ from fitmatch.models import Offer, clean_image_url, normalize_sizes, is_female_c
 from fitmatch.matcher.normalizer import ProductNormalizer
 
 logger = logging.getLogger("fitmatch.scraper")
+
+_RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
 
 
 class BaseScraper(ABC):
@@ -29,6 +33,9 @@ class BaseScraper(ABC):
     def __init__(self, timeout: int = 12):
         self.timeout = timeout
         self.session = requests.Session()
+        self.proxy_url = self._resolve_proxy_url()
+        if self.proxy_url:
+            self.session.proxies = {"http": self.proxy_url, "https": self.proxy_url}
         self.headers = {
             "Accept-Language": "it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7",
             "User-Agent": (
@@ -37,6 +44,33 @@ class BaseScraper(ABC):
                 "Chrome/124.0.0.0 Safari/537.36"
             )
         }
+
+    def _resolve_proxy_url(self) -> Optional[str]:
+        """Resolve optional proxy URL for WAF-protected stores via env vars without logging credentials.
+
+        Precedence:
+        1. SCRAPER_PROXY_<STORE_ID> (e.g. SCRAPER_PROXY_NENCINI, SCRAPER_PROXY_SPORTLER)
+        2. SCRAPER_PROXY_URL when store_id matches SCRAPER_PROXY_STORES (comma-separated or '*';
+           defaults to 'nencini,sportler' when SCRAPER_PROXY_URL is set without SCRAPER_PROXY_STORES).
+        """
+        sid = getattr(self, "store_id", "") or ""
+        norm_sid = re.sub(r"[^a-z0-9]+", "_", sid.lower()).strip("_")
+        if norm_sid:
+            per_store = os.getenv(f"SCRAPER_PROXY_{norm_sid.upper()}", "").strip()
+            if per_store:
+                return per_store
+
+        global_proxy = os.getenv("SCRAPER_PROXY_URL", "").strip()
+        if not global_proxy:
+            return None
+
+        raw_stores = os.getenv("SCRAPER_PROXY_STORES", "nencini,sportler").strip().lower()
+        if raw_stores in ("*", "all"):
+            return global_proxy
+        allowed = {s.strip() for s in raw_stores.split(",") if s.strip()}
+        if sid.lower().strip() in allowed or norm_sid in allowed:
+            return global_proxy
+        return None
 
     @abstractmethod
     def search(self, query: str, limit: int = 10) -> List[Offer]:
@@ -120,41 +154,59 @@ class BaseScraper(ABC):
                                 collected.append(str(item["url"]))
         return cls.normalize_gallery_urls(collected, base_url=base_url, limit=limit)
 
-    def _fetch_html(self, url: str, params: Optional[Dict[str, Any]] = None) -> Optional[str]:
-        """Fetch HTML content with Chrome impersonation."""
-        try:
-            resp = self.session.get(
-                url,
-                params=params,
-                headers=self.headers,
-                impersonate="chrome",
-                timeout=self.timeout
-            )
-            if resp.status_code == 200:
-                return resp.text
-            logger.warning(f"[{self.store_name}] HTTP {resp.status_code} for URL: {resp.url}")
-            return None
-        except Exception as e:
-            logger.error(f"[{self.store_name}] Request error on {url}: {e}")
-            return None
+    def _fetch_html(self, url: str, params: Optional[Dict[str, Any]] = None, retries: int = 1) -> Optional[str]:
+        """Fetch HTML content with Chrome impersonation and bounded retry on transient errors."""
+        attempts = max(1, retries + 1)
+        for attempt in range(attempts):
+            try:
+                resp = self.session.get(
+                    url,
+                    params=params,
+                    headers=self.headers,
+                    impersonate="chrome",
+                    timeout=self.timeout
+                )
+                if resp.status_code == 200:
+                    return resp.text
+                if resp.status_code in _RETRYABLE_STATUS_CODES and attempt + 1 < attempts:
+                    time.sleep(0.8 * (attempt + 1))
+                    continue
+                logger.warning(f"[{self.store_name}] HTTP {resp.status_code} for URL: {resp.url}")
+                return None
+            except Exception as e:
+                if attempt + 1 < attempts:
+                    time.sleep(0.8 * (attempt + 1))
+                    continue
+                logger.error(f"[{self.store_name}] Request error on {url}: {e}")
+                return None
+        return None
 
-    def _fetch_json(self, url: str, params: Optional[Dict[str, Any]] = None) -> Optional[Any]:
-        """Fetch JSON payload with Chrome impersonation."""
-        try:
-            resp = self.session.get(
-                url,
-                params=params,
-                headers=self.headers,
-                impersonate="chrome",
-                timeout=self.timeout
-            )
-            if resp.status_code == 200:
-                return resp.json()
-            logger.warning(f"[{self.store_name}] HTTP {resp.status_code} on JSON API: {resp.url}")
-            return None
-        except Exception as e:
-            logger.error(f"[{self.store_name}] JSON Request error on {url}: {e}")
-            return None
+    def _fetch_json(self, url: str, params: Optional[Dict[str, Any]] = None, retries: int = 1) -> Optional[Any]:
+        """Fetch JSON payload with Chrome impersonation and bounded retry on transient errors."""
+        attempts = max(1, retries + 1)
+        for attempt in range(attempts):
+            try:
+                resp = self.session.get(
+                    url,
+                    params=params,
+                    headers=self.headers,
+                    impersonate="chrome",
+                    timeout=self.timeout
+                )
+                if resp.status_code == 200:
+                    return resp.json()
+                if resp.status_code in _RETRYABLE_STATUS_CODES and attempt + 1 < attempts:
+                    time.sleep(0.8 * (attempt + 1))
+                    continue
+                logger.warning(f"[{self.store_name}] HTTP {resp.status_code} on JSON API: {resp.url}")
+                return None
+            except Exception as e:
+                if attempt + 1 < attempts:
+                    time.sleep(0.8 * (attempt + 1))
+                    continue
+                logger.error(f"[{self.store_name}] JSON Request error on {url}: {e}")
+                return None
+        return None
 
     @staticmethod
     def parse_price(val: Any) -> Optional[float]:

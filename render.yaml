@@ -13,3 +13,7 @@ services:
         sync: false
       - key: OPENROUTER_API_KEY
         sync: false
+      - key: FITMATCH_ENABLE_SCHEDULER
+        value: "false"
+      - key: FITMATCH_STARTUP_EMBEDDING_LIMIT
+        value: "0"

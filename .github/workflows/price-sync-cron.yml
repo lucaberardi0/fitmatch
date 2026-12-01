@@ -2,68 +2,89 @@ name: FitMatch Scheduled Price Sync
 
 on:
   schedule:
-    # Runs 3 times/day (04:15, 12:15, 20:15 UTC) to keep Render free-tier hours low
-    - cron: "15 4,12,20 * * *"
+    # Runs every 4 hours directly on GitHub Actions (no Render dependency or free-tier sleep issues)
+    - cron: "15 */4 * * *"
   workflow_dispatch:
     inputs:
-      action:
-        description: "Task to trigger: 'refresh' (price check), 'discovery' (new catalog crawl), or 'enrich' (sizes & galleries)"
-        required: true
-        default: "refresh"
-        type: choice
-        options:
-          - refresh
-          - discovery
-          - enrich
+      limit:
+        description: "Number of prioritized products (wishlist, home, deals, oldest) to refresh"
+        required: false
+        default: "120"
+        type: string
+      workers:
+        description: "Concurrent product refresh workers"
+        required: false
+        default: "6"
+        type: string
+      stale_hours:
+        description: "Consider offers stale after N hours"
+        required: false
+        default: "18"
+        type: string
+      verify_limit:
+        description: "Stalest active offers to audit for 404/OOS"
+        required: false
+        default: "80"
+        type: string
+      priority_deals:
+        description: "Prioritize wishlist, home showcases, and top deals before oldest catalog"
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: fitmatch-price-refresh
+  cancel-in-progress: false
 
 jobs:
   price-sync:
-    name: Sync Store Prices & Keep Cloud Warm
+    name: Refresh Priority Prices & Detect Drops
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
 
     steps:
-      - name: Ping Health Endpoint (Wake Up Render if sleeping)
-        run: |
-          echo "Pinging FitMatch Cloud Backend..."
-          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --retry 5 --retry-delay 10 --max-time 60 https://fitmatch-backend-klhv.onrender.com/health)
-          echo "Backend Health HTTP Status: $HTTP_STATUS"
-          if [ "$HTTP_STATUS" -ne 200 ]; then
-            echo "::error ::Health check failed with status $HTTP_STATUS"
-            exit 1
-          fi
+      - uses: actions/checkout@v4
 
-      - name: Trigger Autonomous Scraping Engine
-        run: |
-          ACTION="${{ github.event.inputs.action }}"
-          CURRENT_HOUR=$(date -u +"%H")
-          
-          # Run discovery at 04:15 UTC (nightly) or when manually requested
-          if [ "$ACTION" = "discovery" ] || { [ -z "$ACTION" ] && [ "$CURRENT_HOUR" = "04" ]; }; then
-            echo "Triggering full catalog discovery (limit 40 per store)..."
-            RESPONSE=$(curl -s -X POST "https://fitmatch-backend-klhv.onrender.com/api/scheduler/run-discovery?limit_per_store=40" --max-time 30)
-          elif [ "$ACTION" = "enrich" ]; then
-            echo "Triggering size & gallery enrichment (limit 40 per store)..."
-            RESPONSE=$(curl -s -X POST "https://fitmatch-backend-klhv.onrender.com/api/scheduler/run-enrichment?limit_per_store=40" --max-time 30)
-          else
-            echo "Triggering background price refresh for 50 priority products..."
-            RESPONSE=$(curl -s -X POST "https://fitmatch-backend-klhv.onrender.com/api/scheduler/run-refresh?limit=50" --max-time 30)
-          fi
-          echo "Trigger Response: $RESPONSE"
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
 
-      - name: Wait for Background Scraping to Complete & Validate Telemetry
+      - name: Install dependencies
         run: |
-          echo "Polling scheduler status until task completes..."
-          for i in {1..24}; do
-            sleep 10
-            STATUS=$(curl -s "https://fitmatch-backend-klhv.onrender.com/api/scheduler/status" --max-time 30)
-            CURRENT_TASK=$(echo "$STATUS" | grep -o '"current_task":"[^"]*"' | cut -d':' -f2 | tr -d '"')
-            echo "Poll #$i: current_task=$CURRENT_TASK"
-            
-            if [ "$CURRENT_TASK" = "idle" ]; then
-              echo "Background job completed successfully!"
-              echo "Final Scheduler Telemetry:"
-              echo "$STATUS"
-              break
-            fi
-          done
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Direct Price & Stock Refresh
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SCRAPER_PROXY_URL: ${{ secrets.SCRAPER_PROXY_URL }}
+          SCRAPER_PROXY_STORES: ${{ secrets.SCRAPER_PROXY_STORES }}
+          SCRAPER_PROXY_NENCINI: ${{ secrets.SCRAPER_PROXY_NENCINI }}
+          SCRAPER_PROXY_SPORTLER: ${{ secrets.SCRAPER_PROXY_SPORTLER }}
+          APNS_KEY_ID: ${{ secrets.APNS_KEY_ID }}
+          APNS_TEAM_ID: ${{ secrets.APNS_TEAM_ID }}
+          APNS_BUNDLE_ID: ${{ secrets.APNS_BUNDLE_ID }}
+          APNS_USE_SANDBOX: ${{ secrets.APNS_USE_SANDBOX }}
+          APNS_KEY_P8: ${{ secrets.APNS_KEY_P8 }}
+          REFRESH_LIMIT: ${{ inputs.limit || '120' }}
+          REFRESH_WORKERS: ${{ inputs.workers || '6' }}
+          STALE_HOURS: ${{ inputs.stale_hours || '18' }}
+          VERIFY_LIMIT: ${{ inputs.verify_limit || '80' }}
+          PRIORITY_DEALS: ${{ github.event_name == 'workflow_dispatch' && !inputs.priority_deals && 'false' || 'true' }}
+        run: |
+          PRIORITY_FLAG="--priority-deals"
+          if [ "$PRIORITY_DEALS" = "false" ]; then
+            PRIORITY_FLAG="--no-priority-deals"
+          fi
+          python3 scripts/matrix_orchestrator.py price-refresh \
+            --limit "$REFRESH_LIMIT" \
+            --workers "$REFRESH_WORKERS" \
+            --stale-hours "$STALE_HOURS" \
+            $PRIORITY_FLAG \
+            --verify-limit "$VERIFY_LIMIT" \
+            --watch-drops \
+            --trigger-source github_actions_refresh

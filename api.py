@@ -65,20 +65,27 @@ def on_startup():
     except Exception as e:
         logger.warning(f"[Startup] Store sync note: {e}")
 
-    # Autonomous background scheduler (Configurable via env, default: price refresh every 2h, catalog discovery every 24h)
+    # Autonomous background scheduler.
+    # On Render (RENDER=true), disable in-process crawling & startup embedding backfill by default
+    # because scraping runs via GitHub Actions Matrix and Render Free only has 512 MB RAM / 750h.
     import os
+    is_render = os.getenv("RENDER", "").lower() in ("true", "1", "yes")
     refresh_h = float(os.getenv("FITMATCH_REFRESH_INTERVAL_HOURS", "2.0"))
     discovery_h = float(os.getenv("FITMATCH_DISCOVERY_INTERVAL_HOURS", "24.0"))
-    enable_sched = os.getenv("FITMATCH_ENABLE_SCHEDULER", "true").lower() in ("true", "1", "yes")
+    default_enable = "false" if is_render else "true"
+    enable_sched = os.getenv("FITMATCH_ENABLE_SCHEDULER", default_enable).lower() in ("true", "1", "yes")
 
     if enable_sched:
         scheduler.start(
             refresh_interval_seconds=int(refresh_h * 3600),
             discovery_interval_seconds=int(discovery_h * 3600)
         )
+    else:
+        logger.info("[Startup] In-process SyncScheduler disabled (external GitHub Actions Matrix active).")
 
-    # Autonomous background vector embedding backfill (ensures coverage for newly indexed products)
-    startup_limit = int(os.getenv("FITMATCH_STARTUP_EMBEDDING_LIMIT", "200"))
+    # Autonomous background vector embedding backfill (disabled by default on Render)
+    default_emb_limit = "0" if is_render else "200"
+    startup_limit = int(os.getenv("FITMATCH_STARTUP_EMBEDDING_LIMIT", default_emb_limit))
     if startup_limit > 0:
         _start_embedding_job(batch_size=25, limit=startup_limit, category=None, trigger_source="startup", standalone=False)
 
