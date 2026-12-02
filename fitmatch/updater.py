@@ -60,6 +60,7 @@ class PriceUpdater:
             )
             offers = res.get("offers", [])
 
+            batch_items: List[Dict[str, Any]] = []
             for offer in offers:
                 try:
                     off_cat = self.normalizer.detect_article_type(offer.title, url=offer.url)
@@ -79,16 +80,22 @@ class PriceUpdater:
                             drops += 1
                             savings += (old_price - offer.price)
 
-                    self.db.upsert_product_and_offer(
-                        cluster_key=cluster_key,
-                        canonical_name=off_canonical or query,
-                        brand=off_brand,
-                        category=off_cat,
-                        gender=off_gender,
-                        offer=offer,
-                    )
+                    batch_items.append({
+                        "cluster_key": cluster_key,
+                        "canonical_name": off_canonical or query,
+                        "brand": off_brand,
+                        "category": off_cat,
+                        "gender": off_gender,
+                        "offer": offer,
+                    })
                 except Exception as e:
-                    logger.debug(f"[PriceUpdater] Upsert error for offer: {e}")
+                    logger.debug(f"[PriceUpdater] Prep error for offer: {e}")
+
+            if batch_items:
+                try:
+                    self.db.upsert_offers_batch(batch_items)
+                except Exception as e:
+                    logger.debug(f"[PriceUpdater] Batch upsert error for '{query}': {e}")
         except Exception as e:
             logger.error(f"[PriceUpdater] Search error on query '{query}': {e}")
         finally:
