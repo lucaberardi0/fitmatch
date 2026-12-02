@@ -55,7 +55,7 @@ SEARCH_FIRST_STORES = {"nencini", "decathlon", "adidas", "sportler", "deporvilla
 API_PDP_STORES = {
     "df_sportspecialist",
     "sportit",
-    "tennispoint",
+    "tennis_point",
     "basketballstore",
     "nonsolosport",
     "intersport",
@@ -67,7 +67,7 @@ API_PDP_STORES = {
 _SHOPIFY_STORES = {
     "df_sportspecialist",
     "sportit",
-    "tennispoint",
+    "tennis_point",
     "basketballstore",
     "nonsolosport",
     "intersport",

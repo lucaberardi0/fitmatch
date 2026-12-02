@@ -672,3 +672,200 @@ def test_api_live_refresh_endpoint():
 
     bad = client.post("/api/products/live-refresh", json={"product_id": "   "})
     assert bad.status_code == 400
+
+
+def test_verify_and_purge_treats_silent_rls_204_empty_delete_as_fallback_oos():
+    """PostgREST returns HTTP 204 / 200 [] when anon lacks DELETE RLS; must fall back to in_stock=False."""
+    mock_sb = MagicMock()
+    offers_batch = [
+        {
+            "id": "nike:IO4316-451",
+            "product_id": "nike track jacket [top]",
+            "store_id": "nike",
+            "product_url": "https://www.nike.com/it/t/dead/IO4316-451",
+        }
+    ]
+    delete_kwargs = []
+    patched_calls = []
+
+    def fake_request(endpoint, method="GET", data=None, **kwargs):
+        if method == "GET" and endpoint.startswith("store_offers?"):
+            return {"status": 200, "data": offers_batch}
+        if method == "DELETE":
+            delete_kwargs.append(kwargs)
+            # Silent RLS no-op: HTTP 200 with empty list (or 204 with None)
+            return {"status": 200, "data": []}
+        if method == "PATCH":
+            patched_calls.append((endpoint, data))
+            return {"status": 204, "data": None}
+        return {"status": 200, "data": []}
+
+    mock_sb._request.side_effect = fake_request
+
+    with (
+        patch.object(verify_and_purge_offers, "SupabaseClient", return_value=mock_sb),
+        patch.object(
+            verify_and_purge_offers,
+            "audit_offer_url",
+            return_value={
+                "id": "nike:IO4316-451",
+                "product_id": "nike track jacket [top]",
+                "action": "delete",
+                "reason": "http_404",
+                "url": "https://www.nike.com/it/t/dead/IO4316-451",
+            },
+        ),
+    ):
+        stats = verify_and_purge_offers.verify_and_purge_offers(
+            batch_size=10,
+            max_items=10,
+            execute=True,
+            store_id="nike",
+            touch_live=True,
+        )
+
+    assert delete_kwargs and delete_kwargs[0].get("return_representation") is True
+    assert stats["deleted"] == 0
+    assert stats["marked_oos"] == 1
+    assert any(d.get("in_stock") is False and d.get("available_sizes") == [] for _, d in patched_calls)
+
+
+def test_supabase_upsert_offers_batch_rpc_and_partial_fallback(monkeypatch):
+    from fitmatch.models import Offer
+    from fitmatch.supabase_client import SupabaseClient
+
+    sb = SupabaseClient(base_url="https://example.supabase.co", api_key="anon-key")
+    items = [
+        {
+            "cluster_key": "nike pegasus 41 [shoes]",
+            "canonical_name": "Nike Pegasus 41",
+            "brand": "Nike",
+            "category": "running_shoes",
+            "gender": "Uomo",
+            "offer": Offer(
+                store_id="cisalfa",
+                store_name="Cisalfa Sport",
+                product_id="p1",
+                title="Nike Pegasus 41",
+                brand="Nike",
+                price=119.90,
+                url="https://www.cisalfasport.it/p/1",
+                in_stock=True,
+            ),
+        },
+        {
+            "cluster_key": "asics nimbus 26 [shoes]",
+            "canonical_name": "Asics Nimbus 26",
+            "brand": "Asics",
+            "category": "running_shoes",
+            "gender": "Uomo",
+            "offer": Offer(
+                store_id="cisalfa",
+                store_name="Cisalfa Sport",
+                product_id="p2",
+                title="Asics Nimbus 26",
+                brand="Asics",
+                price=149.90,
+                url="https://www.cisalfasport.it/p/2",
+                in_stock=True,
+            ),
+        },
+    ]
+
+    # 1. With PIPELINE_ADMIN_SECRET configured, uses atomic 25s RPC
+    monkeypatch.setenv("PIPELINE_ADMIN_SECRET", "0123456789abcdef0123456789abcdef")
+    calls = []
+
+    def fake_rpc_req(endpoint, method="GET", data=None, **kwargs):
+        calls.append((method, endpoint))
+        if endpoint == "rpc/pipeline_upsert_catalog_batch":
+            return {"status": 200, "data": {"products_upserted": 2, "offers_upserted": 2}}
+        return {"status": 200, "data": []}
+
+    with patch.object(sb, "_request", side_effect=fake_rpc_req), patch.object(sb, "record_price_history_batch"):
+        saved = sb.upsert_offers_batch(items)
+    assert saved == 2
+    assert ("POST", "rpc/pipeline_upsert_catalog_batch") in calls
+
+    # 2. Without secret, partial product timeout does NOT discard valid offers in the same batch
+    monkeypatch.delenv("PIPELINE_ADMIN_SECRET", raising=False)
+    saved_offer_ids = []
+
+    def fake_fallback_req(endpoint, method="GET", data=None, **kwargs):
+        if endpoint == "products" and method == "POST":
+            if len(data) > 1:
+                return {"status": 500, "error": '{"code":"57014"}', "data": None}
+            # Row 1 succeeds, row 2 times out
+            if data[0]["id"] == "nike pegasus 41 [shoes]":
+                return {"status": 201, "data": None}
+            return {"status": 500, "error": '{"code":"57014"}', "data": None}
+        if endpoint == "store_offers" and method == "POST":
+            saved_offer_ids.extend(r["id"] for r in data)
+            return {"status": 201, "data": None}
+        return {"status": 200, "data": []}
+
+    with patch.object(sb, "_request", side_effect=fake_fallback_req), patch.object(sb, "record_price_history_batch"):
+        saved2 = sb.upsert_offers_batch(items)
+    assert saved2 == 1
+    assert saved_offer_ids == ["cisalfa:p1"]
+
+
+def test_shopify_collection_parses_directly_without_js_fanout_and_429_backoff():
+    from fitmatch.scrapers.shopify_stores import IntersportScraper
+    from fitmatch.live_refresher import API_PDP_STORES, _SHOPIFY_STORES
+
+    # Verify tennis_point store_id spelling in LiveOfferRefresher
+    assert "tennis_point" in API_PDP_STORES
+    assert "tennis_point" in _SHOPIFY_STORES
+    assert "tennispoint" not in API_PDP_STORES
+
+    scraper = IntersportScraper()
+    collection_payload = {
+        "products": [
+            {
+                "id": 999001,
+                "title": "Giacca Sci Pro",
+                "handle": "giacca-sci-pro",
+                "vendor": "Salomon",
+                "product_type": "Abbigliamento Sci",
+                "tags": ["uomo", "sci"],
+                "options": [
+                    {"name": "Color", "position": 1, "values": ["Nero"]},
+                    {"name": "Size", "position": 2, "values": ["M", "L", "XL"]},
+                ],
+                "variants": [
+                    {"id": 1, "option1": "Nero", "option2": "M", "price": "199.90", "compare_at_price": "249.90", "available": True},
+                    {"id": 2, "option1": "Nero", "option2": "L", "price": "199.90", "compare_at_price": "249.90", "available": False},
+                    {"id": 3, "option1": "Nero", "option2": "XL", "price": "189.90", "compare_at_price": "249.90", "available": True},
+                ],
+                "images": [
+                    {"src": "https://cdn.shopify.com/img1.jpg"},
+                    {"src": "https://cdn.shopify.com/img2.jpg"},
+                ],
+            }
+        ]
+    }
+
+    with (
+        patch.object(scraper, "_fetch_json", return_value=collection_payload) as mock_json,
+        patch.object(scraper, "_hydrate_candidate_from_js", side_effect=AssertionError("Must not call .js when products.json has availability")),
+    ):
+        offers = scraper.fetch_collection_offers("sci", limit=10)
+
+    assert mock_json.call_count == 1
+    assert len(offers) == 1
+    assert offers[0].price == 189.90
+    assert offers[0].original_price == 249.90
+    assert offers[0].available_sizes == ["M", "XL"]
+    assert len(offers[0].gallery_images) == 2
+
+    # Verify BaseScraper retries HTTP 429 honoring Retry-After
+    r429 = MagicMock(status_code=429, headers={"Retry-After": "1"}, url="https://example.com/a.json")
+    r200 = MagicMock(status_code=200, url="https://example.com/a.json")
+    r200.json.return_value = {"ok": True}
+    scraper.session.get = MagicMock(side_effect=[r429, r429, r200])
+    with patch("fitmatch.scrapers.base.time.sleep") as mock_sleep:
+        res = scraper._fetch_json("https://example.com/a.json")
+    assert res == {"ok": True}
+    assert mock_sleep.call_count == 2
+    mock_sleep.assert_called_with(1.0)

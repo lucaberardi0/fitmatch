@@ -100,7 +100,7 @@ class DFSportScraper(BaseScraper):
         if not candidates:
             return []
 
-        with ThreadPoolExecutor(max_workers=min(len(candidates), 6)) as executor:
+        with ThreadPoolExecutor(max_workers=min(len(candidates), 3)) as executor:
             details_list = list(executor.map(lambda c: self.fetch_pdp_details(c["clean_url"], title=c["full_title"]), candidates))
 
         offers: List[Offer] = []

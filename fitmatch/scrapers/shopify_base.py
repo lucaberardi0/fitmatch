@@ -348,28 +348,99 @@ class ShopifyBaseScraper(BaseScraper):
         if not candidates:
             return []
 
-        with ThreadPoolExecutor(max_workers=min(len(candidates), 8)) as ex:
+        with ThreadPoolExecutor(max_workers=min(len(candidates), 3)) as ex:
             results = list(ex.map(self._hydrate_candidate_from_js, candidates))
 
         return [o for o in results if o is not None and o.in_stock]
 
+    def _build_offer_from_collection_product(self, p: Dict[str, Any], url: str) -> Optional[Offer]:
+        """Build a full Offer directly from Shopify /collections/*/products.json without per-item .js calls."""
+        raw_title = (p.get("title") or "").strip()
+        if not raw_title:
+            return None
+
+        variants = [v for v in (p.get("variants") or []) if isinstance(v, dict)]
+        if not variants or not any("available" in v for v in variants):
+            return None
+
+        any_available = any(v.get("available") is True for v in variants)
+        if not any_available:
+            return None
+
+        avail_prices: List[float] = []
+        avail_compares: List[float] = []
+        all_prices: List[float] = []
+        for v in variants:
+            vp = self.parse_price(v.get("price"))
+            vc = self.parse_price(v.get("compare_at_price"))
+            if vp and vp > 0:
+                all_prices.append(vp)
+                if v.get("available") is True:
+                    avail_prices.append(vp)
+            if v.get("available") is True and vc and vc > 0:
+                avail_compares.append(vc)
+
+        price = min(avail_prices) if avail_prices else (min(all_prices) if all_prices else None)
+        if not price or price <= 0:
+            return None
+        orig_price = max(avail_compares) if (avail_compares and max(avail_compares) > price) else None
+
+        brand = (str(p.get("vendor") or "").strip() or None) or ProductNormalizer.extract_brand(raw_title)
+        title = (
+            f"{brand} {raw_title}"
+            if brand and brand.lower() not in raw_title.lower()
+            else raw_title
+        )
+
+        # Normalize product_type -> type so shared gender/category/size helpers work identically to .js
+        pj_compat = {
+            "title": raw_title,
+            "type": p.get("product_type") or p.get("type") or "",
+            "tags": p.get("tags") or [],
+            "options": p.get("options") or [],
+            "variants": variants,
+            "images": p.get("images") or [],
+        }
+        sizes = self._extract_sizes_from_js(pj_compat, product_url=url, title=title)
+        gallery = self._extract_gallery_from_js(pj_compat)
+        img_url = gallery[0] if gallery else None
+
+        return Offer(
+            store_id=self.store_id,
+            store_name=self.store_name,
+            product_id=str(p.get("id") or ""),
+            title=title,
+            brand=brand,
+            price=price,
+            original_price=orig_price,
+            url=url,
+            image_url=img_url,
+            gallery_images=gallery,
+            available_sizes=sizes,
+            in_stock=True,
+        )
+
     def fetch_collection_offers(self, collection_handle: str, limit: int = 100) -> List[Offer]:
-        """Crawl a Shopify collection and verify live variant stock via /products/<handle>.js."""
+        """Crawl a Shopify collection directly from /collections/*/products.json, falling back to .js only if needed."""
         clean_handle = collection_handle.strip().strip("/")
         if not clean_handle:
             return []
 
-        candidates: List[Dict[str, Any]] = []
+        direct_offers: List[Offer] = []
+        js_fallback_candidates: List[Dict[str, Any]] = []
         seen_urls = set()
         page = 1
-        while len(candidates) < limit:
+        while (len(direct_offers) + len(js_fallback_candidates)) < limit:
+            remaining = limit - (len(direct_offers) + len(js_fallback_candidates))
             col_url = f"{self.base_url.rstrip('/')}/collections/{clean_handle}/products.json"
-            data = self._fetch_json(col_url, params={"limit": min(250, limit - len(candidates) + 20), "page": page})
+            data = self._fetch_json(col_url, params={"limit": min(250, remaining + 30), "page": page})
             products = (data or {}).get("products") if isinstance(data, dict) else None
             if not products:
                 break
 
             for p in products:
+                if (len(direct_offers) + len(js_fallback_candidates)) >= limit:
+                    break
                 handle = p.get("handle")
                 if not handle:
                     continue
@@ -378,12 +449,17 @@ class ShopifyBaseScraper(BaseScraper):
                     continue
                 seen_urls.add(url)
 
-                variants = p.get("variants") or []
+                variants = [v for v in (p.get("variants") or []) if isinstance(v, dict)]
+                if variants and any("available" in v for v in variants):
+                    built = self._build_offer_from_collection_product(p, url)
+                    if built is not None:
+                        direct_offers.append(built)
+                    continue
+
                 first_v = variants[0] if variants else {}
                 fallback_price = self.parse_price(first_v.get("price"))
                 img = (p.get("images") or [{}])[0].get("src") if p.get("images") else None
-
-                candidates.append({
+                js_fallback_candidates.append({
                     "product_id": p.get("id"),
                     "title": (p.get("title") or "").strip(),
                     "brand": (p.get("vendor") or "").strip() or None,
@@ -392,17 +468,14 @@ class ShopifyBaseScraper(BaseScraper):
                     "fallback_price": fallback_price,
                     "fallback_orig_price": self.parse_price(first_v.get("compare_at_price")),
                 })
-                if len(candidates) >= limit:
-                    break
 
             if len(products) < 50:
                 break
             page += 1
 
-        if not candidates:
-            return []
+        if js_fallback_candidates:
+            with ThreadPoolExecutor(max_workers=2) as ex:
+                hydrated = list(ex.map(self._hydrate_candidate_from_js, js_fallback_candidates))
+            direct_offers.extend(o for o in hydrated if o is not None and o.in_stock)
 
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            results = list(ex.map(self._hydrate_candidate_from_js, candidates))
-
-        return [o for o in results if o is not None and o.in_stock]
+        return direct_offers[:limit]

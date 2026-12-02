@@ -469,7 +469,7 @@ def test_verify_and_purge_offers_safety_and_pagination():
     seen_offsets = []
     calls = {"idx": 0}
 
-    def fake_sb_req(endpoint, method="GET", data=None):
+    def fake_sb_req(endpoint, method="GET", data=None, **kwargs):
         if method == "GET" and endpoint.startswith("store_offers?select=id,product_id"):
             seen_offsets.append(endpoint.split("offset=")[-1])
             calls["idx"] += 1
@@ -485,6 +485,8 @@ def test_verify_and_purge_offers_safety_and_pagination():
             return {"status": 200, "data": []}
         if method == "GET" and endpoint.startswith("store_offers?product_id=eq."):
             return {"status": 200, "data": []}
+        if method == "DELETE":
+            return {"status": 200, "data": [{"id": "deleted"}]}
         return {"status": 204, "data": []}
 
     mock_sb = MagicMock()

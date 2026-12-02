@@ -208,10 +208,27 @@ class BaseScraper(ABC):
                                 collected.append(str(item["url"]))
         return cls.normalize_gallery_urls(collected, base_url=base_url, limit=limit)
 
+    @staticmethod
+    def _retry_delay_seconds(resp: Any, attempt: int) -> float:
+        """Compute bounded backoff delay, honoring HTTP 429 Retry-After headers when present."""
+        status = getattr(resp, "status_code", None)
+        if status == 429:
+            headers = getattr(resp, "headers", None) or {}
+            raw_ra = headers.get("Retry-After") or headers.get("retry-after")
+            if raw_ra is not None:
+                try:
+                    return max(0.5, min(float(str(raw_ra).strip()), 8.0))
+                except (TypeError, ValueError):
+                    pass
+            return min(6.0, 1.2 * (2 ** attempt))
+        return 0.8 * (attempt + 1)
+
     def _fetch_html(self, url: str, params: Optional[Dict[str, Any]] = None, retries: int = 1) -> Optional[str]:
         """Fetch HTML content with Chrome impersonation and bounded retry on transient errors."""
-        attempts = max(1, retries + 1)
-        for attempt in range(attempts):
+        base_attempts = max(1, retries + 1)
+        max_429_attempts = max(base_attempts, 4)
+        attempt = 0
+        while attempt < max_429_attempts:
             try:
                 resp = self.session.get(
                     url,
@@ -222,14 +239,17 @@ class BaseScraper(ABC):
                 )
                 if resp.status_code == 200:
                     return resp.text
-                if resp.status_code in _RETRYABLE_STATUS_CODES and attempt + 1 < attempts:
-                    time.sleep(0.8 * (attempt + 1))
+                limit_attempts = max_429_attempts if resp.status_code == 429 else base_attempts
+                if resp.status_code in _RETRYABLE_STATUS_CODES and attempt + 1 < limit_attempts:
+                    time.sleep(self._retry_delay_seconds(resp, attempt))
+                    attempt += 1
                     continue
                 logger.warning(f"[{self.store_name}] HTTP {resp.status_code} for URL: {resp.url}")
                 return None
             except Exception as e:
-                if attempt + 1 < attempts:
+                if attempt + 1 < base_attempts:
                     time.sleep(0.8 * (attempt + 1))
+                    attempt += 1
                     continue
                 logger.error(f"[{self.store_name}] Request error on {url}: {e}")
                 return None
@@ -237,8 +257,10 @@ class BaseScraper(ABC):
 
     def _fetch_json(self, url: str, params: Optional[Dict[str, Any]] = None, retries: int = 1) -> Optional[Any]:
         """Fetch JSON payload with Chrome impersonation and bounded retry on transient errors."""
-        attempts = max(1, retries + 1)
-        for attempt in range(attempts):
+        base_attempts = max(1, retries + 1)
+        max_429_attempts = max(base_attempts, 4)
+        attempt = 0
+        while attempt < max_429_attempts:
             try:
                 resp = self.session.get(
                     url,
@@ -249,14 +271,17 @@ class BaseScraper(ABC):
                 )
                 if resp.status_code == 200:
                     return resp.json()
-                if resp.status_code in _RETRYABLE_STATUS_CODES and attempt + 1 < attempts:
-                    time.sleep(0.8 * (attempt + 1))
+                limit_attempts = max_429_attempts if resp.status_code == 429 else base_attempts
+                if resp.status_code in _RETRYABLE_STATUS_CODES and attempt + 1 < limit_attempts:
+                    time.sleep(self._retry_delay_seconds(resp, attempt))
+                    attempt += 1
                     continue
                 logger.warning(f"[{self.store_name}] HTTP {resp.status_code} on JSON API: {resp.url}")
                 return None
             except Exception as e:
-                if attempt + 1 < attempts:
+                if attempt + 1 < base_attempts:
                     time.sleep(0.8 * (attempt + 1))
+                    attempt += 1
                     continue
                 logger.error(f"[{self.store_name}] JSON Request error on {url}: {e}")
                 return None

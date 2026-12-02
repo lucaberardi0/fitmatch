@@ -347,26 +347,34 @@ class SupabaseClient:
 
     # MARK: - Core Upserts
 
-    def upsert_products(self, products: List[Dict[str, Any]]) -> bool:
+    def _upsert_products_with_ids(self, products: List[Dict[str, Any]]) -> set:
+        """Upsert products in chunks with per-row retry; returns set of product IDs confirmed written."""
         if not products:
-            return True
-        # Normalize keys across all dicts to avoid PostgREST PGRST102 ("All object keys must match")
+            return set()
         all_keys = set().union(*(p.keys() for p in products))
         normalized = [{k: p.get(k) for k in all_keys} for p in products]
-        all_ok = True
+        succeeded: set = set()
         for idx in range(0, len(normalized), 10):
             chunk = normalized[idx:idx + 10]
             res = self._request("products", method="POST", data=chunk, upsert=True)
-            if res.get("status") not in (200, 201):
-                # Retry individually on timeout/conflict so one slow row doesn't drop the batch
-                chunk_ok = True
+            if res.get("status") in (200, 201):
+                for row in chunk:
+                    if row.get("id"):
+                        succeeded.add(row["id"])
+            else:
+                # Retry individually on timeout/conflict so one slow row never drops the batch
                 for row in chunk:
                     r1 = self._request("products", method="POST", data=[row], upsert=True)
-                    if r1.get("status") not in (200, 201):
-                        chunk_ok = False
-                if not chunk_ok:
-                    all_ok = False
-        return all_ok
+                    if r1.get("status") in (200, 201) and row.get("id"):
+                        succeeded.add(row["id"])
+        return succeeded
+
+    def upsert_products(self, products: List[Dict[str, Any]]) -> bool:
+        if not products:
+            return True
+        expected_ids = {p["id"] for p in products if p.get("id")}
+        succeeded = self._upsert_products_with_ids(products)
+        return expected_ids.issubset(succeeded)
 
     def upsert_offers(self, offers: List[Dict[str, Any]]) -> bool:
         if not offers:
@@ -756,21 +764,52 @@ class SupabaseClient:
 
         if not prod_map or not offer_map:
             return 0
-        if not self.upsert_products(list(prod_map.values())):
-            return 0
+
+        prod_rows = list(prod_map.values())
         offer_rows = list(offer_map.values())
-        if self.upsert_offers(offer_rows):
+
+        # Fast atomic path when PIPELINE_ADMIN_SECRET is configured: uses SECURITY DEFINER RPC
+        # with 25s statement_timeout, immune to the 3s anon PostgREST statement_timeout.
+        pipeline_secret = (os.environ.get("PIPELINE_ADMIN_SECRET") or "").strip()
+        if len(pipeline_secret) >= 16:
+            rpc_res = self._request(
+                "rpc/pipeline_upsert_catalog_batch",
+                method="POST",
+                data={
+                    "p_secret": pipeline_secret,
+                    "p_products": prod_rows,
+                    "p_offers": offer_rows,
+                },
+                timeout=30,
+            )
+            rpc_data = rpc_res.get("data") if isinstance(rpc_res, dict) else None
+            if rpc_res.get("status") in (200, 201) and isinstance(rpc_data, dict):
+                saved_rpc = int(rpc_data.get("offers_upserted") or len(offer_rows))
+                try:
+                    self.record_price_history_batch({r["id"]: r["current_price"] for r in offer_rows})
+                except Exception as ph_err:
+                    logger.debug(f"[Supabase] Batch price_history warning: {ph_err}")
+                return saved_rpc
+
+        # Fallback PostgREST path: preserve partial successes so 1 slow/failing product never drops the whole batch
+        ok_prod_ids = self._upsert_products_with_ids(prod_rows)
+        if not ok_prod_ids:
+            return 0
+        valid_offer_rows = [r for r in offer_rows if r.get("product_id") in ok_prod_ids]
+        if not valid_offer_rows:
+            return 0
+        if self.upsert_offers(valid_offer_rows):
             try:
-                self.record_price_history_batch({r["id"]: r["current_price"] for r in offer_rows})
+                self.record_price_history_batch({r["id"]: r["current_price"] for r in valid_offer_rows})
             except Exception as ph_err:
                 logger.debug(f"[Supabase] Batch price_history warning: {ph_err}")
-            return len(offer_rows)
+            return len(valid_offer_rows)
 
         # Fallback: retry per-chunk so one bad offer never discards the entire batch
         saved = 0
         saved_prices: Dict[str, float] = {}
-        for idx in range(0, len(offer_rows), 10):
-            chunk = offer_rows[idx:idx + 10]
+        for idx in range(0, len(valid_offer_rows), 10):
+            chunk = valid_offer_rows[idx:idx + 10]
             if self.upsert_offers(chunk):
                 saved += len(chunk)
                 for r in chunk:

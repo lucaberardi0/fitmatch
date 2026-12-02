@@ -2,8 +2,8 @@ name: FitMatch Scheduled Price Sync
 
 on:
   schedule:
-    # Runs every 4 hours directly on GitHub Actions (no Render dependency or free-tier sleep issues)
-    - cron: "15 */4 * * *"
+    # Runs every 4 hours at :23 (off-peak minute to avoid GitHub cron drops, zero Render dependency)
+    - cron: "23 */4 * * *"
   workflow_dispatch:
     inputs:
       limit:

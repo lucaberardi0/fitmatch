@@ -312,8 +312,18 @@ def enrich_sizes_for_store(
         for p in batch:
             enc_id = urllib.parse.quote(str(p["id"]), safe="")
             if p.get("_action") == "delete":
-                del_res = sb._request(f"store_offers?id=eq.{enc_id}", method="DELETE")
-                if del_res.get("status") in (200, 204):
+                del_res = sb._request(
+                    f"store_offers?id=eq.{enc_id}",
+                    method="DELETE",
+                    return_representation=True,
+                )
+                deleted_rows = del_res.get("data") if isinstance(del_res, dict) else None
+                actually_deleted = (
+                    del_res.get("status") in (200, 204)
+                    and isinstance(deleted_rows, list)
+                    and len(deleted_rows) > 0
+                )
+                if actually_deleted:
                     purged_count += 1
                     if p.get("product_id"):
                         candidate_orphan_pids.append(str(p["product_id"]))

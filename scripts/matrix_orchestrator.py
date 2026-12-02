@@ -212,13 +212,31 @@ def cmd_post_process(args: argparse.Namespace, db: Optional[Database] = None) ->
     if database.use_supabase and database.supabase:
         health_after = database.supabase.get_pipeline_health_snapshot() or {}
 
-    elapsed = round(time.time() - start_time, 2)
+    post_elapsed = round(time.time() - start_time, 2)
+    total_session_elapsed = post_elapsed
+    if args.session_id and database.use_supabase and database.supabase:
+        try:
+            import urllib.parse
+            from datetime import datetime, timezone
+            from fitmatch.live_refresher import parse_iso_datetime
+
+            q_sid = urllib.parse.quote(str(args.session_id), safe="")
+            sess_res = database.supabase._request(f"sync_sessions?id=eq.{q_sid}&select=started_at&limit=1")
+            sess_rows = sess_res.get("data") if isinstance(sess_res, dict) else None
+            if isinstance(sess_rows, list) and sess_rows:
+                started_dt = parse_iso_datetime(sess_rows[0].get("started_at"))
+                if started_dt is not None:
+                    diff_s = (datetime.now(timezone.utc) - started_dt).total_seconds()
+                    if diff_s >= post_elapsed:
+                        total_session_elapsed = round(diff_s, 2)
+        except Exception as exc:
+            logger.debug(f"[PostProcess] Could not resolve session started_at: {exc}")
 
     if args.session_id:
         database.update_sync_session(
             session_id=args.session_id,
             status="completed",
-            duration_seconds=elapsed,
+            duration_seconds=total_session_elapsed,
             total_items_processed=total_crawled,
             total_items_updated=total_crawled,
             store_stats=by_store,
@@ -228,6 +246,7 @@ def cmd_post_process(args: argparse.Namespace, db: Optional[Database] = None) ->
                 "watcher": watcher_stats,
                 "zero_item_stores": zero_stores,
                 "health_after": health_after,
+                "post_process_duration_seconds": post_elapsed,
                 "workflow_run_id": os.getenv("GITHUB_RUN_ID"),
             },
         )
@@ -275,7 +294,8 @@ def cmd_post_process(args: argparse.Namespace, db: Optional[Database] = None) ->
         "embeddings": embedding_stats,
         "watcher": watcher_stats,
         "health_after": health_after,
-        "post_process_duration_seconds": elapsed,
+        "post_process_duration_seconds": post_elapsed,
+        "total_session_duration_seconds": total_session_elapsed,
     }
     print(json.dumps(result, ensure_ascii=False))
     return result

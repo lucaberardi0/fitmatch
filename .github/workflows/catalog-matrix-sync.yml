@@ -2,8 +2,8 @@ name: FitMatch Full Catalog Matrix Sync
 
 on:
   schedule:
-    # Nightly full multi-store catalog sync at 02:30 UTC directly on GitHub Actions runners
-    - cron: "30 2 * * *"
+    # Nightly full multi-store catalog sync at 02:37 UTC (off-peak minute to avoid GitHub cron drops)
+    - cron: "37 2 * * *"
   workflow_dispatch:
     inputs:
       stores:
@@ -147,7 +147,8 @@ jobs:
 
   awin-feeds:
     name: Sync Awin Official Product Feeds
-    needs: init
+    needs: [init, sync-store]
+    if: ${{ always() && needs.init.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -169,6 +170,7 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PIPELINE_ADMIN_SECRET: ${{ secrets.PIPELINE_ADMIN_SECRET }}
           AWIN_DATAFEED_API_KEY: ${{ secrets.AWIN_DATAFEED_API_KEY }}
           AWIN_PUBLISHER_ID: ${{ secrets.AWIN_PUBLISHER_ID }}
           TARGET_STORES: ${{ inputs.stores || 'all' }}

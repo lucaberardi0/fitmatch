@@ -123,8 +123,13 @@ def cleanup_orphaned_products(sb: SupabaseClient, candidate_product_ids: List[st
         q_pid = urllib.parse.quote(pid, safe="")
         remaining = sb._request(f"store_offers?product_id=eq.{q_pid}&select=id&limit=1")
         if remaining.get("status") == 200 and not (remaining.get("data") or []):
-            del_res = sb._request(f"products?id=eq.{q_pid}", method="DELETE")
-            if del_res.get("status") in (200, 204):
+            del_res = sb._request(
+                f"products?id=eq.{q_pid}",
+                method="DELETE",
+                return_representation=True,
+            )
+            deleted_rows = del_res.get("data") if isinstance(del_res, dict) else None
+            if del_res.get("status") in (200, 204) and isinstance(deleted_rows, list) and len(deleted_rows) > 0:
                 deleted_products += 1
     return deleted_products
 
@@ -170,17 +175,31 @@ def verify_and_purge_offers(
         kept = [r for r in audit_results if r["action"] == "keep"]
         verified_live_ids = [str(r["id"]) for r in kept if r.get("status") == 200 and r.get("id")]
 
+        deleted_this_batch = 0
+        marked_oos_this_batch = 0
         for d in to_delete:
             logger.info(f"  [DELETE] Offer {d['id']} | Reason: {d['reason']} | URL: {d['url']}")
             if execute:
                 q_id = urllib.parse.quote(str(d["id"]), safe="")
-                del_res = sb._request(f"store_offers?id=eq.{q_id}", method="DELETE")
-                if del_res.get("status") in (200, 204):
+                del_res = sb._request(
+                    f"store_offers?id=eq.{q_id}",
+                    method="DELETE",
+                    return_representation=True,
+                )
+                deleted_rows = del_res.get("data") if isinstance(del_res, dict) else None
+                actually_deleted = (
+                    del_res.get("status") in (200, 204)
+                    and isinstance(deleted_rows, list)
+                    and len(deleted_rows) > 0
+                )
+                if actually_deleted:
                     total_deleted += 1
+                    deleted_this_batch += 1
                     if d.get("product_id"):
                         candidate_orphan_pids.append(str(d["product_id"]))
                 else:
-                    # Graceful RLS fallback (e.g. anon key without DELETE privilege): hide offer via in_stock=False
+                    # Graceful RLS fallback: PostgREST returns 200 [] / 204 when anon lacks DELETE policy.
+                    # Hide dead offer via in_stock=False so it disappears from catalog & rotates out of stale queue.
                     patch_res = sb._request(
                         f"store_offers?id=eq.{q_id}",
                         method="PATCH",
@@ -192,17 +211,20 @@ def verify_and_purge_offers(
                     )
                     if patch_res.get("status") in (200, 204):
                         total_marked_oos += 1
+                        marked_oos_this_batch += 1
 
         for o in to_mark_oos:
             logger.info(f"  [OUT_OF_STOCK] Offer {o['id']} | URL: {o['url']}")
             if execute:
                 q_id = urllib.parse.quote(str(o["id"]), safe="")
-                sb._request(
+                patch_res = sb._request(
                     f"store_offers?id=eq.{q_id}",
                     method="PATCH",
                     data={"in_stock": False, "available_sizes": [], "last_checked_at": datetime.now(timezone.utc).isoformat()}
                 )
-                total_marked_oos += 1
+                if patch_res.get("status") in (200, 204):
+                    total_marked_oos += 1
+                    marked_oos_this_batch += 1
 
         # Optionally advance last_checked_at on verified HTTP 200 offers so the audit queue rotates across the whole catalog
         touched_live = 0
@@ -221,8 +243,9 @@ def verify_and_purge_offers(
                     touched_live += len(chunk)
 
         total_audited += len(offers)
-        # Deleted, OOS, and touched live rows move out of the prefix; only untouched kept rows remain
-        offset += (len(kept) - touched_live) if execute else len(offers)
+        # Deleted, OOS, and touched live rows move out of the prefix; only untouched rows remain
+        handled_this_batch = deleted_this_batch + marked_oos_this_batch + touched_live
+        offset += max(0, len(offers) - handled_this_batch) if execute else len(offers)
 
         if len(offers) < limit:
             break
