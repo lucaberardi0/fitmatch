@@ -1934,8 +1934,9 @@ class QueryProductGuardrail:
         (r"\b(?:under\s*armor|underarmour|underarmor)\b", "under armour"),
         (r"\b(?:garmen|gamrin|garmn|garmmin)\b", "garmin"),
         (r"\b(?:saucing|sauconi|sacony)\b", "saucony"),
-        (r"\b(?:forunner|fore\s*runner|forerun|forerunne)\b", "forerunner"),
-        (r"\b(?:fennix|fenx)\b", "fenix"),
+        (r"\b(?:forunner|foreruner|fore\s*runner|forerun|forerunne)\b", "forerunner"),
+        (r"\b(?:fennix|fenx|fēnix)\b", "fenix"),
+        (r"\b(?:v[ií]voactiv[eo]?|vivoactive)\b", "vivoactive"),
         (r"\b(?:garmin\s+forerunner|garmin|forerunner)\s*(165|265|965|55|255|955)\b", r"garmin forerunner \1"),
         (r"\bfasc(?:ia|e|ie)\s+cardo\b", "fascia cardio"),
         (r"\banti\s+vento\b", "antivento"),
@@ -1949,13 +1950,19 @@ class QueryProductGuardrail:
         (r"\b(?:streak\s*fl[yie]+|streakfly+)\b", "streakfly"),
         (r"\b(?:tempo\s*next)\b", "tempo next"),
         (r"\b(?:zom\s*fli|zoomfly|zomfly|zoom\s*fli)\b", "zoom fly"),
-        (r"\b(?:peg|pegas|pegasuss)\b", "pegasus"),
+        (r"\b(?:peg|pegas|pegsus|pegasus+|pegasuss)\b", "pegasus"),
         (r"\b(?:invincibl|invincibile|invinciblle)\b", "invincible"),
         (r"\b(?:vomer|vomer18|vomerro)\b", "vomero"),
         (r"\b(?:speedgot|speed\s*got)\b", "speedgoat"),
         (r"\b(?:okley|oakly)\b", "oakley"),
         (r"\b(?:adizero\s*pro|adios\s*pro)\b", "adizero"),
-        (r"\b(?:nimb|nimbus\s*26)\b", "nimbus"),
+        (r"\b(?:nimb|ninbus|nimubs|nimbus\s*26)\b", "nimbus"),
+        (r"\b(?:novabast|novablas)\b", "novablast"),
+        (r"\b(?:superbast|superblas)\b", "superblast"),
+        (r"\b(?:cliftn|cliffton)\b", "clifton"),
+        (r"\b(?:calceto)\b", "calcetto"),
+        (r"\b(?:rachett[ae])\b", "racchetta"),
+        (r"\b(?:occhali)\b", "occhiali"),
     ]
 
     @classmethod
@@ -2313,7 +2320,7 @@ class QueryProductGuardrail:
                     return False
             # Block non-shoe items, English/Italian apparel terms, cycling MTB shoes, and football boots on running/general shoe queries
             if re.search(
-                r"\b(t[\s-]*rex|smartwatch|orologi[o]?|garmin|amazfit|polar|suunto|coros|igpsport|bsc100|bsc200|bsc300|ciclocomputer|bike\s*computer|contatore|contachilometri|telo\s*microfibra|asciugaman[oi]|towel|borracc(?:ia|e)|soft\s*flask|zain[oi]|backpack|calz[ae]|calzin[oi]|socks?|light\s*crew|t[\s-]*shirt|magli[ae]|magliett[ae]|long\s*sleeve|manic(?:a|he)\s*lung(?:a|he)|canott[ae]|singlet|snglt|tank\b|crop\b|cropped|tee\b|felp[ae]|hoodie|hooded|polare|fleece|giacc(?:a|he)|jacket|jkt\b|piumin[oi]|pantaloncin[oi]|shorts?|leggings|tights|pantalon[ie]|coscial[ei]|gonn[ae]|skirt|2in1|2\s*in\s*1|adizero\s*pacer|adizero\s*archive|cappellin[oi]|\bcap\b|berrett[oi]|beanie|visier[ae]|scaldacollo|manicott[oi]|marsupi[oi]|run\s*belt|borson[ei]|travel\s*bag|duffel|guant[oi]|gloves|occhial[ie]|gel\s*energetico|barrett[ae]|rull[oi]|casc(?:o|hi)|helmet|racchett[ae]|pala\s*padel|kettlebell|manubri|corda\s*per\s*saltare|reggisen[oi]|\bbra\b|slip|boxer|crankbrothers|scarpin[oi]|calcio|calcetto|futsal|mercurial|predator|birkenstock|boston\s*(?:eva|suede|oiled))\b",
+                r"\b(t[\s-]*rex|smartwatch|orologi[o]?|garmin|amazfit|polar|suunto|coros|igpsport|bsc100|bsc200|bsc300|ciclocomputer|bike\s*computer|contatore|contachilometri|telo\s*microfibra|asciugaman[oi]|towel|borracc(?:ia|e)|soft\s*flask|zain[oi]|backpack|\d{1,2}\s*l\b|calz[ae]|calzin[oi]|socks?|light\s*crew|t[\s-]*shirt|magli[ae]|magliett[ae]|long\s*sleeve|manic(?:a|he)\s*lung(?:a|he)|canott[ae]|singlet|snglt|tank\b|crop\b|cropped|tee\b|felp[ae]|hoodie|hooded|polare|fleece|giacc(?:a|he)|jacket|jkt\b|piumin[oi]|pantaloncin[oi]|shorts?|leggings|tights|pantalon[ie]|coscial[ei]|gonn[ae]|skirt|2in1|2\s*in\s*1|adizero\s*pacer|adizero\s*archive|cappellin[oi]|\bcap\b|berr+ett[oi]|beanie|visier[ae]|scaldacollo|manicott[oi]|armband|marsupi[oi]|run\s*belt|borson[ei]|travel\s*bag|duffel|guant[oi]|gloves|occhial[ie]|gel\s*energetico|barrett[ae]|rull[oi]|casc(?:o|hi)|helmet|racchett[ae]|pala\s*padel|kettlebell|manubri|corda\s*per\s*saltare|reggisen[oi]|\bbra\b|slip|boxer|crankbrothers|scarpin[oi]|calcio|calcetto|futsal|mercurial|predator|birkenstock|boston\s*(?:eva|suede|oiled))\b",
                 full_text
             ):
                 return False
@@ -2326,9 +2333,9 @@ class QueryProductGuardrail:
                 if re.search(r"\b(pallavolo|volley|air\s*force|force\s*1|sneaker\s*force|dunk|street\s*jam)\b", full_text):
                     return False
             # Block track spikes, cross-country spikes, throwing/jumping shoes, rugby, and handball shoes unless requested
-            if not re.search(r"\b(pista|chiodat|spike|atletica|campestre|cross\s*country|\bxcs\b|avanti|ambition|finesse|prime\s*sp|distancestar|sprintstar|throwstar|jumpstar|dragonfly|maxfly|rival\s*distance|rival\s*sprint|rugby|pallamano|handball)\b", q_lower):
+            if not re.search(r"\b(pista|chiodat|spike|atletica|campestre|cross\s*country|\bxcs\b|avanti|ambition|finesse|prime\s*sp|distancestar|sprintstar|throwstar|jumpstar|dragonfly|maxfly|rival\s*distance|rival\s*sprint|evospeed|rugby|pallamano|handball)\b", q_lower):
                 if re.search(
-                    r"\b(chiodat[ae]|track\s*and\s*field|atletica\s*leggera|\bxcs\b|adizero\s*avanti|adizero\s*ambition|adizero\s*finesse|prime\s*sp|distancestar|sprintstar|throwstar|jumpstar|high\s*jump|long\s*jump|triple\s*jump|pole\s*vault|giavellotto|javelin|shot\s*put|dragonfly|maxfly|zoom\s*rival|rugby|kakari|malice|pallamano|handball|stabil\s*16)\b",
+                    r"\b(chiodat[ae]|spikes?|track\s*and\s*field|atletica\s*leggera|\bxcs\b|evospeed|adizero\s*avanti|adizero\s*ambition|adizero\s*finesse|prime\s*sp|distancestar|sprintstar|throwstar|jumpstar|high\s*jump|long\s*jump|triple\s*jump|pole\s*vault|giavellotto|javelin|shot\s*put|dragonfly|maxfly|zoom\s*rival|rugby|kakari|malice|pallamano|handball|stabil\s*16)\b",
                     full_text,
                 ):
                     return False
@@ -2462,25 +2469,32 @@ class QueryProductGuardrail:
         if product_type == "gps_watch":
             is_hr_strap_query = bool(re.search(r"\b(fascia\s*cardio|cardiofrequenzimetro\s*fascia|h10|h9|hrm|verity)\b", q_lower))
             blocked_watch_cats = {
-                "running_shoes", "shoes", "top", "jacket", "pants", "socks", "apparel",
+                "running_shoes", "trail_running", "shoes", "top", "jacket", "pants", "socks", "apparel",
                 "eyewear", "nutrition", "padel", "case", "strap", "mount", "cycling",
-                "bag", "hydration", "gloves", "underwear", "swim", "racket"
+                "bag", "hydration", "gloves", "underwear", "swim", "racket", "gear", "pack",
+                "football_boots", "winter_sports", "trainer", "non_sport"
             }
             if not is_hr_strap_query:
                 blocked_watch_cats.add("sensor")
             if cat in blocked_watch_cats:
                 return False
-            # Block bike computers, mounts, straps, screen protectors, hydration vests/packs, and apparel
+            # Block bike computers, mounts, straps, cables, chargers, smart rings, fashion quartz watches, shoes, rackets, helmets & apparel
             if re.search(
-                r"\b(ciclocomputer|bike\s*computer|contachilometri|contatore|contapassi|igpsport|bsc100|bsc200|bsc300|igs\d+|garmin\s*edge|\bedge\s*(?:130|530|540|830|840|1030|1040|1050|explore|mtb)\b|bryton|wahoo\s*elemnt|cinturin[oi]|strap|bracelet|bracciale|quickfit|pellicol[ae]|cover|custodi[ae]|cav[oi]|caricabatteri[ae]|staff[ae]|supporto|support\b|mount|protezion[ei]|idrogel|hydrogel|vetro\s*temp[ea]rato|screen\s*protector|sportenzia|second\s*hand|\b(?:18|20|22|24|26)\s*mm\b|gilet|idratazion\w*|zaino|backpack|vest\b|marsupi\w*|borracci\w*|soft\s*flask|attacch[io]|snowboard\w*|scarpon[ei]\s*sci|felp[ae]|pile\b|fleece|cardigan|polo\b|t[\s-]*shirt|magli[ae]|giacc(?:a|he)|pantalon[ie]|cappellin[oi]|scarp[ae]|fascia\s*cardio|fascia\s*hrm|\bhrm\b|\bh10\b|\bh9\b)\b",
+                r"\b(ciclocomputer|bike\s*computer|contachilometri|contatore|contapassi|igpsport|bsc100|bsc200|bsc300|igs\d+|garmin\s*edge|\bedge\s*(?:130|530|540|830|840|1030|1040|1050|explore|mtb)\b|bryton|wahoo\s*elemnt|varia\s+radar|etrex|gpsmap|map\s+h1|cinturin[oi]|cinghia|strap|bracelet|bracciale|quickfit|pellicol[ae]|cover|custodi[ae]|cav[oi]|caricatore|caricabatteri[ae]|ricarica|usb|adattatore|accessorio\s+orologio|staff[ae]|supporto|support\b|mount|protezion[ei]|idrogel|hydrogel|vetro\s*temp[ea]rato|screen\s*protector|sportenzia|second\s*hand|ricondizionat|\b(?:18|20|22|24|26)\s*mm\b.*\b(?:tessuto|silicone|serie|nylon|pelle|cinturin|cinghia)\b|gilet|idratazion\w*|zaino|backpack|vest\b|marsupi\w*|borracci\w*|soft\s*flask|attacch[io]|snowboard\w*|scarpon[ei]\s*sci|felp[ae]|pile\b|fleece|cardigan|polo\b|t[\s-]*shirt|magli[ae]|giacc(?:a|he)|pantalon[ie]|cappellin[oi]|scarp[ae]|chaussures?|shoes?|sneakers?|ciabatt[ae]|slides?|tacchett[aei]|fascia\s*cardio|fascia\s*hrm|hr\s*belt|shrm|coros\s+beat|\bhrm\b|\bh10\b|\bh9\b|anello|helio\s*ring|smart\s*ring|oura|ultrahuman|casio|g[\s-]*shock|gma[\s-]|baby[\s-]*g|edifice|nixon|komono|swatch|fossil|sector|citizen|seiko|12k|3k|18k|racchett[ae]|padel|siux|telaio|mips|casc[oh]|helmet|smith\s+vantage|rollerblade|ruote|coperta\s+(?:di\s+)?sicurezza|big3|racer\s+pacer|ignite\s+(?:pro|select)|charged\s+vantage|jordan\s+\d+|reel\b|fishing|pesca)\b",
                 full_text
             ):
                 return False
+            if re.search(r"\b(corsa|running|gps|maratona|triathlon)\b", q_lower) and not re.search(r"\b(band|xiaomi|redmi|haylou|motorola)\b", q_lower):
+                if re.search(r"\b(smart\s*band|mi\s*band|moto\s*fit|haylou|hifuture)\b", full_text):
+                    return False
+            if re.search(r"\b(corsa|running|maratona)\b", q_lower) and not re.search(r"\b(golf|subacque|dive)\b", q_lower):
+                if re.search(r"\b(approach\s+s\d+|golf|descent\s+g\d|subacquea)\b", full_text):
+                    return False
             if is_hr_strap_query:
                 return bool(re.search(r"\b(fascia\s*cardio|cardiofrequenzimetro|hrm|h10|h9|verity|garmin|polar|suunto|coros|forerunner|vantage)\b", full_text))
             if best_price > 0 and best_price < 65:
                 return False
-            return bool(re.search(r"\b(garmin|forerunner|fenix|instinct|epix|venu|vivoactive|polar|vantage|pacer|grit|ignite|suunto|coros|pace\s*[234]|apex|vertix|amazfit|t[\s-]*rex|cheetah|bip|apple\s*watch|galaxy\s*watch|orologi[o]?|smartwatch|sportwatch)\b", full_text))
+            return bool(re.search(r"\b(garmin|forerunner|f[eē]nix\s*(?:[56789e]\b|solar|sapphire|pro|amoled)|instinct\s*(?:[23e]\b|solar|crossover|tactical|40|45|50)|epix|venu|v[ií]voactive|enduro|marq|tactix|polar\s+(?:vantage|pacer|grit|ignite|unite|sportwatch|street\s+x)|suunto\s+(?:race|vertical|run|9|5|7|ocean|2)|coros\s+(?:pace|apex|vertix|nomad|activity\s+tracker)|amazfit\s+(?:t[\s-]*rex|trex|cheetah|balance|active|gtr|gts|bip)|apple\s*watch|galaxy\s*watch|smartwatch|sportwatch)\b", full_text))
 
         if product_type == "bike_computer":
             if cat in {"running_shoes", "shoes", "top", "jacket", "pants", "socks", "apparel", "eyewear", "nutrition", "padel", "case", "strap", "mount", "gps_watch", "sensor"}:
@@ -2495,11 +2509,11 @@ class QueryProductGuardrail:
             return bool(re.search(r"\b(garmin\s*edge|\bedge\s*(?:130|530|540|830|840|1030|1040|1050|explore|mtb)\b|ciclocomputer|bike\s*computer|contachilometri|contatore|wahoo\s*elemnt|bryton|igpsport|bsc100|bsc200|bsc300|igs\d+|hammerhead|karoo)\b", full_text))
 
         if product_type == "eyewear":
-            if cat in {"running_shoes", "shoes", "top", "jacket", "pants", "socks", "gps_watch", "padel", "nutrition", "hydration", "strap", "mount"}:
+            if cat in {"running_shoes", "shoes", "top", "jacket", "pants", "socks", "gps_watch", "padel", "nutrition", "hydration", "strap", "mount", "winter_sports", "case"}:
                 return False
-            if re.search(r"\b(lenti\s*occhiali|lent[ei]\s*(?:di\s*)?ricambio|vetro\s*(?:di\s*)?ricambio|replacement\s*lens|ricambio\s*lent[ei]|custodi[ae]|astuccio|scarp[ae]|magli[ae]|cappellin[oi]|casco)\b", full_text):
+            if re.search(r"\b(lenti\s*occhiali|lent[ei]\s*(?:di\s*)?ricambio|vetro\s*(?:di\s*)?ricambio|replacement\s*lens|ricambio\s*lent[ei]|lente\s+visor|mascher[ae]\s*(?:da\s*)?(?:sci|snow|four|revent|redster|floz|spark|accuri)|custodi[ae]|astuccio|scarp[ae]|magli[ae]|cappellin[oi]|casco|helmet)\b", full_text):
                 return False
-            if cname.startswith("oakley lenti ") or cname.startswith("rudy project lenti "):
+            if cname.startswith("oakley lenti ") or cname.startswith("rudy project lenti ") or re.search(r"\bmaschera\b", cname):
                 return False
             return bool(re.search(r"\b(occhial[ie]|oakley|sutro|radar|jawbreaker|holbrook|encoder|bisphaera|sphaera|corridor|bliz|rudy\s*project|smith|koo|100%|sunglasses)\b", full_text))
 
@@ -2516,7 +2530,7 @@ class QueryProductGuardrail:
         if product_type == "padel_racket":
             if cat in {"running_shoes", "shoes", "top", "jacket", "pants", "socks", "eyewear", "gps_watch", "nutrition", "hydration", "bag", "balls"}:
                 return False
-            if re.search(r"\b(scarp[ae]|shoe|sneaker|magli[ae]|t[\s-]*shirt|polo\b|felp[ae]|pantaloncin[oi]|shorts?|gonn[ae]|calz[ae]|pallin[ae]|tubo\b|tubi\b|scatol[ae]|overgrip|\bgrip\b|hesacore|ammortizzator[ei]|antivibrazion[ei]|\bvibe\b|bors[ae]|borson[ei]|marsupi[oi]|cube\b|sacc[ae]|portaracchett[ae]|zain[oi]|paletero|custodi[ae]|occhial[ie]|pit\s*viper|skysurfer|sunglasses|polarized|cappellin[oi]|polsin[oi]|fascia|telo\b)\b", full_text):
+            if re.search(r"\b(scarp[ae]|shoe|sneaker|magli[ae]|t[\s-]*shirt|polo\b|felp[ae]|pantaloncin[oi]|shorts?|gonn[ae]|calz[ae]|pallin[ae]|tubo\b|tubi\b|scatol[ae]|ball\s*box|overgrip|\bgrip\b|hesacore|ammortizzator[ei]|antivibrazion[ei]|\bvibe\b|bors[ae]|borson[ei]|marsupi[oi]|cube\b|sacc[ae]|portaracchett[ae]|zain[oi]|paletero|custodi[ae]|occhial[ie]|pit\s*viper|skysurfer|sunglasses|polarized|cappellin[oi]|polsin[oi]|fascia|telo\b|nastro|tape\b|portafogli[oi]|wallet|pala\s+terra|senza\s+manico)\b", full_text):
                 return False
             if not re.search(r"\b(junior|jr\b|bambin[oi]|kid)\b", q_lower):
                 if re.search(r"\b(junior|\bjr\b|bambin[oi]|kid)\b", full_text):
@@ -2526,15 +2540,19 @@ class QueryProductGuardrail:
             return bool(re.search(r"\b(bullpadel|nox|babolat|head|siux|starvie|kuikma|wilson|adidas\s*(?:metalbone|adipower|cross\s*it)|racchett[ae]|pala\s*padel|vertex|hack|at10|ml10|technical\s*viper|air\s*viper|counter\s*viper|extreme\s*pro|speed\s*pro|radical\s*pro|diablo|electra)\b", full_text))
 
         if product_type == "smart_trainer":
+            if re.search(r"\b(tappetino|\bmat\b|massaggi|schiuma|foam|corpetto|cassette|ruota\s+libera|yoke\s+n\s+roll|adattatore|desk|copertone|scarp[ae]|magli[ae])\b", full_text):
+                return False
+            if best_price > 0 and best_price < 120:
+                return False
             return bool(re.search(r"\b(rull[oi]|kickr|flux|neo\s*2t|tacx|wahoo|elite\s*suito|elite\s*direto|smart\s*trainer|zwift)\b", full_text))
 
         if product_type == "nutrition":
             return bool(re.search(r"\b(gel\b|enervit|maurten|sis\b|226ers|namedsport|maltodestrin|isocarb|barrett[ae]|elettrolit|sali\s*minerali|isotonic)\b", full_text))
 
         if product_type == "football_boots":
-            if cat in {"top", "jacket", "pants", "socks", "underwear", "eyewear", "swim", "gps_watch", "running_shoes", "trail_running", "cycling", "racket", "padel", "nutrition", "hydration"}:
+            if cat in {"top", "jacket", "pants", "socks", "underwear", "eyewear", "swim", "gps_watch", "running_shoes", "trail_running", "cycling", "racket", "padel", "tennis", "nutrition", "hydration"}:
                 return False
-            if re.search(r"\b(magli[ae]|jersey|t[\s-]*shirt|pantaloncin[oi]|shorts?|calz[ae]|calzetton[ei]|socks?|parastinchi|guant[oi]|pallon[ei]|borson[ei]|zain[oi]|giacc(?:a|he)|felp[ae]|tuta)\b", full_text):
+            if re.search(r"\b(magli[ae]|jersey|t[\s-]*shirt|pantaloncin[oi]|shorts?|calz[ae]|calzetton[ei]|socks?|parastinchi|guant[oi]|pallon[ei]|borson[ei]|zain[oi]|giacc(?:a|he)|felp[ae]|tuta|nikecourt|tennis|padel|court\s*lite|vapor\s*pro\s*tennis|pegasus|nimbus|clifton|bondi)\b", full_text):
                 return False
             if cat == "football_boots":
                 return True

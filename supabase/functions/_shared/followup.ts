@@ -1,4 +1,5 @@
 import {
+  canonicalizeBrandName,
   detectExplicitProductType,
   detectSingleProductType,
   detectSubBrand,
@@ -363,7 +364,7 @@ export function isPureAdviceQuestion(
   }
 
   // Explicit shopping / filtering triggers are NEVER pure Q&A advice cards
-  if (/\b(mostram|mostran|cerca|trovam|fammi\s+vedere|solo\s+|filtra|alternative|altri\s+modelli|mia\s+taglia|taglia\s+\S|marca\s+|brand\s+|sotto\s*(?:i|ai|gli)?\s*€?\s*\d|meno\s+di\s*€?\s*\d|fino\s+a\s*€?\s*\d|su\s+(?:cisalfa|decathlon|alltricks|deporvillage|mister\s*running|top4running|maxisport))\b/i.test(low)) {
+  if (/\b(mostram|mostran|cerca|trovam|fammi\s+vedere|solo\s+|filtra|alternative|altri\s+modelli|mia\s+taglia|taglia\s+(?:\d{2}|xxs|xs|s|m|l|xl|xxl|2xl|3xl)\b|marca\s+|brand\s+|sotto\s*(?:i|ai|gli)?\s*€?\s*\d|meno\s+di\s*€?\s*\d|fino\s+a\s*€?\s*\d|su\s+(?:cisalfa|decathlon|alltricks|deporvillage|mister\s*running|top4running|maxisport))\b/i.test(low)) {
     return false;
   }
   if (isFollowUp) {
@@ -892,8 +893,9 @@ export function guardLlmPlanFilters(
   const llmBrandRaw = llmPlan.brand && String(llmPlan.brand).trim().toLowerCase() !== "null"
     ? String(llmPlan.brand).trim()
     : null;
-  const llmBrandCandidate = llmBrandRaw && KNOWN_BRANDS.some((kb) => kb.toLowerCase() === llmBrandRaw.toLowerCase())
-    ? KNOWN_BRANDS.find((kb) => kb.toLowerCase() === llmBrandRaw.toLowerCase())!
+  const llmBrandCanon = llmBrandRaw ? canonicalizeBrandName(llmBrandRaw) : null;
+  const llmBrandCandidate = llmBrandCanon && KNOWN_BRANDS.some((kb) => kb.toLowerCase() === llmBrandCanon.toLowerCase())
+    ? KNOWN_BRANDS.find((kb) => kb.toLowerCase() === llmBrandCanon.toLowerCase())!
     : null;
 
   return {

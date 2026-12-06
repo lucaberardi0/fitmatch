@@ -564,3 +564,123 @@ Deno.test("sortByGenerationProximity ranks closest newer generations first", () 
   assertEq(rankedBrooks[0], "Brooks Ghost 17", "Ghost 17 comes first for Ghost 14");
   assertEq(rankedBrooks[1], "Brooks Ghost 18", "Ghost 18 comes second for Ghost 14");
 });
+
+Deno.test("Google-grade brand extraction: 'On' recognized cleanly without matching English prepositions", () => {
+  assertEq(extractBrand("Long sleeve On uomo", null), "On", "Long sleeve On uomo -> On");
+  assertEq(extractBrand("Brand On", null), "On", "Brand On -> On");
+  assertEq(extractBrand("Marca On", null), "On", "Marca On -> On");
+  assertEq(extractBrand("On Running Cloudmonster", null), "On", "On Running -> On");
+  assertEq(extractBrand("Scarpe running on sale sotto 100 euro", null), null, "'on sale' must NOT match brand On");
+  assertEq(extractBrand("Scarpe slip on comode", null), null, "'slip on' must NOT match brand On");
+  assertEq(extractBrand("Maglia ciclismo Castelli", null), "Castelli", "Castelli recognized");
+  assertEq(extractBrand("Giacca Patagonia uomo", null), "Patagonia", "Patagonia recognized");
+  assertEq(extractBrand("Scarpe Topo Athletic trail", null), "Topo Athletic", "Topo Athletic recognized");
+  assertEq(extractBrand("Giacca North Face uomo", null), "The North Face", "North Face -> The North Face");
+});
+
+Deno.test("GPS watch compatibility rejects padel rackets, running shoes, smart rings, fashion watches, helmets, cables & studs", () => {
+  const mk = (canonical_name: string, brand: string | null, category: string, best_price: number, title?: string) => ({
+    canonical_name,
+    brand,
+    category,
+    gender: "Unisex",
+    best_price,
+    offers: [{ title: title ?? canonical_name, url: "https://example.com/item" }],
+  });
+
+  // Positive real GPS watches
+  assertEq(isProductCompatible(mk("Garmin Forerunner 55", "Garmin", "gps_watch", 124.99), "gps_watch", "Orologi da corsa"), true, "Forerunner 55 accepted");
+  assertEq(isProductCompatible(mk("Garmin Forerunner 265", "Garmin", "gps_watch", 299.0), "gps_watch", "Orologi da corsa"), true, "Forerunner 265 accepted");
+  assertEq(isProductCompatible(mk("Coros Pace 3", "Coros", "gps_watch", 229.0), "gps_watch", "Orologi da corsa"), true, "Coros Pace 3 accepted");
+  assertEq(isProductCompatible(mk("Suunto Run", "Suunto", "gps_watch", 149.0), "gps_watch", "Orologi da corsa"), true, "Suunto Run accepted");
+  assertEq(isProductCompatible(mk("Polar Pacer", "Polar", "gps_watch", 169.0), "gps_watch", "Orologi da corsa"), true, "Polar Pacer accepted");
+  assertEq(isProductCompatible(mk("Garmin Fēnix 8 Solar", "Garmin", "gps_watch", 899.0), "gps_watch", "Orologi da corsa"), true, "Garmin Fenix diacritic accepted");
+
+  // Negative polluted items seen in production screenshots & audit
+  assertEq(isProductCompatible(mk("Garmin Fenix Iii 12K Carbon Javi", "Garmin", "gps_watch", 174.5), "gps_watch", "Orologi da corsa"), false, "Siux Fenix 12K padel racket rejected");
+  assertEq(isProductCompatible(mk("Under Armour Chaussures Charged Vantage 2 Rose Femme", "Under Armour", "gps_watch", 85.0), "gps_watch", "Orologi da corsa"), false, "UA Charged Vantage shoe rejected");
+  assertEq(isProductCompatible(mk("Amazfit Anello Connesso Helio Ring", "Amazfit", "gps_watch", 159.0), "gps_watch", "Orologi da corsa"), false, "Amazfit Helio Ring rejected");
+  assertEq(isProductCompatible(mk("Casio Gma S140M 7Aer G-Shock", "Casio", "gps_watch", 112.94), "gps_watch", "Orologi da corsa"), false, "Casio G-Shock fashion watch rejected");
+  assertEq(isProductCompatible(mk("Smith Casco Sci Vantage Mips", "Smith", "gps_watch", 179.0), "gps_watch", "Orologi da corsa"), false, "Smith Vantage ski helmet rejected");
+  assertEq(isProductCompatible(mk("Adidas Tacchetti Adizero Instinct 2 0", "Adidas", "gps_watch", 14.99), "gps_watch", "Orologi GPS da corsa più economici"), false, "Adidas football studs rejected");
+  assertEq(isProductCompatible(mk("Garmin Cavo Ricarica Usb Forerunner", "Garmin", "gps_watch", 19.99), "gps_watch", "Orologi da corsa"), false, "USB charger cable rejected");
+  assertEq(isProductCompatible(mk("Suunto Shrm2 Hr Belt", "Suunto", "gps_watch", 69.0), "gps_watch", "Orologi da corsa"), false, "HR belt rejected");
+  assertEq(isProductCompatible(mk("Garmin Approach S44 Golf", "Garmin", "gps_watch", 289.0), "gps_watch", "Orologi da corsa"), false, "Golf watch rejected on running query");
+  assertEq(isProductCompatible(mk("Garmin Forerunner 255 Second Hand", "Garmin", "gps_watch", 149.0), "gps_watch", "Orologi da corsa"), false, "Second-hand watch rejected");
+});
+
+Deno.test("Cross-sport compatibility guardrails: shoes spikes/backpacks, padel balls/shovels, eyewear ski goggles, smart trainer mats, long-t", () => {
+  const mk = (canonical_name: string, brand: string | null, category: string, best_price: number) => ({
+    canonical_name,
+    brand,
+    category,
+    gender: "Uomo",
+    best_price,
+    offers: [{ title: canonical_name, url: "https://example.com/item" }],
+  });
+
+  // Track spikes & backpacks blocked for road running shoes
+  assertEq(isProductCompatible(mk("Puma Evospeed Javelin 11", "Puma", "shoes", 149.0), "shoes", "Puma Deviate Nitro Elite"), false, "Javelin spike rejected");
+  assertEq(isProductCompatible(mk("Puma Evospeed Triple Jump 10", "Puma", "shoes", 129.0), "shoes", "Puma Deviate Nitro Elite"), false, "Triple jump spike rejected");
+  assertEq(isProductCompatible(mk("Asics Zaino Lightweight 10L", "Asics", "shoes", 45.0), "shoes", "Scarpe running Asics"), false, "10L backpack rejected for shoes");
+
+  // Padel rackets reject ball boxes & garden shovel
+  assertEq(isProductCompatible(mk("Bullpadel Scatola 24 Tubi Palline Premium Pro", "Bullpadel", "padel", 119.0), "padel_racket", "Racchette da padel"), false, "24-tube ball box rejected");
+  assertEq(isProductCompatible(mk("Pala Terra Senza Manico", null, "padel", 42.0), "padel_racket", "Racchette da padel"), false, "Garden shovel rejected");
+  assertEq(isProductCompatible(mk("Bullpadel Vertex 05", "Bullpadel", "racket", 219.0), "padel_racket", "Racchette da padel"), true, "Real Bullpadel Vertex accepted");
+
+  // Eyewear rejects ski goggles & spare lenses
+  assertEq(isProductCompatible(mk("Oakley Maschera Sci Flight Deck", "Oakley", "eyewear", 159.0), "eyewear", "Occhiali da ciclismo"), false, "Ski goggle rejected");
+  assertEq(isProductCompatible(mk("Oakley Lenti Ricambio Prizm Road Sutro", "Oakley", "eyewear", 69.0), "eyewear", "Occhiali da ciclismo"), false, "Spare lens rejected");
+  assertEq(isProductCompatible(mk("Oakley Sutro Prizm Road", "Oakley", "eyewear", 139.0), "eyewear", "Occhiali da ciclismo"), true, "Real Oakley Sutro accepted");
+
+  // Smart trainer rejects mats & foam rollers
+  assertEq(isProductCompatible(mk("Tacx Tappetino Rollable Trainer Mat", "Tacx", "trainer", 69.0), "smart_trainer", "Rullo smart bici"), false, "Trainer mat rejected");
+  assertEq(isProductCompatible(mk("Rullo Massaggio Schiuma Foam Roller", null, "trainer", 29.0), "smart_trainer", "Rullo smart bici"), false, "Foam roller rejected");
+  assertEq(isProductCompatible(mk("Tacx Flux 2 Smart", "Tacx", "trainer", 489.0), "smart_trainer", "Rullo smart bici"), true, "Real Tacx Flux 2 Smart accepted");
+
+  // Football/calcetto rejects tennis shoes
+  assertEq(isProductCompatible(mk("Nike Nikecourt Vapor Lite 2 Tennis", "Nike", "shoes", 69.0), "football_boots", "Scarpe calcetto sintetico taglia 42"), false, "NikeCourt tennis shoe rejected for calcetto");
+
+  // On Running Long-T accepted for long_sleeve_top
+  assertEq(isProductCompatible(mk("On Performance Long-T", "On", "top", 89.0), "long_sleeve_top", "Long sleeve On uomo"), true, "On Performance Long-T accepted");
+  assertEq(isProductCompatible(mk("Maglia Club Long T", "On", "top", 65.0), "long_sleeve_top", "Long sleeve On uomo"), true, "On Club Long-T accepted");
+});
+
+Deno.test("buildCatalogSearchTerms expands Gore-Tex -> GTX, brand road flagships, calcetto turf, and buildCanonicalMergeKey collapses watch/trainer variants", () => {
+  const gtxTerms = buildCatalogSearchTerms({
+    rawQuery: "Scarpe trail running gore-tex",
+    keywords: ["scarpe trail running gore-tex"],
+    brand: null,
+    productType: "trail_shoes",
+    entityTokens: [],
+  });
+  assert(gtxTerms.some((t) => /\bgtx\b/i.test(t)), `Gore-Tex query must expand to GTX terms, got: ${JSON.stringify(gtxTerms)}`);
+
+  const nbRoadTerms = buildCatalogSearchTerms({
+    rawQuery: "New Balance da corsa",
+    keywords: ["New Balance Fresh Foam 1080"],
+    brand: "New Balance",
+    productType: "shoes",
+    entityTokens: [],
+  });
+  assert(nbRoadTerms.some((t) => /1080/i.test(t) && !/fresh\s*foam/i.test(t)), `Tech fabric stripped to match canonical_name: ${JSON.stringify(nbRoadTerms)}`);
+
+  assertEq(extractSpecificEntityTokens("Scarpe calcetto sintetico taglia 42", null), [], "'sintetico' must NOT become a blocking entity token");
+
+  assertEq(
+    buildCanonicalMergeKey("Tacx Rullo Flux 2 Smart", "Tacx"),
+    buildCanonicalMergeKey("Tacx Flux 2 Smart", "Tacx"),
+    "Smart trainer 'Rullo' prefix merges cleanly",
+  );
+  assertEq(
+    buildCanonicalMergeKey("Garmin Forerunner 55 Grigiastro", "Garmin"),
+    buildCanonicalMergeKey("Garmin Forerunner 55", "Garmin"),
+    "Watch colorway 'Grigiastro' merges cleanly",
+  );
+  assertEq(
+    buildCanonicalMergeKey("Polar Pacer Notturno", "Polar"),
+    buildCanonicalMergeKey("Polar Pacer", "Polar"),
+    "Watch colorway 'Notturno' merges cleanly",
+  );
+});

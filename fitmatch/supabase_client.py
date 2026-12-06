@@ -35,227 +35,272 @@ STORE_METADATA = {
     "cisalfa": {
         "name": "Cisalfa Sport",
         "base_url": "https://www.cisalfasport.it",
-        "rating": "4.8",
-        "review_count": "18.2k recensioni",
+        "rating": "2.6",
+        "review_count": "1,9K recensioni",
         "description": "Leader italiano nella vendita di abbigliamento, calzature e attrezzature sportive dei migliori marchi mondiali.",
         "full_description": "Fondata nel 1977, Cisalfa Sport è la catena di articoli sportivi numero uno in Italia con oltre 160 megastore fisici. Offre la massima sicurezza per gli acquisti con garanzia ufficiale, prodotti 100% autentici dei top brand (Nike, adidas, Asics, Hoka) e la possibilità di effettuare resi e cambi sia online che comodamente in qualsiasi punto vendita sul territorio nazionale.",
         "badges": ["Rivenditore Ufficiale", "160+ Negozi in Italia", "Reso 30 Giorni", "Garanzia Italia"],
         "highlights": ["160+ Punti Vendita Fisici", "Reso Facile in Negozio", "Top Brand Certificati"],
-        "location": "Sede & Magazzino Centrale: Curno (BG), Italia",
+        "location": "160+ Megastore in Italia • Sede: Curno (BG)",
         "shipping_info": "Spedizione standard 9,90 € • Gratuita da 99,00 € (o gratis con ritiro in negozio)",
         "shipping_rule": {"standard": 9.90, "free_threshold": 99.0, "label": "Gratis da 99 €", "courier": "BRT / GLS"},
         "return_policy": "30 giorni per reso online o in qualsiasi negozio",
-        "rating_breakdown": {"score": 4.8, "positive_pct": "96%", "review_count": "18.200+", "platform": "Trustpilot / Feedaty"}
+        "rating_breakdown": {"score": 2.6, "positive_pct": "52%", "review_count": "1.900+", "platform": "Trustpilot"}
     },
     "maxisport": {
         "name": "Maxi Sport",
         "base_url": "https://www.maxisport.com",
-        "rating": "4.9",
-        "review_count": "24.5k recensioni",
+        "rating": "3.9",
+        "review_count": "1,5K recensioni",
         "description": "Oltre 30 anni di passione sport & street style con le ultime novità running, trail e moda sportswear.",
         "full_description": "Maxi Sport è una delle eccellenze italiane nel retail specializzato sport e lifestyle con megastore moderni in Lombardia e un e-commerce pluripremiato. Uno staff di oltre 200 tecnici ed esperti seleziona con cura ogni modello per assicurare al cliente la miglior scarpa per il proprio appoggio e stile di corsa, garantendo trasparenza e resi rapidi.",
-        "badges": ["Spedizione Rapida", "Reso Gratuito", "Rivenditore Autorizzato", "Assistenza Dedicata"],
-        "highlights": ["Consulenza Tecnica Running", "Reso Rapido & Gratuito", "Oltre 30 Anni di Esperienza"],
-        "location": "Sede & Hub Logistico: Merate (LC), Italia",
+        "badges": ["Spedizione Rapida", "Reso Facile", "Rivenditore Autorizzato", "Assistenza Dedicata"],
+        "highlights": ["Consulenza Tecnica Running", "Reso entro 30 Giorni", "Oltre 30 Anni di Esperienza"],
+        "location": "Megastore in Lombardia • Hub: Merate (LC)",
         "shipping_info": "Spedizione standard 7,90 € • Gratuita in tutta Italia per ordini superiori a 99,00 €",
         "shipping_rule": {"standard": 7.90, "free_threshold": 99.0, "label": "Gratis da 99 €", "courier": "GLS / DHL"},
         "return_policy": "Reso facile entro 30 giorni",
-        "rating_breakdown": {"score": 4.9, "positive_pct": "98%", "review_count": "24.500+", "platform": "Feedaty / Recensioni Certificate"}
+        "rating_breakdown": {"score": 3.9, "positive_pct": "78%", "review_count": "1.500+", "platform": "Trustpilot"}
     },
     "misterrunning": {
         "name": "Mister Running",
         "base_url": "https://www.misterrunning.com",
         "rating": "4.9",
-        "review_count": "15.1k recensioni",
+        "review_count": "37,2K recensioni",
         "description": "Lo specialista online del running con la più vasta gamma di scarpe tecniche, abbigliamento e accessori.",
-        "full_description": "Mister Running è il portale specializzato leader in Europa per atleti, podisti e maratoneti. Gestito da runner professionisti ed entusiasti della disciplina, il catalogo comprende le ultime novità di scarpe da gara in carbonio, modelli daily training e trail con disponibilità reale in magazzino, miglior prezzo garantito e spedizioni veloci con tracciamento in tempo reale.",
-        "badges": ["Spedizione 24/48h", "Prezzo Minimo Garantito", "Reso 14 Giorni", "100% Originale"],
+        "full_description": "Mister Running è il portale specializzato leader in Europa per atleti, podisti e maratoneti. Gestito da runner professionisti ed entusiasti della disciplina, il catalogo comprende le ultime novità di scarpe da gara in carbonio, modelli daily training e trail con disponibilità reale in magazzino e spedizioni veloci con tracciamento in tempo reale.",
+        "badges": ["Spedizione 24/48h", "Stock Reale", "Reso 14 Giorni", "100% Originale"],
         "highlights": ["Specialista Tecnico Running", "Stock 100% Reale", "Spedizione Espressa 24h"],
-        "location": "Sede & Magazzino Centrale: Cosenza, Italia",
+        "location": "Hub Logistico & Negozio: Cosenza, Italia",
         "shipping_info": "Spedizione standard 4,90 € • Gratuita in tutta Italia per ordini da 49,00 €",
         "shipping_rule": {"standard": 4.90, "free_threshold": 49.0, "label": "Gratis da 49 €", "courier": "DHL / UPS"},
-        "return_policy": "Reso garantito e rimborso immediato",
-        "rating_breakdown": {"score": 4.9, "positive_pct": "98%", "review_count": "15.100+", "platform": "Trustpilot / Trusted Shops"}
+        "return_policy": "Reso garantito e rimborso rapido entro 14 giorni",
+        "rating_breakdown": {"score": 4.9, "positive_pct": "98%", "review_count": "37.250+", "platform": "Trustpilot"}
     },
     "nencini": {
         "name": "Nencini Sport",
         "base_url": "https://www.nencinisport.it",
-        "rating": "4.7",
-        "review_count": "9.8k recensioni",
+        "rating": "4.8",
+        "review_count": "170K recensioni",
         "description": "Punto di riferimento toscano e online per lo sport con offerte esclusive outlet e migliori marche.",
         "full_description": "Nato nel 1954 in Toscana, Nencini Sport unisce una lunga tradizione familiare a una moderna piattaforma online. Punto di forza è l'ampiezza dell'assortimento con offerte outlet esclusive e sconti continuativi sui modelli di fine serie e nuovi arrivi, con la sicurezza di prodotti rigorosamente originali e un servizio clienti sempre attivo.",
         "badges": ["Outlet & Novità", "Consegna Espressa", "Pagamenti Sicuri", "Garanzia Ufficiale"],
-        "highlights": ["Tradizione dal 1954", "Grandi Sconti Outlet", "Assistenza Clienti Telefonica"],
-        "location": "Sede & Magazzino: Calenzano (FI), Italia",
+        "highlights": ["Tradizione dal 1954", "Grandi Sconti Outlet", "Reso 30 Giorni"],
+        "location": "Megastore & Hub: Calenzano (FI), Italia",
         "shipping_info": "Spedizione standard 5,90 € • Gratuita per ordini superiori a 100,00 €",
-        "shipping_rule": {"standard": 5.90, "free_threshold": 100.0, "label": "Gratis da 100 €", "courier": "BRT Espresso"},
-        "return_policy": "30 giorni per reso e cambio taglia",
-        "rating_breakdown": {"score": 4.7, "positive_pct": "94%", "review_count": "9.800+", "platform": "Trustpilot / E-Commerce Sicuro"}
+        "shipping_rule": {"standard": 5.90, "free_threshold": 100.0, "label": "Gratis da 100 €", "courier": "BRT / UPS / DHL"},
+        "return_policy": "30 giorni per reso o cambio taglia",
+        "rating_breakdown": {"score": 4.8, "positive_pct": "96%", "review_count": "170.000+", "platform": "Trustpilot / Feedaty"}
     },
     "top4running": {
         "name": "Top4Running",
         "base_url": "https://top4running.it",
         "rating": "4.8",
-        "review_count": "11.3k recensioni",
+        "review_count": "7,9K recensioni",
         "description": "La destinazione europea per runner, atleti da pista e maratoneti con scarpe racing d'élite.",
         "full_description": "Top4Running fa parte di Top4Sport, uno dei network sportivi più all'avanguardia in Europa. Collabora direttamente con i dipartimenti racing di Nike, Asics e adidas per portare in anteprima le scarpe da record, unendo tecnologia all'esperienza del Top4Running Club.",
         "badges": ["Top Club Sconti", "Scarpe da Gara", "Reso 30 Giorni", "Spedizione Veloce"],
         "highlights": ["Anteprime Super-Shoes", "Top4Running Club Vantaggi", "Community Atleti Internazionali"],
-        "location": "Hub Logistico Centrale: Praga, Unione Europea",
+        "location": "Hub Centrale: Praga, Unione Europea",
         "shipping_info": "Spedizione standard 4,90 € • Gratuita per ordini a partire da 75,00 €",
         "shipping_rule": {"standard": 4.90, "free_threshold": 75.0, "label": "Gratis da 75 €", "courier": "DPD / BRT"},
-        "return_policy": "30 giorni di reso semplice e sicuro",
-        "rating_breakdown": {"score": 4.8, "positive_pct": "96%", "review_count": "11.300+", "platform": "Trustpilot / Heureka Certified"}
+        "return_policy": "30 giorni per il reso semplice e veloce",
+        "rating_breakdown": {"score": 4.8, "positive_pct": "96%", "review_count": "7.900+", "platform": "Trustpilot"}
     },
     "runningwarehouse": {
         "name": "Running Warehouse Europe",
         "base_url": "https://www.runningwarehouse.eu",
-        "rating": "4.9",
-        "review_count": "32.0k recensioni",
+        "rating": "3.5",
+        "review_count": "32 recensioni",
         "description": "Il colosso globale del running con la selezione tecnica più approfondita per maratona, trail e ultra.",
-        "full_description": "Nato in California e affermatosi in tutto il mondo, Running Warehouse Europe è il punto di riferimento assoluto per ampiezza di taglie, schede tecniche dettagliate (drop, peso al grammo, altezza suola) e un servizio post-vendita leggendario, che include una politica di reso fino a 60 giorni.",
+        "full_description": "Nato in California e affermatosi in Europa per ampiezza di taglie, schede tecniche dettagliate e un servizio post-vendita con reso fino a 60 giorni.",
         "badges": ["Catalogo Globale", "Consulenza Tecnica", "Reso 60 Giorni", "Stock Certificato"],
-        "highlights": ["Schede Tecniche al Millimetro", "Reso Record 60 Giorni", "Assortimento Taglie Unico"],
-        "location": "Hub Europeo: Schutterwald, Germania (UE)",
-        "shipping_info": "Spedizione standard 10,00 € • Gratuita per l'Italia per ordini superiori a 59,00 €",
-        "shipping_rule": {"standard": 10.00, "free_threshold": 59.0, "label": "Gratis da 59 €", "courier": "UPS Standard"},
+        "highlights": ["Schede Tecniche Dettagliate", "Reso Esteso 60 Giorni", "Assortimento Taglie Unico"],
+        "location": "Hub Europeo: Schutterwald, Germania",
+        "shipping_info": "Spedizione standard 10,00 € • Gratuita in Italia per ordini da 59,00 €",
+        "shipping_rule": {"standard": 10.00, "free_threshold": 59.0, "label": "Gratis da 59 €", "courier": "UPS / FedEx / DHL"},
         "return_policy": "Fino a 60 giorni per il reso gratuito o cambio",
-        "rating_breakdown": {"score": 4.9, "positive_pct": "99%", "review_count": "32.000+", "platform": "Trustpilot / Trusted Shops Global"}
+        "rating_breakdown": {"score": 3.5, "positive_pct": "70%", "review_count": "32", "platform": "Trustpilot"}
     },
     "deporvillage": {
         "name": "Deporvillage",
         "base_url": "https://www.deporvillage.it",
-        "rating": "4.3",
-        "review_count": "92.5k recensioni",
-        "description": "Leader nel Sud Europa per ciclismo, outdoor, elettronica sportiva, occhiali tecnici e nutrizione.",
-        "full_description": "Deporvillage è il punto di riferimento per gli appassionati di sport outdoor in Italia, Spagna e Francia. Con oltre 100.000 articoli a catalogo, si distingue per la straordinaria profondità di gamma negli accessori per ciclismo, smartwatch e cardiofrequenzimetri Garmin e Polar, occhiali sportivi Oakley e integratori dei migliori brand mondiali.",
-        "badges": ["Specialista Ciclismo & Outdoor", "90k+ Recensioni Verificate", "Reso 365 Giorni", "Garmin & Oakley Partner"],
+        "rating": "4.5",
+        "review_count": "486K recensioni",
+        "description": "Leader nel Sud Europa per ciclismo, outdoor, running, smartwatch GPS e attrezzatura tecnica.",
+        "full_description": "Deporvillage offre oltre 100.000 articoli per ciclismo, running, trail, smartwatch GPS e outdoor con consegna rapida in Italia e reso esteso.",
+        "badges": ["Specialista Ciclismo & Outdoor", "486K Recensioni", "Reso 365 Giorni", "Garmin & Oakley Partner"],
         "highlights": ["Catalogo Accessori N.1", "Reso Esteso 365 Giorni", "Spedizione Tracciata 24/48h"],
-        "location": "Hub Logistico: Barcellona (Spagna) con spedizione rapida in Italia",
-        "shipping_info": "Spedizione standard 4,99 € • Gratuita in tutta Italia per ordini superiori a 80,00 €",
+        "location": "Hub Logistico: Barcellona, Spagna",
+        "shipping_info": "Spedizione standard 4,99 € • Gratuita da 80,00 € con GLS / DPD",
         "shipping_rule": {"standard": 4.99, "free_threshold": 80.0, "label": "Gratis da 80 €", "courier": "GLS / DPD"},
-        "return_policy": "Fino a 365 giorni per reso o sostituzione",
-        "rating_breakdown": {"score": 4.3, "positive_pct": "91%", "review_count": "92.500+", "platform": "Trustpilot Verified Reviews"}
+        "return_policy": "Reso esteso fino a 365 giorni dalla consegna",
+        "rating_breakdown": {"score": 4.5, "positive_pct": "90%", "review_count": "486.000+", "platform": "Trustpilot"}
     },
     "alltricks": {
         "name": "Alltricks",
         "base_url": "https://www.alltricks.it",
-        "rating": "4.4",
-        "review_count": "45.8k recensioni",
+        "rating": "4.2",
+        "review_count": "1,3K recensioni",
         "description": "Gigante europeo di ciclismo, trail, elettronica Garmin e attrezzatura fitness (Gruppo Decathlon).",
-        "full_description": "Fondata da ciclisti ed entrata a far parte della galassia Decathlon, Alltricks è la mecca europea per chi cerca componenti, ciclocomputer, caschi ad alta protezione, accessori per il recupero muscolare come pistole massaggianti Theragun e abbigliamento trail d'alta quota, garantendo spedizioni rapide con corriere espresso.",
-        "badges": ["Gruppo Decathlon", "Spedizione Bartolini 24/48h", "Prezzo Minimo Garantito", "Reso Facile 60 Giorni"],
+        "full_description": "Fondata da ciclisti ed entrata a far parte del gruppo Decathlon, Alltricks è la destinazione europea per ciclismo, trail running, GPS Garmin e recupero muscolare con spedizioni rapide.",
+        "badges": ["Gruppo Decathlon", "Spedizione Bartolini 24/48h", "Reso Facile 60 Giorni"],
         "highlights": ["Garanzia Gruppo Decathlon", "Spedizione Rapida Bartolini", "Esperti Ciclismo & Fitness"],
-        "location": "Piattaforma Logistica Europea: Châteaudun (Francia) con consegna diretta Italia",
-        "shipping_info": "Spedizione standard 4,99 € • Gratuita con Bartolini per ordini a partire da 69,00 €",
+        "location": "Hub Europeo: Châteaudun, Francia",
+        "shipping_info": "Spedizione standard 4,99 € • Gratuita da 69,00 € con Bartolini (BRT)",
         "shipping_rule": {"standard": 4.99, "free_threshold": 69.0, "label": "Gratis da 69 €", "courier": "Bartolini (BRT)"},
-        "return_policy": "Fino a 60 giorni per il reso (100 giorni con Alltricks+)",
-        "rating_breakdown": {"score": 4.4, "positive_pct": "92%", "review_count": "45.800+", "platform": "Trustpilot / Avis Vérifiés"}
+        "return_policy": "Reso semplice entro 60 giorni (100 giorni con Alltricks+)",
+        "rating_breakdown": {"score": 4.2, "positive_pct": "84%", "review_count": "1.323", "platform": "Trustpilot"}
     },
     "decathlon": {
         "name": "Decathlon",
         "base_url": "https://www.decathlon.it",
-        "rating": "4.6",
-        "review_count": "150k+ recensioni",
-        "description": "Il colosso mondiale degli articoli sportivi per tutti i livelli, dal principiante al professionista.",
-        "full_description": "Decathlon è leader mondiale nella distribuzione di attrezzatura sportiva con oltre 140 negozi in Italia. Offre marche proprie rinomate (Kiprun, Kalenji, Van Rysel, Kuikma) e i migliori marchi mondiali con garanzia ufficiale e reso gratuito.",
+        "rating": "1.5",
+        "review_count": "2,7K recensioni",
+        "description": "Il colosso mondiale degli articoli sportivi per ogni disciplina, dal principiante all'atleta esperto.",
+        "full_description": "Decathlon distribuisce attrezzatura sportiva in oltre 140 negozi in Italia, combinando i brand tecnici proprietari (Kiprun, Van Rysel, Kuikma) con i grandi marchi internazionali.",
         "badges": ["140+ Negozi in Italia", "Reso 365 Giorni", "Garanzia Decathlon", "Ritiro Gratuito"],
         "highlights": ["140+ Negozi Fisici", "Reso 365 Giorni per Soci", "Marchi Esclusivi Kiprun & Van Rysel"],
-        "location": "Sede & Hub Italia: Desio (MB), Italia",
-        "shipping_info": "Spedizione standard 3,99 € • Gratuita a partire da 50,00 € o con ritiro in negozio",
-        "shipping_rule": {"standard": 3.99, "free_threshold": 50.0, "label": "Gratis da 50 €", "courier": "Corriere Espresso"},
-        "return_policy": "Fino a 365 giorni per i possessori di Carta Decathlon",
-        "rating_breakdown": {"score": 4.6, "positive_pct": "93%", "review_count": "150.000+", "platform": "Trustpilot / Recensioni Verificate"}
+        "location": "140+ Negozi in Italia • Hub: Desio (MB)",
+        "shipping_info": "Spedizione standard 4,99 € • Gratuita da 60,00 € o ritiro gratuito in negozio",
+        "shipping_rule": {"standard": 4.99, "free_threshold": 60.0, "label": "Gratis da 60 €", "courier": "Corriere Espresso"},
+        "return_policy": "Reso entro 365 giorni per i titolari di Carta Decathlon",
+        "rating_breakdown": {"score": 1.5, "positive_pct": "30%", "review_count": "2.690", "platform": "Trustpilot"}
     },
     "sportler": {
         "name": "Sportler",
         "base_url": "https://www.sportler.com",
-        "rating": "4.7",
-        "review_count": "28.4k recensioni",
-        "description": "Lo specialista della passione sportiva nel Nord Italia e sulle Alpi con oltre 30 megastore per running, outdoor e montagna.",
-        "full_description": "Fondata a Bolzano nel 1977, Sportler è una delle realtà storiche più prestigiose del retail sportivo italiano ed europeo con megastore innovativi tra Trentino-Alto Adige, Veneto, Friuli e Austria. Seleziona i migliori marchi mondiali per la corsa su strada, trail alpino, scialpinismo e trekking, garantendo consulenza tecnica approfondita e assistenza post-vendita d'eccellenza.",
+        "rating": "3.6",
+        "review_count": "400 recensioni",
+        "description": "Lo specialista alpino nel Nord Italia con oltre 30 megastore per running, outdoor, sci e ciclismo.",
+        "full_description": "Fondata a Bolzano nel 1977, Sportler è la realtà di riferimento dell'arco alpino per corsa, trail, trekking, alpinismo, sci e ciclismo con consulenza specializzata.",
         "badges": ["30+ Megastore Alpini", "Fondata nel 1977", "Reso 30 Giorni", "Specialista Running & Outdoor"],
         "highlights": ["30+ Megastore nel Nord Italia", "Consulenza Tecnica Alpina", "Spedizione Veloce 24/48h"],
-        "location": "Sede & Hub Centrale: Bolzano (BZ), Alto Adige, Italia",
-        "shipping_info": "Spedizione standard 5,00 € • Gratuita in tutta Italia a partire da 50,00 €",
-        "shipping_rule": {"standard": 5.00, "free_threshold": 50.0, "label": "Gratis da 50 €", "courier": "GLS / DPD"},
-        "return_policy": "30 giorni per il reso online o in qualsiasi megastore Sportler",
-        "rating_breakdown": {"score": 4.7, "positive_pct": "95%", "review_count": "28.400+", "platform": "Trustpilot / Feedaty"}
+        "location": "30+ Megastore Alpini • Sede: Bolzano (BZ)",
+        "shipping_info": "Spedizione standard 4,95 € • Gratuita da 100,00 € con SDA / Corriere Espresso",
+        "shipping_rule": {"standard": 4.95, "free_threshold": 100.0, "label": "Gratis da 100 €", "courier": "SDA / Corriere Espresso"},
+        "return_policy": "Reso entro 30 giorni online o nei megastore Sportler",
+        "rating_breakdown": {"score": 3.6, "positive_pct": "72%", "review_count": "400", "platform": "Trustpilot"}
     },
     "nike": {
         "name": "Nike",
         "base_url": "https://www.nike.com/it",
-        "rating": "4.9",
-        "review_count": "180k+ recensioni",
-        "description": "Store ufficiale del brand leader mondiale nello sportswear, nella corsa su strada, maratona e innovazione tecnologica.",
-        "full_description": "Fondata nel 1964 come Blue Ribbon Sports e divenuta Nike nel 1971, l'iconico marchio con lo Swoosh è il riferimento mondiale assoluto per l'innovazione tecnologica nella corsa, dalle serie leggendarie Pegasus e Vomero fino alle rivoluzionarie scarpe da gara ZoomX Vaporfly e Alphafly. Lo store ufficiale garantisce prodotti 100% autentici, edizioni limitate esclusive e reso gratuito.",
+        "rating": "1.5",
+        "review_count": "13,2K recensioni",
+        "description": "Nike è leader mondiale nella progettazione e vendita di calzature, abbigliamento e attrezzature sportive di massimo livello.",
+        "full_description": "Fondata nel 1964 a Beaverton (Oregon), Nike ispira e supporta atleti di ogni disciplina in tutto il mondo con continue innovazioni tecniche come le schiume ZoomX e le piastre in fibra di carbonio Flyplate.",
         "badges": ["Brand Ufficiale", "Prodotti 100% Originali", "Reso 30 Giorni Gratuito", "Garanzia Ufficiale Nike"],
         "highlights": ["Store Ufficiale Diretto", "Esclusive & Edizioni Limitate", "Reso Facile & Gratuito"],
-        "location": "Nike European Operations Netherlands / Hub Italia",
-        "shipping_info": "Spedizione standard 5,00 € • Gratuita a partire da 99,00 € (o sempre gratuita per i Nike Member)",
+        "location": "Beaverton, Oregon, USA • Megastore in Italia",
+        "shipping_info": "Spedizione standard 5,00 € • Gratuita per membri Nike o ordini superiori a 99 €",
         "shipping_rule": {"standard": 5.00, "free_threshold": 99.0, "label": "Gratis da 99 €", "courier": "UPS / DPD"},
-        "return_policy": "30 giorni per reso gratuito online o nei Nike Store",
-        "rating_breakdown": {"score": 4.9, "positive_pct": "97%", "review_count": "180.000+", "platform": "Trustpilot / Nike Reviews"}
+        "return_policy": "Reso gratuito entro 30 giorni per i membri Nike",
+        "rating_breakdown": {"score": 1.5, "positive_pct": "30%", "review_count": "13.200", "platform": "Trustpilot"}
     },
     "adidas": {
         "name": "Adidas",
         "base_url": "https://www.adidas.it",
-        "rating": "4.9",
-        "review_count": "145k+ recensioni",
-        "description": "Store ufficiale del brand globale pioniere nell'innovazione sportiva, maratona e outdoor Terrex.",
-        "full_description": "Fondata in Germania nel 1949, Adidas è sinonimo di innovazione atletica globale con le sue rivoluzionarie mescole Lightstrike Pro, ammortizzazione Boost e mescole suola Continental. Dalla serie record da maratona Adizero alla linea tecnica alpina Terrex, lo store ufficiale italiano assicura collezioni autentiche al 100%, edizioni esclusive e programma fedeltà adiClub.",
+        "rating": "1.5",
+        "review_count": "603 recensioni",
+        "description": "Innovazione e stile: scarpe, abbigliamento e accessori per lo sport e lo streetwear.",
+        "full_description": "Da decenni icona globale dello sport con le celebri tecnologie Boost e Lightstrike Pro per maratone mondiali e la collezione Originals per lo stile urbano.",
         "badges": ["Brand Ufficiale", "Collezioni Esclusive", "Reso 30 Giorni Gratuito", "adiClub Member"],
         "highlights": ["Store Ufficiale Diretto", "Tecnologie Adizero & Terrex", "Reso Facile Entro 30gg"],
-        "location": "Sede Globale: Herzogenaurach (Germania) / Filiale Italia: Monza",
-        "shipping_info": "Spedizione standard 4,99 € • Gratuita a partire da 50,00 € (o sempre gratuita per i membri adiClub)",
-        "shipping_rule": {"standard": 4.99, "free_threshold": 50.0, "label": "Gratis da 50 €", "courier": "DHL / GLS"},
-        "return_policy": "30 giorni per reso gratuito online",
-        "rating_breakdown": {"score": 4.9, "positive_pct": "96%", "review_count": "145.000+", "platform": "Trustpilot / Recensioni Verificate"}
+        "location": "Herzogenaurach, Germania • Negozi ufficiali in Italia",
+        "shipping_info": "Spedizione standard 4,99 € • Gratuita per membri adiClub o da 50 €",
+        "shipping_rule": {"standard": 4.99, "free_threshold": 50.0, "label": "Gratis da 50 €", "courier": "Poste / BRT"},
+        "return_policy": "Reso gratuito entro 60 giorni per i membri adiClub",
+        "rating_breakdown": {"score": 1.5, "positive_pct": "30%", "review_count": "603", "platform": "Trustpilot"}
     },
     "puma": {
         "name": "Puma",
         "base_url": "https://eu.puma.com/it/it",
         "rating": "1.5",
-        "review_count": "3.2k recensioni",
+        "review_count": "3,2K recensioni",
         "description": "Store ufficiale del brand sportivo globale leader per running NITRO, HYROX, calcio, basket e training.",
         "full_description": "Fondata a Herzogenaurach nel 1948, Puma unisce innovazione tecnica e velocità con le scarpe da gara e allenamento NITROFOAM, la suola ad alta trazione PUMAGRIP, la linea ufficiale HYROX, scarpini da calcio Ultra/Future e scarpe da basket. Lo store ufficiale italiano garantisce prodotti 100% autentici e reso gratuito.",
         "badges": ["Brand Ufficiale", "Prodotti 100% Originali", "Reso Gratuito 30 Giorni", "Spedizione DHL"],
         "highlights": ["Store Ufficiale Diretto", "Tecnologie NITRO & PUMAGRIP", "Reso Gratuito Entro 30gg"],
-        "location": "Sede Globale: Herzogenaurach, Germania • Store Ufficiale Italia",
-        "shipping_info": "Spedizione standard 4,95 € • Gratuita a partire da 50,00 € (30,00 € con account PUMA)",
+        "location": "Herzogenaurach, Germania • Store Ufficiale Italia",
+        "shipping_info": "Spedizione standard 4,95 € • Gratuita da 50,00 € (30,00 € con account PUMA)",
         "shipping_rule": {"standard": 4.95, "free_threshold": 50.0, "label": "Gratis da 50 €", "courier": "DHL"},
         "return_policy": "Reso gratuito entro 30 giorni (60 giorni con account PUMA)",
-        "rating_breakdown": {"score": 1.5, "positive_pct": "30%", "review_count": "3.200+", "platform": "Trustpilot Verified Reviews"}
+        "rating_breakdown": {"score": 1.5, "positive_pct": "30%", "review_count": "3.200", "platform": "Trustpilot"}
+    },
+    "tradeinn": {
+        "name": "Tradeinn",
+        "base_url": "https://www.tradeinn.com",
+        "rating": "3.3",
+        "review_count": "52,3K recensioni",
+        "description": "Gruppo e-commerce internazionale con milioni di articoli tecnici per running, outdoor, ciclismo e nuoto.",
+        "full_description": "Con sedi in Spagna e consegne in tutta Europa, Tradeinn (Runnerinn, Bikeinn, Trekkinn, Smashinn) riunisce i principali cataloghi sportivi mondiali con spedizioni tracciate.",
+        "badges": ["Catalogo Internazionale", "Spedizione Tracciata", "Reso 30 Giorni"],
+        "highlights": ["Runnerinn, Bikeinn, Trekkinn & Smashinn", "Ampio Catalogo Tecnico", "Spedizione Tracciata UE"],
+        "location": "Hub Europeo: Celrà (Girona), Spagna",
+        "shipping_info": "Spedizione standard a partire da 4,99 € con DHL / UPS / GLS / Poste",
+        "shipping_rule": {"standard": 4.99, "free_threshold": None, "label": "Da 4,99 €", "courier": "DHL / UPS / GLS / Poste"},
+        "return_policy": "Reso disponibile entro 30 giorni dalla ricezione",
+        "rating_breakdown": {"score": 3.3, "positive_pct": "66%", "review_count": "52.300+", "platform": "Trustpilot"}
+    },
+    "df_sportspecialist": {
+        "name": "DF Sport Specialist",
+        "base_url": "https://www.df-sportspecialist.it",
+        "rating": "4.6",
+        "review_count": "38K recensioni",
+        "description": "Catena storica italiana per montagna, outdoor, sci, running e abbigliamento tecnico multimarca.",
+        "full_description": "DF Sport Specialist unisce oltre 15 punti vendita nel Nord e Centro Italia a un catalogo online completo per montagna, alpinismo, sci, running e fitness.",
+        "badges": ["15+ Megastore in Italia", "Reso 30 Giorni", "Rivenditore Ufficiale"],
+        "highlights": ["Specialista Montagna, Sci & Running", "Reso Online o in Negozio", "Spedizione Espressa"],
+        "location": "15+ Megastore in Italia • Sede: Bevera di Sirtori (LC)",
+        "shipping_info": "Spedizione standard 8,00 € • Gratuita da 100,00 € con corriere espresso",
+        "shipping_rule": {"standard": 8.00, "free_threshold": 100.0, "label": "Gratis da 100 €", "courier": "Corriere Espresso"},
+        "return_policy": "Reso facile online o in negozio entro 30 giorni",
+        "rating_breakdown": {"score": 4.6, "positive_pct": "92%", "review_count": "38.000+", "platform": "Feedaty / Trustpilot"}
+    },
+    "bshopzone": {
+        "name": "Bshopzone",
+        "base_url": "https://www.bshopzone.it",
+        "rating": "4.5",
+        "review_count": "390 recensioni",
+        "description": "Specialista italiano di outdoor, alpinismo, arrampicata, trail running e sci-alpinismo.",
+        "full_description": "Gestito da B-side Factory S.a.s. con negozi a Torino e Avigliana, Bshopzone seleziona scarpe trail, attrezzatura tecnica da alpinismo, arrampicata e sport invernali dei migliori marchi (Arc'teryx, La Sportiva, Scarpa, Montura, Dynafit).",
+        "badges": ["Rivenditore Ufficiale", "Specialista Outdoor & Climbing", "Reso 14 Giorni"],
+        "highlights": ["Negozi a Torino & Avigliana", "Outdoor, Alpinismo & Trail", "Spedizione Express Italia"],
+        "location": "Torino & Avigliana (TO), Italia",
+        "shipping_info": "Spedizione Express 10,00 € • Gratuita da 99,00 € (100,00 € BRT Fermopoint)",
+        "shipping_rule": {"standard": 10.00, "free_threshold": 100.0, "label": "Gratis da 100 €", "courier": "BRT / SDA / GLS"},
+        "return_policy": "Reso entro 14 giorni dalla consegna",
+        "rating_breakdown": {"score": 4.5, "positive_pct": "90%", "review_count": "390", "platform": "Trustpilot"}
     },
     "bstn": {
         "name": "BSTN",
         "base_url": "https://www.bstn.com/eu_it",
         "rating": "4.4",
-        "review_count": "19.5k recensioni",
+        "review_count": "19,5K recensioni",
         "description": "Boutique europea di riferimento per sneaker running, basket, Jordan ed edizioni limitate sportswear.",
         "full_description": "Nata a Monaco di Baviera, BSTN è uno dei retailer europei più rinomati per sneaker tecniche, basket, running lifestyle e collaborazioni esclusive dei top brand (Nike, adidas, New Balance, Asics, Salomon, Jordan), con spedizioni rapide tracciate in tutta Italia.",
         "badges": ["Rivenditore Ufficiale", "Edizioni Limitate", "Spedizione Rapida UE", "100% Autentico"],
         "highlights": ["Top Sneaker & Basket", "Collaborazioni Esclusive", "Spedizione DHL/UPS"],
-        "location": "Sede & Hub Europeo: Monaco di Baviera (Germania)",
+        "location": "Monaco di Baviera, Germania • Store Europei",
         "shipping_info": "Spedizione standard 8,99 € • Gratuita per ordini superiori a 150,00 €",
         "shipping_rule": {"standard": 8.99, "free_threshold": 150.0, "label": "Gratis da 150 €", "courier": "DHL / UPS"},
-        "return_policy": "Reso entro 14 giorni dalla consegna",
-        "rating_breakdown": {"score": 4.4, "positive_pct": "90%", "review_count": "19.500+", "platform": "Trustpilot Verified Reviews"}
+        "return_policy": "Reso entro 14 giorni dalla consegna (etichetta reso dall'Italia 11,99 €)",
+        "rating_breakdown": {"score": 4.4, "positive_pct": "88%", "review_count": "19.500+", "platform": "Trustpilot"}
     },
     "footpatrol": {
         "name": "Footpatrol",
         "base_url": "https://www.footpatrol.it",
         "rating": "4.1",
-        "review_count": "8.4k recensioni",
+        "review_count": "8,4K recensioni",
         "description": "Storico sneaker store europeo con ampia selezione di scarpe running, lifestyle e sportswear autentico.",
-        "full_description": "Fondato nel 2002, Footpatrol è uno dei nomi storici europei nel mondo sneaker e sportswear (gruppo JD Sports). Offre collezioni ufficiali di Nike, adidas, New Balance, Asics, Salomon e Puma con spedizione tracciata in Italia.",
+        "full_description": "Fondato a Londra (Soho) nel 2002, Footpatrol è uno dei nomi storici europei nel mondo sneaker e sportswear (gruppo JD Sports). Offre collezioni ufficiali di Nike, adidas, New Balance, Asics, Salomon e Puma con spedizione tracciata in Italia.",
         "badges": ["Rivenditore Ufficiale", "Gruppo JD Sports", "Spedizione Tracciata", "100% Originale"],
         "highlights": ["Specialista Sneaker dal 2002", "Catalogo Esclusivo", "Spedizione Tracciata UE"],
-        "location": "Hub Europeo con consegna diretta Italia",
+        "location": "Londra (Soho), Regno Unito • Store Online Italia",
         "shipping_info": "Spedizione standard 7,00 € • Gratuita per ordini superiori a 120,00 €",
         "shipping_rule": {"standard": 7.00, "free_threshold": 120.0, "label": "Gratis da 120 €", "courier": "DPD / DHL"},
-        "return_policy": "Reso entro 28 giorni dalla consegna",
-        "rating_breakdown": {"score": 4.1, "positive_pct": "85%", "review_count": "8.400+", "platform": "Trustpilot Verified Reviews"}
+        "return_policy": "Reso entro 28 giorni dalla consegna tramite Portale Resi online (a carico del cliente)",
+        "rating_breakdown": {"score": 4.1, "positive_pct": "82%", "review_count": "8.400+", "platform": "Trustpilot"}
     }
 }
 
@@ -393,7 +438,10 @@ class SupabaseClient:
         offer: Offer
     ) -> None:
         """Upsert a canonical product and its retailer offer directly to Supabase Cloud PostgreSQL."""
-        if float(offer.price or 0.0) <= 0.0 or (category or "").strip().lower() == "non_sport":
+        price_f = float(offer.price or 0.0)
+        if price_f <= 0.0 or price_f >= 50000.0 or (category or "").strip().lower() == "non_sport":
+            return
+        if offer.product_id and str(offer.product_id).strip().startswith("["):
             return
 
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -429,8 +477,15 @@ class SupabaseClient:
         prev_price = self.get_offer_price(offer_id)
         price_changed = (prev_price is None or abs(prev_price - float(offer.price)) > 0.01)
 
-        orig_p = float(offer.original_price) if offer.original_price and float(offer.original_price) > float(offer.price) else None
-        disc_p = float(offer.discount_pct) if orig_p and offer.discount_pct else None
+        orig_p = (
+            float(offer.original_price)
+            if offer.original_price and price_f < float(offer.original_price) < 50000.0
+            else None
+        )
+        disc_p = round((1.0 - price_f / orig_p) * 100.0, 1) if orig_p else None
+        if disc_p is not None and disc_p > 90.0:
+            orig_p = None
+            disc_p = None
         offer_row = {
             "id": offer_id,
             "product_id": cluster_key,
@@ -705,7 +760,10 @@ class SupabaseClient:
         for it in items:
             ck = it["cluster_key"]
             off: Offer = it["offer"]
-            if float(off.price or 0.0) <= 0.0 or (it.get("category") or "").strip().lower() == "non_sport":
+            price_val = float(off.price or 0.0)
+            if price_val <= 0.0 or price_val >= 50000.0 or (it.get("category") or "").strip().lower() == "non_sport":
+                continue
+            if off.product_id and str(off.product_id).strip().startswith("["):
                 continue
             url_key = (off.store_id, off.url)
             if url_key in seen_store_urls:
@@ -737,9 +795,15 @@ class SupabaseClient:
 
             oid = f"{off.store_id}:{off.product_id or off.url}"
             seen_store_urls.add(url_key)
-            price_val = float(off.price)
-            orig_p = float(off.original_price) if off.original_price and float(off.original_price) > price_val else None
-            disc_p = float(off.discount_pct) if orig_p and off.discount_pct else None
+            orig_p = (
+                float(off.original_price)
+                if off.original_price and price_val < float(off.original_price) < 50000.0
+                else None
+            )
+            disc_p = round((1.0 - price_val / orig_p) * 100.0, 1) if orig_p else None
+            if disc_p is not None and disc_p > 90.0:
+                orig_p = None
+                disc_p = None
             ship_rule = STORE_SHIPPING_RULES.get((off.store_id or "").lower())
             ship_cost = calculate_shipping_cost(price_val, ship_rule) if ship_rule else 0.0
             offer_map[oid] = {
@@ -987,7 +1051,11 @@ class SupabaseClient:
             return 0
 
     def get_store_health_metrics(self) -> List[Dict[str, Any]]:
-        """Retrieve store health, active offers and size coverage from store_health_metrics view."""
+        """Retrieve store health, active offers and size coverage via 15s-timeout RPC with view fallback."""
+        rpc_res = self._request("rpc/get_store_health_metrics", method="POST", data={}, timeout=20)
+        rpc_data = rpc_res.get("data")
+        if isinstance(rpc_data, list) and rpc_data:
+            return rpc_data
         res = self._request("store_health_metrics?select=*&order=total_offers.desc")
         return res.get("data") or []
 
@@ -1089,23 +1157,24 @@ class SupabaseClient:
     CATEGORY_EQUIVALENTS = {
         "running_shoes": ["running_shoes", "shoes", "fitness", "trail_running"],
         "shoes": ["running_shoes", "shoes", "fitness", "trail_running"],
-        "trail_running": ["trail_running", "running_shoes", "shoes"],
-        "fitness": ["fitness", "running_shoes", "shoes", "gear"],
+        "trail_running": ["trail_running", "running_shoes", "shoes", "outdoor"],
+        "fitness": ["fitness", "running_shoes", "shoes"],
         "football_boots": ["football_boots", "shoes"],
-        "swim": ["swim", "gear"],
+        "swim": ["swim"],
         "top": ["top", "apparel"],
         "apparel": ["apparel", "top", "pants", "jacket", "socks"],
-        "jacket": ["jacket", "apparel", "top"],
+        "jacket": ["jacket", "apparel"],
         "pants": ["pants", "apparel"],
-        "socks": ["socks", "apparel", "gear"],
-        "sensor": ["sensor", "strap", "gear", "gps_watch"],
-        "heart_rate_monitor": ["sensor", "strap", "gear", "gps_watch"],
-        "gps_watch": ["gps_watch", "sensor", "gear"],
-        "eyewear": ["eyewear", "gear"],
-        "hydration": ["hydration", "pack", "gear", "bag"],
-        "padel": ["padel", "racket", "shoes", "gear"],
-        "cycling": ["cycling", "trainer", "helmet", "gear", "mount", "apparel", "shoes"],
-        "nutrition": ["nutrition", "gear"],
+        "socks": ["socks", "apparel"],
+        "sensor": ["sensor", "strap", "gear"],
+        "heart_rate_monitor": ["sensor", "strap", "gear"],
+        "gps_watch": ["gps_watch"],
+        "eyewear": ["eyewear"],
+        "hydration": ["hydration", "pack"],
+        "padel": ["padel", "racket"],
+        "racket": ["racket", "padel", "tennis"],
+        "cycling": ["cycling", "trainer"],
+        "nutrition": ["nutrition"],
         "gear": ["gear", "hydration", "pack"],
     }
 
@@ -1138,7 +1207,7 @@ class SupabaseClient:
     ) -> List[Dict[str, Any]]:
         """Fast catalog query on Supabase Cloud PostgreSQL with store offers joined."""
         query_clean = query.strip()
-        params = [self.PRODUCT_SEARCH_SELECT]
+        params = [self.PRODUCT_SEARCH_SELECT, "store_offers.in_stock=neq.false", "store_offers.current_price=gt.0"]
 
         cat_filter = self._build_category_filter(category)
         if cat_filter:
@@ -1248,7 +1317,10 @@ class SupabaseClient:
 
     def _format_product_with_offers(self, p: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Normalize and format raw Supabase product row with its joined store offers."""
-        offers_raw = p.get("store_offers") or []
+        offers_raw = [
+            o for o in (p.get("store_offers") or [])
+            if o.get("in_stock") is not False and float(o.get("current_price") or 0) > 0
+        ]
         if not offers_raw:
             return None
 
@@ -1590,9 +1662,72 @@ class SupabaseClient:
         norm_pref_size = preferred_size.strip().replace(",", ".").upper() if preferred_size else None
         pref_size_candidates = _build_size_candidates(norm_pref_size, req_female)
 
-        keywords_to_query = [k for k in (target_keywords or [""]) if k.strip()][:8]
+        raw_kws = [k.strip() for k in (target_keywords or [""]) if k and k.strip()]
+        # Deduplicate redundant subset keywords (e.g. drop bare "revolution" / "duramo" when "nike revolution" / "adidas duramo"
+        # is already present) so multi-brand lists (Brooks, Hoka, Saucony) are NEVER truncated by the keyword cap!
+        dedup_kws: List[str] = []
+        raw_kws_low = [k.lower() for k in raw_kws]
+        for idx_k, kw in enumerate(raw_kws):
+            kl = raw_kws_low[idx_k]
+            if any(j != idx_k and kl in other and len(other) > len(kl) for j, other in enumerate(raw_kws_low)):
+                continue
+            if kl not in {d.lower() for d in dedup_kws}:
+                dedup_kws.append(kw)
+        keywords_to_query = (dedup_kws or raw_kws)[:8]
         if not keywords_to_query:
             keywords_to_query = [""]
+
+        # SQL-level filtered RPC retrieval FIRST (pushes max_price, min_price, brand, gender, category into PostgreSQL!)
+        # Prevents unordered heap-scan truncation when strict filters (e.g. "sotto 200 €", "taglia 43") are active.
+        # Because search_products_catalog_v4 caps at 4 terms per call for CPU efficiency, split >4 multi-brand
+        # keywords into at most 2 fast RPC chunks so all target brands get equal SQL-filtered recall.
+        try:
+            rpc_terms_all = [k.strip() for k in keywords_to_query if k.strip()][:8]
+            rpc_chunks: List[Optional[List[str]]] = (
+                [rpc_terms_all[i:i + 4] for i in range(0, len(rpc_terms_all), 4)]
+                if rpc_terms_all
+                else [None]
+            )
+            allowed_cats_rpc = self.CATEGORY_EQUIVALENTS.get(category.lower().strip(), [category.lower().strip()]) if category and category.lower() not in ("all", "tutti") else None
+            for chunk_idx, rpc_chunk in enumerate(rpc_chunks):
+                if chunk_idx > 0 and brand:
+                    # Branded query already got full coverage from chunk 0
+                    break
+                rpc_payload: Dict[str, Any] = {
+                    "search_terms": rpc_chunk,
+                    "brand_filter": brand.strip() if brand and brand.strip() else None,
+                    "allowed_categories": allowed_cats_rpc,
+                    "gender_filter": gender.strip().lower() if gender and gender.strip().lower() in ("uomo", "donna") else None,
+                    "max_price_filter": float(max_price) if max_price is not None else None,
+                    "min_price_filter": float(min_price) if min_price is not None else None,
+                    "size_candidates": sorted(target_size_candidates) if target_size_candidates else None,
+                    "result_limit": max(limit * 2, 48),
+                }
+                rpc_resp = self._request("rpc/search_products_catalog_v4", method="POST", data=rpc_payload)
+                rpc_rows = rpc_resp.get("data") if isinstance(rpc_resp, dict) else None
+                if isinstance(rpc_rows, list):
+                    for row in rpc_rows:
+                        if not isinstance(row, dict):
+                            continue
+                        row_for_fmt = {
+                            "id": row.get("id"),
+                            "canonical_name": row.get("canonical_name"),
+                            "brand": row.get("brand"),
+                            "category": row.get("category"),
+                            "gender": row.get("gender"),
+                            "image_url": row.get("image_url"),
+                            "gallery_images": row.get("gallery_images"),
+                            "store_offers": row.get("offers") or [],
+                        }
+                        formatted = self._format_product_with_offers(row_for_fmt)
+                        if formatted:
+                            p_ident = formatted.get("id") or formatted.get("canonical_name")
+                            if p_ident not in seen_names:
+                                seen_names.add(p_ident)
+                                raw_results.append(formatted)
+        except Exception as rpc_err:
+            logger.debug("search_products_catalog_v4 RPC fallback to search_indexed: %s", rpc_err)
+
         from concurrent.futures import ThreadPoolExecutor
 
         def _fetch_kw(kw: str) -> List[Dict[str, Any]]:
@@ -1604,15 +1739,16 @@ class SupabaseClient:
                 gender=gender,
             )
 
-        with ThreadPoolExecutor(max_workers=min(6, max(1, len(keywords_to_query)))) as executor:
-            kw_batches = list(executor.map(_fetch_kw, keywords_to_query))
+        if len(raw_results) < max(limit, 20):
+            with ThreadPoolExecutor(max_workers=min(6, max(1, len(keywords_to_query)))) as executor:
+                kw_batches = list(executor.map(_fetch_kw, keywords_to_query))
 
-        for prods in kw_batches:
-            for p in prods:
-                p_ident = p.get("id") or p.get("canonical_name")
-                if p_ident not in seen_names:
-                    seen_names.add(p_ident)
-                    raw_results.append(p)
+            for prods in kw_batches:
+                for p in prods:
+                    p_ident = p.get("id") or p.get("canonical_name")
+                    if p_ident not in seen_names:
+                        seen_names.add(p_ident)
+                        raw_results.append(p)
 
         # Broaden across categories when all category-scoped queries returned 0 results,
         # OR when a model-only query (detected_product_type is None) has specific entity tokens
@@ -2165,7 +2301,7 @@ class SupabaseClient:
                 "wide", "medium", "music", "solar", "amp", "pro", "elite", "scarpe", "scarpa",
                 "sneaker", "sneakers", "orologio", "smartwatch", "racchetta", "padel", "occhiali",
                 "zaino", "idratante", "borsa", "maglia", "giacca", "pantaloni", "pantaloncini",
-                "calze", "top", "one", "trail", "running", "corsa", "strada", "gara"
+                "calze", "top", "one", "trail", "running", "corsa", "strada", "gara", "su", "da", "per", "di"
             }
             COMPOUND_MODEL_PREFIXES = {
                 "forerunner", "fenix", "instinct", "edge", "adizero", "wave", "fresh",
@@ -2208,6 +2344,37 @@ class SupabaseClient:
 
             deduped = round1 + round2 + rest
 
+        # Multi-brand top-slot interleaving for brandless generic searches (mirrors Edge Function catalog.ts):
+        # Prevents a single high-inventory brand (e.g. Nike Pegasus variants) from monopolizing Top 6.
+        if not brand and not spec_tokens and len(deduped) >= 4:
+            top_sc = float(deduped[0].get("relevance_score") or 0.0)
+            brand_buckets: Dict[str, List[Dict[str, Any]]] = {}
+            bucket_order: List[str] = []
+            tail_low: List[Dict[str, Any]] = []
+            for p in deduped:
+                sc = float(p.get("relevance_score") or 0.0)
+                if top_sc > 0 and sc < top_sc * 0.25:
+                    tail_low.append(p)
+                    continue
+                bkey = (p.get("brand") or (p.get("canonical_name") or "").split()[0] or "other").strip().lower()
+                if bkey not in brand_buckets:
+                    brand_buckets[bkey] = []
+                    bucket_order.append(bkey)
+                brand_buckets[bkey].append(p)
+            if len(bucket_order) >= 2:
+                interleaved: List[Dict[str, Any]] = []
+                # Pass 1 & 2: round-robin 1 item per brand across top slots
+                for _round in range(2):
+                    for bk in bucket_order:
+                        if brand_buckets[bk]:
+                            interleaved.append(brand_buckets[bk].pop(0))
+                # Append remaining items in original relevance order
+                remaining_ids = {id(x) for x in interleaved}
+                for p in deduped:
+                    if id(p) not in remaining_ids and p not in tail_low:
+                        interleaved.append(p)
+                deduped = interleaved + tail_low
+
         return deduped[:limit]
 
     # MARK: - Store Showcases & Details
@@ -2228,11 +2395,11 @@ class SupabaseClient:
         desc = db_store.get("description") or info.get("description") or "Rivenditore autorizzato con offerte esclusive per lo sport e running."
         full_desc = db_store.get("full_description") or info.get("full_description") or desc
         location = db_store.get("city_or_location") or info.get("location")
-        contact_email = db_store.get("contact_email") or f"supporto@{sid}.com"
+        contact_email = db_store.get("contact_email")
         contact_phone = db_store.get("contact_phone")
-        social_instagram = db_store.get("social_instagram") or f"@{sid}"
-        refund_policy = db_store.get("refund_policy") or info.get("return_policy") or "Reso garantito entro 30 giorni."
-        shipping_policy = db_store.get("shipping_policy") or info.get("shipping_info") or "Spedizione rapida con corriere espresso."
+        social_instagram = db_store.get("social_instagram")
+        refund_policy = db_store.get("refund_policy") or info.get("return_policy")
+        shipping_policy = db_store.get("shipping_policy") or info.get("shipping_info")
         privacy_policy_url = db_store.get("privacy_policy_url") or base_url
         terms_url = db_store.get("terms_url") or base_url
 
@@ -2247,6 +2414,7 @@ class SupabaseClient:
 
         query_params = [
             f"store_id=eq.{sid}",
+            "in_stock=neq.false",
             "select=id,raw_title,current_price,original_price,discount_pct,product_url,image_url,gallery_images,product_id,available_sizes,products(id,canonical_name,brand,category,gallery_images)",
             f"order={order_clause}",
             f"limit={limit}"
@@ -2270,6 +2438,7 @@ class SupabaseClient:
             if len(words) > 1:
                 fallback_params = [
                     f"store_id=eq.{sid}",
+                    "in_stock=neq.false",
                     "select=id,raw_title,current_price,original_price,discount_pct,product_url,image_url,gallery_images,product_id,available_sizes,products(id,canonical_name,brand,category,gallery_images)",
                     f"order={order_clause}",
                     f"raw_title=ilike.*{words[0]}*",
@@ -2383,42 +2552,19 @@ class SupabaseClient:
                     "date": rel_date
                 })
 
-        if not customer_reviews:
-            reviews_map = {
-                "nike": [
-                    {"author": "Marco B.", "rating": 5.0, "text": "Scarpe arrivate in 24 ore, qualità impeccabile e calzata perfetta come sempre.", "date": "2 settimane fa"},
-                    {"author": "Elena R.", "rating": 5.0, "text": "Ottima ammortizzazione per le mie corse lunghe, le migliori ZoomX mai provate.", "date": "3 settimane fa"},
-                    {"author": "Lorenzo T.", "rating": 4.9, "text": "Imballaggio perfetto e reso eventuale velocissimo tramite il club.", "date": "1 mese fa"}
-                ],
-                "top4running": [
-                    {"author": "Davide M.", "rating": 5.0, "text": "Punto di riferimento per scarpe da gara. Trovate in anteprima con sconto Top4Running Club!", "date": "1 settimana fa"},
-                    {"author": "Chiara P.", "rating": 4.9, "text": "Spedizione fulminea con DPD, calzata perfetta per la mia mezza maratona.", "date": "2 settimane fa"},
-                    {"author": "Giuseppe V.", "rating": 5.0, "text": "Schede tecniche precisissime e personale competente via chat.", "date": "3 settimane fa"}
-                ],
-                "cisalfa": [
-                    {"author": "Andrea F.", "rating": 4.9, "text": "Comodissimo il ritiro e cambio taglia gratuito in negozio. Servizio clienti top.", "date": "5 giorni fa"},
-                    {"author": "Sara M.", "rating": 4.8, "text": "Prezzi competitivi e sconti Cisalfa PRO davvero vantaggiosi su Nike e Asics.", "date": "2 settimane fa"},
-                    {"author": "Luca G.", "rating": 5.0, "text": "Consegna puntuale con Bartolini, prodotto originale garantito.", "date": "3 settimane fa"}
-                ],
-                "misterrunning": [
-                    {"author": "Federico S.", "rating": 5.0, "text": "Miglior shop online per il running in Italia. Pacco arrivato la mattina dopo con corriere espresso.", "date": "4 giorni fa"},
-                    {"author": "Luca G.", "rating": 5.0, "text": "Prezzo più basso del web con garanzia ufficiale e solette omaggio!", "date": "2 settimane fa"},
-                    {"author": "Matteo N.", "rating": 4.9, "text": "Vasta disponibilità di numeri anche per scarpe con piastra in carbonio.", "date": "1 mese fa"}
-                ],
-                "maxisport": [
-                    {"author": "Matteo B.", "rating": 5.0, "text": "Assistenza tecnica eccezionale per scegliere la scarpa adatta al mio appoggio pronatore.", "date": "1 settimana fa"},
-                    {"author": "Giulia C.", "rating": 4.9, "text": "Spedizione rapidissima e reso gratuito senza complicazioni.", "date": "3 settimane fa"},
-                    {"author": "Paolo R.", "rating": 5.0, "text": "Acquisto da Maxi Sport da anni, sempre impeccabili e precisi.", "date": "1 mese fa"}
-                ],
-                "adidas": [
-                    {"author": "Simone T.", "rating": 5.0, "text": "Adizero incredibili per le gare veloci, calzata aderente e reattività pura.", "date": "1 settimana fa"},
-                    {"author": "Alessia M.", "rating": 4.8, "text": "Spedizione tracciata e punti adiClub accumulati subito.", "date": "2 settimane fa"}
-                ]
-            }
-            customer_reviews = reviews_map.get(sid, [
-                {"author": "Cliente Verificato", "rating": 5.0, "text": "Esperienza d'acquisto eccellente, prodotti originali e spedizione rapida.", "date": "2 settimane fa"},
-                {"author": "Runner Appassionato", "rating": 4.9, "text": "Ottimo rapporto qualità/prezzo e servizio clienti sempre disponibile.", "date": "3 settimane fa"}
-            ])
+        # Never fabricate synthetic customer reviews: return only real verified reviews stored in `store_reviews`.
+        db_rating_num = None
+        try:
+            db_rating_num = float(rating)
+        except (TypeError, ValueError):
+            db_rating_num = None
+        base_rb = dict(info.get("rating_breakdown") or {})
+        if db_rating_num is not None:
+            base_rb["score"] = db_rating_num
+        if review_count:
+            base_rb["review_count"] = str(review_count)
+        if not base_rb.get("platform"):
+            base_rb["platform"] = "Trustpilot"
 
         return {
             "store_id": sid,
@@ -2435,9 +2581,13 @@ class SupabaseClient:
             "highlights": info.get("highlights", []),
             "location": location,
             "shipping_info": shipping_policy,
-            "shipping_rule": info.get("shipping_rule"),
+            "shipping_rule": {
+                "standard": rule.get("standard"),
+                "free_threshold": rule.get("free_threshold"),
+                "courier": rule.get("courier"),
+            },
             "return_policy": refund_policy,
-            "rating_breakdown": info.get("rating_breakdown"),
+            "rating_breakdown": base_rb or None,
             "contact_email": contact_email,
             "contact_phone": contact_phone,
             "social_instagram": social_instagram,

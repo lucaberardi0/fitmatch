@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
+  BRANDLESS_CATEGORY_FLAGSHIPS_EXPORT,
   buildCatalogSearchTerms,
   callOpenRouterJSON,
   corsHeaders,
@@ -9,6 +10,7 @@ import {
   extractSpecificEntityTokens,
   extractStoreFilter,
   jsonResponse,
+  KNOWN_BRANDS,
   KNOWN_STORES,
   loadChatHistoryContext,
   mapProductTypeToCategory,
@@ -33,7 +35,7 @@ import {
   resolveFollowUpTransition,
 } from "../_shared/followup.ts";
 
-const SMART_SEARCH_CACHE_VERSION = "v10_catalog_precision_1";
+const SMART_SEARCH_CACHE_VERSION = "v13_google_grade_search_3";
 const CACHE_TTL_RESULTS_MS = 15 * 60 * 1000; // 15 min for grounded product searches
 const CACHE_TTL_EMPTY_MS = 5 * 60 * 1000;    // 5 min for valid LLM empty / Q&A responses
 
@@ -175,7 +177,7 @@ function applySoftProfileRanking(opts: {
       }
     }
     if (applySports && sportKeywords.length > 0) {
-      const text = `${p.canonical_name} ${p.category ?? ""}`.toLowerCase();
+      const text = `${p.canonical_name} ${p.brand ?? ""} ${p.offers[0]?.title ?? ""}`.toLowerCase();
       if (sportKeywords.some((kw) => text.includes(kw))) {
         boost += 0.6;
       }
@@ -835,8 +837,8 @@ Deno.serve(async (req: Request) => {
       : normalizedQ;
 
     const primaryModel = (Deno.env.get("OPENROUTER_MODEL") ?? "").trim() || "openai/gpt-4o-mini";
-    const plannerModels = ["google/gemini-2.5-flash-lite", "google/gemini-2.5-flash", primaryModel];
-    const merchModels = ["google/gemini-2.5-flash", primaryModel, "meta-llama/llama-3.3-70b-instruct"];
+    const plannerModels = ["google/gemini-2.5-flash-lite", primaryModel];
+    const merchModels = ["google/gemini-2.5-flash", primaryModel];
 
     // =========================================================================
     // STAGE 1: QUERY UNDERSTANDING & MULTI-QUERY EXPANSION PLANNER
@@ -858,7 +860,7 @@ Deno.serve(async (req: Request) => {
       "   - 'label' DEVE sembrare una vera ricerca prodotto concreta (es. 'Nike ACG manica lunga', 'Nike ACG strati caldi Therma-FIT', 'Nike Pegasus offerte sotto 120€'), MAI etichette meta come 'Specific models' o 'Alternative'!\n" +
       "   - Esempio 'Long sleeve nike acg': primary ['Nike ACG manica lunga', 'Nike ACG maniche lunghe', 'Nike ACG long sleeve', 'Nike ACG Radical AirFlow NXT'], variant ['Nike ACG Chinati', 'Nike ACG Wildsee zip', 'Nike ACG 1/4 zip', 'Nike ACG ls'], complementary ['Nike ACG Wolf Grid', 'Nike ACG Wolf Tree', 'Nike ACG Therma-FIT', 'Nike ACG Tuff Fleece'].\n" +
       "   - Esempio 'Adidas adizero dropset shoes': primary ['Adidas Adizero Dropset Pro', 'Adidas Adizero Dropset Elite'], variant ['Adidas Dropset 4', 'Adidas Dropset 4 Power'], variant ['Adidas Dropset 3', 'Adidas Dropset Control'].\n" +
-      "   - Per query 'advisory' o di categoria generica con filtri (es. 'scarpe running sotto 150 euro' o 'scarpe ammortizzate 85kg'), inserisci nomi di modelli/linee reali di riferimento di BRAND DIVERSI divisi per 2-3 profili (es. ['Asics Cumulus', 'Brooks Ghost', 'Saucony Ride'], ['Hoka Clifton', 'Asics Novablast', 'Nike Pegasus']), MAI solo un singolo brand!\n" +
+      "   - Per query 'advisory' o di categoria generica con filtri (es. 'scarpe running sotto 150 euro', 'orologi da corsa', 'racchette da padel', 'scarpe ammortizzate 85kg'), inserisci nomi di modelli/linee reali di riferimento di BRAND DIVERSI divisi per 2-3 profili d'uso (es. ['Garmin Forerunner 265', 'Coros Pace 3', 'Suunto Run'], ['Polar Pacer', 'Garmin Forerunner 165', 'Suunto Race']), MAI solo un singolo brand e MAI sub-query trail se l'utente chiede corsa su strada (es. 'New Balance da corsa' -> ['New Balance 1080', 'New Balance 880', 'New Balance Rebel'])!\n" +
       "   - Per query 'comparison' (es. 'Confronta Asics Nimbus 26 vs Hoka Bondi 8'), crea una sub_query 'primary' SEPARATA per ciascun modello confrontato!\n" +
       "   - MAI inserire un nome di brand da solo nei terms!\n" +
       "6. Se query_type=='pure_question', compila SEMPRE 'direct_answer' (2-4 frasi tecniche concrete in italiano riferite ai MODELLI REALI mostrati nell'ultimo turno della chat).\n" +
@@ -920,9 +922,9 @@ Deno.serve(async (req: Request) => {
           userPrompt: plannerUserPromptParts.join("\n\n"),
           models: plannerModels,
           temperature: 0.1,
-          maxTokens: 480,
+          maxTokens: 440,
           title: "FitMatch Query Planner",
-          timeoutMs: 7_000,
+          timeoutMs: 4_800,
           disableReasoning: true,
         });
 
@@ -1182,6 +1184,13 @@ Deno.serve(async (req: Request) => {
         isComparison: isComparison || isAdvisory || role !== "primary",
       });
 
+      // Road-running protection: if user asked for road shoes (productType === "shoes" and NO "trail" cue in query),
+      // drop LLM-hallucinated trail-only sub-queries (e.g. "New Balance trail" on "New Balance da corsa"!)
+      if (productType === "shoes" && !/\b(trail|sterrato|montagna|sentier[oi]|fango)\b/i.test(normalizedQ)) {
+        const allTrail = termsRaw.every((t) => /\b(trail|hierro|tektrel|garo[eé]|speedgoat|speedcross|trabuco|cascadia)\b/i.test(t));
+        if (allTrail) continue;
+      }
+
       if (cleanedTerms.length > 0) {
         pushSubQuery({
           label: label || cleanedTerms[0],
@@ -1272,6 +1281,21 @@ Deno.serve(async (req: Request) => {
         }, true);
       }
 
+      // For brand + road shoes (e.g. "New Balance da corsa", "Hoka da donna"), ALWAYS prepend our deterministic road flagship anchor
+      // so normalized catalog icons (1080, 880, Rebel, Clifton, Bondi, Mach) beat trail lines or tech-fabric mismatches!
+      if (brand && productType === "shoes" && effectiveEntityTokens.length === 0 && !isComparison && !/\b(trail|sterrato|montagna|sentier[oi])\b/i.test(normalizedQ) && primaryFallbackTerms.length > 0) {
+        pushSubQuery({
+          label: `${brand} scarpe da corsa`,
+          terms: primaryFallbackTerms.slice(0, 6),
+          role: "primary",
+          brand,
+          productType: "shoes",
+          entityTokens: [],
+          allowSemantic: false,
+          limit: 32,
+        }, true);
+      }
+
       // Direct SQL-filtered catalog browse for broad/category/brand queries with filters, exclusions, sorting (or empty plan):
       // Guarantees queries like "Scarpe running sotto i 150 euro", "Scarpe running più economiche",
       // "Scarpe running non Nike", "Scarpe Nike su Cisalfa", "Scarpe running con spedizione gratuita" scan ALL matching offers!
@@ -1286,7 +1310,7 @@ Deno.serve(async (req: Request) => {
       const needsConceptualHybridBrowse = effectiveEntityTokens.length === 0 &&
         !isComparison &&
         (brand || productType) &&
-        (hasStructuredFilter || hasExplicitFilterMutation || plannedSubQueries.length === 0 || loadMore || (!brand && productType != null && plannedSubQueries.length < 2));
+        (hasStructuredFilter || hasExplicitFilterMutation || plannedSubQueries.length === 0 || loadMore || (productType != null && plannedSubQueries.length < 2));
       if (needsConceptualHybridBrowse) {
         const browseParts = [
           brand,
@@ -1382,6 +1406,86 @@ Deno.serve(async (req: Request) => {
           allowSemantic: false,
           limit: 18,
         });
+      }
+    }
+
+    // Cap parallel sub-queries tightly (2 for normal queries, up to 3 for multi-brand comparisons)
+    // to keep Postgres latency low and prevent connection/IO saturation under load!
+    // CRITICAL: On brandless searches, never let capping keep only 1 single-brand LLM sub-query (e.g. Nike-only)!
+    const maxSubQueries = isComparison ? Math.min(Math.max(allQueryBrands.length, 2), 3) : 2;
+    if (plannedSubQueries.length > maxSubQueries) {
+      const primaries = plannedSubQueries.filter((sq) => sq.role === "primary");
+      const others = plannedSubQueries.filter((sq) => sq.role !== "primary");
+      const trimmed: SubQuerySpec[] = [];
+      if (isComparison) {
+        for (const sq of primaries) {
+          if (trimmed.length < maxSubQueries) trimmed.push(sq);
+        }
+        for (const sq of others) {
+          if (trimmed.length < maxSubQueries) trimmed.push(sq);
+        }
+      } else {
+        // Pick primary[0] first (preferring multi-brand / unbranded terms on brandless queries)
+        const multiBrandPrimary = !brand
+          ? primaries.find((sq) => extractAllBrands(sq.terms.join(" ")).length !== 1)
+          : undefined;
+        const firstPrimary = multiBrandPrimary ?? primaries[0];
+        if (firstPrimary) trimmed.push(firstPrimary);
+        const firstBrands = firstPrimary ? new Set(extractAllBrands(firstPrimary.terms.join(" ")).map((b) => b.toLowerCase())) : new Set<string>();
+        // Pick a second sub-query that broadens brand diversity when brandless!
+        const remaining = [...primaries.filter((sq) => sq !== firstPrimary), ...others];
+        const diverseSecond = !brand && firstBrands.size === 1
+          ? remaining.find((sq) => {
+              if (sq.browseOnly) return true;
+              const bSet = extractAllBrands(sq.terms.join(" ")).map((b) => b.toLowerCase());
+              return bSet.length === 0 || bSet.some((b) => !firstBrands.has(b));
+            })
+          : remaining[0];
+        if (diverseSecond && trimmed.length < maxSubQueries) {
+          trimmed.push(diverseSecond);
+        } else if (remaining[0] && trimmed.length < maxSubQueries) {
+          trimmed.push(remaining[0]);
+        }
+      }
+      plannedSubQueries.length = 0;
+      plannedSubQueries.push(...trimmed);
+    }
+
+    // Systemic anti-monopoly retrieval guard: if a brandless category search still only has terms from 1 single brand
+    // (e.g. Stage-1 LLM tunnel-visioned on Nike for "Scarpe running uomo"), ensure a multi-brand flagship/browse sub-query runs!
+    if (!brand && !isComparison && !isPureQA && effectiveEntityTokens.length === 0 && productType) {
+      const coveredBrands = new Set(
+        plannedSubQueries.flatMap((sq) => sq.browseOnly ? ["__browse__"] : extractAllBrands(sq.terms.join(" ")).map((b) => b.toLowerCase())),
+      );
+      if (coveredBrands.size === 1 && !coveredBrands.has("__browse__")) {
+        const flagshipSeeds = BRANDLESS_CATEGORY_FLAGSHIPS_EXPORT[productType] ?? [];
+        const multiSubQuery: SubQuerySpec = flagshipSeeds.length >= 2
+          ? {
+              label: "Selezione multi-brand",
+              terms: flagshipSeeds.filter((t) => !extractAllBrands(t).some((b) => coveredBrands.has(b.toLowerCase()))).slice(0, 4),
+              role: "primary",
+              brand: null,
+              productType,
+              entityTokens: [],
+              allowSemantic: false,
+              limit: 24,
+            }
+          : {
+              label: "Catalogo multi-brand",
+              terms: [],
+              role: "complementary",
+              brand: null,
+              productType,
+              entityTokens: [],
+              browseOnly: true,
+              allowSemantic: false,
+              limit: 24,
+            };
+        if (plannedSubQueries.length >= maxSubQueries) {
+          plannedSubQueries[plannedSubQueries.length - 1] = multiSubQuery;
+        } else {
+          plannedSubQueries.push(multiSubQuery);
+        }
       }
     }
 
@@ -2018,27 +2122,26 @@ Deno.serve(async (req: Request) => {
         "Ricevi la query dell'utente, eventuali filtri attivi/contesto chat e la lista REALE dei prodotti trovati (`indice|ruolo P/V/C|nome|genere|prezzo|sconto|store|titolo_offerta`).\n\n" +
         "REGOLE TASSATIVE:\n" +
         "1. 'summary' (2-3 frasi nitide in italiano, max 290 caratteri):\n" +
-        "   - Stile editoriale diretto basato SOLO sui modelli presenti nella lista: spiega le famiglie/varianti trovate e conferma in modo naturale i filtri applicati (es. budget, taglia, colore, negozio, sconto, ordinamento per prezzo crescente), con **grassetto** su 2-4 nomi modello/tecnologie.\n" +
+        "   - Stile editoriale diretto basato SOLO sui modelli presenti nella lista (privilegia i primi modelli della sezione 1!): spiega le famiglie/varianti trovate e conferma in modo naturale i filtri applicati (es. budget, taglia, colore, negozio, sconto, ordinamento per prezzo crescente), con **grassetto** su 2-4 nomi modello/tecnologie.\n" +
         "   - Se 'sort_by' è 'price_asc', evidenzia subito l'opzione più conveniente con il suo prezzo reale e rispetta l'ordine di prezzo crescente.\n" +
         "   - Se nei filtri attivi è presente 'generation_fallback_note', apri subito il summary chiarendo in modo trasparente che la versione esatta cercata non è al momento disponibile e stai mostrando le generazioni più vicine in stock.\n" +
-        "   - Esempio ottimo: 'Ho trovato diverse **Nike ACG a manica lunga**, dalle T-shirt tecniche **Radical AirFlow NXT** e **Dri-FIT ADV** per corsa e trail, fino alle maglie **1/4 zip** e agli strati caldi **Therma-FIT** e **Wolf Grid** per clima fresco.'\n" +
+        "   - NON citare MAI un brand o un modello o un prezzo che non compaia esattamente nella lista prodotti fornita!\n" +
         "   - VIETA cliché vuoti ('Scopri la gamma', 'Offrono comfort e stile', 'Per ogni esigenza').\n" +
         "2. 'sections' (2-3 sezioni se ci sono >= 5 prodotti; 1-2 sezioni se < 5):\n" +
-        "   - Raggruppa SEMPRE per **linea/modello, tipo capo, uso sportivo, tecnologia o clima** (es. per long sleeve: prima le vere **Maglie a manica lunga / T-shirt LS**, poi **Half-zip e strati tecnici**, poi **Pile e felpe calde**).\n" +
+        "   - Raggruppa SEMPRE per **uso sportivo, profilo tecnico, linea/modello, tipo capo o clima** (es. per orologi da corsa: 'I migliori GPS per la corsa' multi-brand con Garmin/Coros/Suunto/Polar, poi 'Multisport, trail e autonomia estesa'; per padel: 'Racchette controllo e versatili', poi 'Potenza e attacco'; per long sleeve: 'Maglie a manica lunga', poi 'Half-zip e strati tecnici', poi 'Pile e strati caldi').\n" +
         "   - INCLUDI PIÙ PRODOTTI POSSIBILI dalla lista (fino a 12-14 per sezione, non solo 2-3!), così l'utente può esplorare tutta la selezione reale.\n" +
         "   - Titolo ultra-pulito (2-5 parole, SENZA due punti ':'), sottotitolo breve e chiaro (max 8 parole, senza punto finale).\n" +
-        "   - VIETA ASSOLUTAMENTE sezioni divise per genere ('Per Uomo'/'Per Donna') o generiche ('Sconti più Alti', 'Miglior Prezzo', 'Varianti').\n" +
+        "   - VIETA ASSOLUTAMENTE sezioni divise per genere ('Per Uomo'/'Per Donna'), per fascia di prezzo ('Economiche'/'Fascia bassa'/'Premium'/'Sconti più Alti'/'Miglior Prezzo' — a meno che sort_by=='price_asc'!), oppure per singolo brand ('Orologi Garmin', 'Scarpe Nike') quando 'brand' nei filtri attivi è null!\n" +
+        "   - Se 'brand' nei filtri attivi è null e ci sono più brand nella lista, la PRIMA sezione DEVE essere multi-brand (includi gli indici 0, 1, 2, 3... variando i brand tra i primi 4 prodotti!) e il suo titolo NON DEVE nominare un singolo brand!\n" +
         "   - Ogni sezione DEVE avere almeno 2 prodotti (se il totale >= 4).\n" +
-        "   - La prima sezione raccoglie i prodotti `P` più vicini alla query.\n" +
         "   - Ogni indice può comparire al massimo in UNA sezione (zero duplicati).\n" +
         "3. 'featured' (esattamente 2 schede se N >= 2, altrimenti 1):\n" +
-        "   - Scegli 2 modelli CONTRASTANTI e con NOME MODELLO SPECIFICO.\n" +
+        "   - Scegli 2 modelli CONTRASTANTI e con NOME MODELLO SPECIFICO (preferibilmente di 2 brand diversi se 'brand' è null).\n" +
         "   - Per ciascuno scrivi 3 'highlights' TECNICI REALI ultra-concisi (3-7 parole l'uno).\n" +
         "   - VIETA highlights banali su prezzo/sconto/stile ('Sconto del 40%', 'Stile versatile', 'Ottima vestibilità', 'Prezzo verificato')!\n" +
         "4. 'follow_ups' (esattamente 3 pillole brevi, 2-5 parole ciascuna):\n" +
         "   - Esempi perfetti: 'Mostrami la mia taglia', 'Solo modelli da trail', 'Sotto 110 €', 'Mostrami solo nere', 'Con spedizione gratuita', 'Rimuovi limite di prezzo'.\n" +
         "   - VIETA di ripetere parole o filtri già attivi e calcola un prezzo realistico rispetto alla lista.\n" +
-        "   - Se l'utente non ha richiesto un singolo brand, varia i brand nella prima sezione evitando di mettere 5 modelli dello stesso brand di fila.\n" +
         "   - Se nei filtri attivi è presente 'user_profile', usalo solo come preferenza leggera per scegliere gli esempi in evidenza quando coerente con la query, senza mai forzare o menzionare filtri non chiesti se la query riguarda un altro sport/genere/brand.\n\n" +
         "Rispondi SOLO con JSON valido:\n" +
         '{"summary":"...","sections":[{"title":"...","subtitle":"...","indices":[0,1]}],"featured":[{"index":0,"ideal_for":"...","highlights":["...","...","..."]}],"follow_ups":["...","...","..."]}';
@@ -2084,9 +2187,9 @@ Deno.serve(async (req: Request) => {
         userPrompt: merchPrompt,
         models: merchModels,
         temperature: 0.2,
-        maxTokens: 900,
+        maxTokens: 820,
         title: "FitMatch Merchandiser",
-        timeoutMs: 8_500,
+        timeoutMs: 6_200,
         disableReasoning: true,
       });
 
@@ -2198,14 +2301,98 @@ Deno.serve(async (req: Request) => {
               id: "sec_more_matches",
               title: "Altre opzioni trovate",
               subtitle: "Altri modelli compatibili con la tua ricerca",
-              products: overflowRemaining.slice(0, 14),
+              products: overflowRemaining.slice(0, 12),
             });
           } else if (overflowRemaining.length > 0) {
-            // Append remaining into last section up to 18 so nothing is lost
+            // Append remaining into last section up to 16 so nothing important is lost
             const lastSec = builtSections[builtSections.length - 1];
             for (const p of overflowRemaining) {
-              if (lastSec.products.length >= 18) break;
+              if (lastSec.products.length >= 16) break;
               lastSec.products.push(p);
+            }
+          }
+
+          // =========================================================================
+          // DETERMINISTIC ZERO-HALLUCINATION & MULTI-BRAND MERCHANDISING GUARDRAILS
+          // =========================================================================
+          // 1. Scrub hallucinated brand names from section titles (e.g. "Maglie On" when 0 products in section are On!)
+          for (const sec of builtSections) {
+            const secBrands = new Set(sec.products.map((p) => (p.brand ?? "").trim().toLowerCase()).filter(Boolean));
+            for (const kb of KNOWN_BRANDS) {
+              const kbLow = kb.toLowerCase();
+              if (kbLow.length < 3 && kbLow !== "on") continue;
+              const re = new RegExp(`\\b${kb.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+              if (re.test(sec.title) && !secBrands.has(kbLow)) {
+                sec.title = sec.title.replace(re, "").replace(/\s{2,}/g, " ").replace(/[-–]\s*$/, "").trim() || "Modelli selezionati";
+              }
+            }
+          }
+
+          // 2. On brandless searches without price_asc sort:
+          //    - Never let an "Economiche / Fascia bassa" section outrank the flagship/recommended section!
+          //    - Never let Section 1 lock to a single brand (e.g. "Orologi Garmin", "Scarpe Nike") when multiple brands exist!
+          if (!brand && !sortBy && !isComparison && builtSections.length > 0) {
+            const cheapTitleRe = /\b(economic[hoaie]+|fascia\s+bassa|low[\s-]*cost|convenient[ei]|budget)\b/i;
+            if (builtSections.length >= 2 && cheapTitleRe.test(builtSections[0].title)) {
+              const nonCheapIdx = builtSections.findIndex((s, i) => i > 0 && !cheapTitleRe.test(s.title) && s.id !== "sec_more_matches");
+              if (nonCheapIdx > 0) {
+                const [promoted] = builtSections.splice(nonCheapIdx, 1);
+                builtSections.unshift(promoted);
+              }
+            }
+
+            const allDistinctBrands = new Set(finalResults.slice(0, 18).map((p) => (p.brand ?? "").trim().toLowerCase()).filter(Boolean));
+            const sec1Brands = new Set(builtSections[0].products.slice(0, 6).map((p) => (p.brand ?? "").trim().toLowerCase()).filter(Boolean));
+            const sec1TitleNamesBrand = KNOWN_BRANDS.some((kb) =>
+              kb.length >= 3 &&
+              new RegExp(`\\b${kb.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(builtSections[0].title) &&
+              !new RegExp(`\\b${kb.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(normalizedQ)
+            );
+
+            if (allDistinctBrands.size >= 2 && (sec1Brands.size < 2 || sec1TitleNamesBrand)) {
+              // Rebuild Section 1 with our multi-brand interleaved top picks so users see top icons across brands immediately!
+              const diverseTop = finalResults.slice(0, Math.min(12, finalResults.length));
+              const diverseIds = new Set(diverseTop.map((p) => p.id));
+              const restProds = finalResults.filter((p) => !diverseIds.has(p.id));
+              const cleanMultiTitle = productType === "gps_watch"
+                ? "I migliori orologi GPS"
+                : productType === "padel_racket"
+                ? "Racchette padel consigliate"
+                : productType === "football_boots"
+                ? "Scarpe da calcio consigliate"
+                : productType === "shoes" || productType === "trail_shoes"
+                ? "I modelli consigliati"
+                : builtSections[0].title.replace(
+                    new RegExp(`\\b(${KNOWN_BRANDS.filter((k) => k.length >= 3).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b`, "gi"),
+                    "",
+                  ).replace(/\s{2,}/g, " ").trim() || "I migliori modelli";
+              const rebuilt: CuratedSection[] = [{
+                id: "sec_multi_top",
+                title: cleanMultiTitle,
+                subtitle: "Selezione multi-brand confrontata nei negozi partner",
+                products: diverseTop,
+              }];
+              if (restProds.length >= 2) {
+                const sec2Meta = builtSections.find((s, i) => i > 0 && s.id !== "sec_more_matches");
+                rebuilt.push({
+                  id: "sec_multi_alt",
+                  title: (sec2Meta?.title && !KNOWN_BRANDS.some((k) => k.length >= 3 && new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(sec2Meta.title)))
+                    ? sec2Meta.title
+                    : "Altre varianti e modelli",
+                  subtitle: sec2Meta?.subtitle || "Alternative confrontate in tempo reale",
+                  products: restProds.slice(0, 14),
+                });
+              }
+              if (restProds.length > 14) {
+                rebuilt.push({
+                  id: "sec_more_matches",
+                  title: "Altre opzioni trovate",
+                  subtitle: "Altri modelli compatibili con la tua ricerca",
+                  products: restProds.slice(14, 26),
+                });
+              }
+              builtSections.length = 0;
+              builtSections.push(...rebuilt);
             }
           }
 

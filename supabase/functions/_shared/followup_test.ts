@@ -342,4 +342,29 @@ Deno.test("heart_rate_monitor compatibility accepts real Garmin/Polar/Coros HRMs
   assertEq(isProductCompatible(smartBike, "heart_rate_monitor", "Fascia cardio"), false, "Smart bike bundle rejected");
   assertEq(isProductCompatible(watch, "heart_rate_monitor", "Fascia cardio Garmin"), false, "Garmin Venu Sq2 watch rejected");
   assertEq(normalizeQueryTypos("Fascia cardo Garmin"), "fascia cardio Garmin", "Typo normalized cleanly");
+  assertEq(normalizeQueryTypos("Asics ninbus 27"), "Asics nimbus 27", "Typo ninbus -> nimbus");
+  assertEq(normalizeQueryTypos("Nike pegsus 41"), "Nike pegasus 41", "Typo pegsus -> pegasus");
+  assertEq(normalizeQueryTypos("Garmin foreruner 165"), "garmin forerunner 165", "Typo foreruner -> forerunner");
+  assertEq(normalizeQueryTypos("Garmin Fēnix 8"), "Garmin fenix 8", "Diacritic Fēnix -> fenix");
+});
+
+Deno.test("Regression: 'Maglia manica lunga uomo' -> 'Brand On' preserves long_sleeve_top and resolves brand='On' with 0 stray entities", () => {
+  const prior = reconstructPriorContext({
+    prevContext: {
+      subject_query: "Maglia manica lunga uomo",
+      product_type: "long_sleeve_top",
+      brand: null,
+      entity_tokens: [],
+    },
+    contextQuery: "Maglia manica lunga uomo",
+    recentTurns: [{ query: "Maglia manica lunga uomo" }],
+    preferredSize: null,
+  });
+  const local = parseLocalConstraints("Brand On");
+  const tr = resolveFollowUpTransition({ local, isFollowUp: true, prior });
+
+  assertEq(tr.categorySwitched, false, "'Brand On' must NOT switch away from long_sleeve_top");
+  assertEq(tr.detProductType, "long_sleeve_top", "Stays long_sleeve_top");
+  assertEq(tr.currentBrand, "On", "Resolves brand to On");
+  assertEq(tr.currentEntities, [], "Zero stray entity tokens for 'Brand On'");
 });
