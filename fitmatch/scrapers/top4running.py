@@ -30,6 +30,63 @@ class Top4RunningScraper(BaseScraper):
         super().__init__(timeout=timeout)
         self.normalizer = ProductNormalizer()
 
+    @classmethod
+    def extract_canonical_url_and_id(cls, hit: Dict[str, Any]) -> tuple[Optional[str], Optional[str]]:
+        """Extract live HTTP-200 `/p/...` URL (stripped of per-size query) and stable style-code ID from Luigi's Box hit."""
+        attrs = hit.get("attributes") or {}
+
+        # 1. Resolve canonical product URL from attrs["web_url"] (Luigi's Box `hit["url"]` is often a bare style code!)
+        product_url: Optional[str] = None
+        raw_web_urls = attrs.get("web_url")
+        web_url_candidates: List[str] = []
+        if isinstance(raw_web_urls, list):
+            web_url_candidates.extend(str(u).strip() for u in raw_web_urls if u)
+        elif isinstance(raw_web_urls, str) and raw_web_urls.strip():
+            web_url_candidates.append(raw_web_urls.strip())
+
+        for cand in web_url_candidates:
+            if cand.startswith("http") or cand.startswith("/"):
+                full = urllib.parse.urljoin(cls.base_url, cand)
+                parsed = urllib.parse.urlparse(full)
+                if "/p/" in parsed.path:
+                    qs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=False)
+                    filtered = [(k, v) for k, v in qs if k.lower() != "size" and not k.lower().startswith("utm_")]
+                    product_url = urllib.parse.urlunparse(
+                        parsed._replace(query=urllib.parse.urlencode(filtered), fragment="")
+                    )
+                    break
+
+        raw_url = str(hit.get("url") or "").strip()
+        if not product_url and raw_url:
+            if raw_url.startswith("http") or raw_url.startswith("/p/"):
+                full = urllib.parse.urljoin(cls.base_url, raw_url)
+                parsed = urllib.parse.urlparse(full)
+                qs = urllib.parse.parse_qsl(parsed.query, keep_blank_values=False)
+                filtered = [(k, v) for k, v in qs if k.lower() != "size" and not k.lower().startswith("utm_")]
+                product_url = urllib.parse.urlunparse(
+                    parsed._replace(query=urllib.parse.urlencode(filtered), fragment="")
+                )
+
+        # 2. Resolve stable product ID (style code / item_group_id — never producer_id ['1'] or fluctuating EAN lists)
+        pid: Optional[str] = None
+        igid = attrs.get("item_group_id")
+        if isinstance(igid, list) and igid and str(igid[0]).strip():
+            pid = str(igid[0]).strip()
+        elif isinstance(igid, (str, int)) and str(igid).strip():
+            pid = str(igid).strip()
+
+        if not pid and raw_url and "/" not in raw_url and not raw_url.startswith("["):
+            pid = raw_url
+
+        if not pid and hit.get("identity_hash"):
+            pid = str(hit["identity_hash"]).strip()
+
+        if not pid and product_url:
+            slug = urllib.parse.urlparse(product_url).path.rstrip("/").split("/")[-1]
+            pid = slug or None
+
+        return product_url, pid
+
     def search(self, query: str, limit: int = 10) -> List[Offer]:
         params = {
             "tracker_id": self.tracker_id,
@@ -42,6 +99,7 @@ class Top4RunningScraper(BaseScraper):
 
         hits = data.get("results", {}).get("hits", [])
         offers: List[Offer] = []
+        seen_urls = set()
 
         for h in hits:
             # Skip query suggestions and facets
@@ -49,11 +107,18 @@ class Top4RunningScraper(BaseScraper):
                 continue
 
             attrs = h.get("attributes", {})
+            avail = attrs.get("availability")
+            if avail is not None and str(avail).strip().lower() in {"0", "false", "out_of_stock"}:
+                continue
+
             title = attrs.get("title")
             price = self.parse_price(attrs.get("price_amount"))
-            raw_url = h.get("url")
-            if not title or not price or not raw_url:
+            product_url, pid = self.extract_canonical_url_and_id(h)
+            if not title or not price or price <= 0 or not product_url:
                 continue
+            if product_url in seen_urls:
+                continue
+            seen_urls.add(product_url)
 
             brand_raw = attrs.get("brand")
             brand = (
@@ -70,17 +135,9 @@ class Top4RunningScraper(BaseScraper):
             )
 
             orig_price = self.parse_price(attrs.get("price_old_amount"))
+            if orig_price and orig_price <= price:
+                orig_price = None
             img_url = attrs.get("image_link")
-            product_url = urllib.parse.urljoin(self.base_url, raw_url)
-            raw_pid = h.get("identity_hash") or attrs.get("producer_id")
-            if not raw_pid:
-                attr_id = attrs.get("id")
-                if isinstance(attr_id, (str, int)):
-                    raw_pid = str(attr_id)
-                else:
-                    slug = urllib.parse.urlparse(product_url).path.rstrip("/").split("/")[-1]
-                    raw_pid = slug or product_url
-            pid = str(raw_pid).strip()
 
             raw_sizes = attrs.get("sizes_eu") or attrs.get("sizes_default") or attrs.get("Size") or []
             gender = "women" if is_female_context(title=full_title) or is_female_context(title=product_url) else self.normalizer.extract_gender(full_title, product_url)
@@ -118,7 +175,7 @@ class Top4RunningScraper(BaseScraper):
             ld_ps = self.extract_jsonld_price_and_stock(soup)
             live_price = ld_ps.get("price")
             orig_price: Optional[float] = None
-            old_el = soup.select_one(".price-old, .line-through, del, s")
+            old_el = soup.select_one(".price-info-rec_price, .price-old, .line-through, del, s")
             if old_el:
                 cand_orig = self.parse_price(old_el.get_text(" ", strip=True))
                 if cand_orig and live_price and cand_orig > live_price:

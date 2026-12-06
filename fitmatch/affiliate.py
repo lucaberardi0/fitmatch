@@ -50,8 +50,10 @@ STORE_DOMAIN_TO_ID: Dict[str, str] = {
     "sportit.com": "sportit",
     "tennis-point.it": "tennis_point",
     "basketballstore.net": "basketballstore",
+    "nonsolosport.it": "nonsolosport",
     "nonsolosport.com": "nonsolosport",
     "intersport.it": "intersport",
+    "bshopzone.it": "bshopzone",
     "bshopzone.com": "bshopzone",
 }
 

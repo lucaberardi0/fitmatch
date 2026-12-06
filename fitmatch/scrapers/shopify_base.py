@@ -21,6 +21,78 @@ _KNOWN_QUERY_BRANDS = (
 class ShopifyBaseScraper(BaseScraper):
     """Shared base scraper for Shopify storefronts exposing /search/suggest.json, /collections/*/products.json, and /products/*.js."""
 
+    market_country: str = "IT"
+
+    def __init__(self, timeout: int = 12):
+        super().__init__(timeout=timeout)
+        # Lock Shopify Markets geo-localization to Italy (EUR + IT VAT) even on US CI runners
+        try:
+            host = urllib.parse.urlparse(self.base_url).hostname
+            if host:
+                self.session.cookies.set("localization", self.market_country, domain=host)
+                bare = host[4:] if host.startswith("www.") else host
+                self.session.cookies.set("localization", self.market_country, domain=bare)
+        except Exception:
+            pass
+
+    @classmethod
+    def _with_market_country(cls, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        merged = dict(params or {})
+        merged.setdefault("country", cls.market_country)
+        return merged
+
+    @staticmethod
+    def _pick_variant_pricing_cents(
+        variants: List[Dict[str, Any]],
+        pj: Dict[str, Any],
+        target_variant: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Optional[float], Optional[float]]:
+        """Resolve (price_eur, original_price_eur) from the SAME winning variant to avoid cross-variant fake discounts."""
+        def _to_eur(val: Any) -> Optional[float]:
+            if val is None or val == "":
+                return None
+            try:
+                num = float(val)
+                return round(num / 100.0, 2) if num > 0 else None
+            except (TypeError, ValueError):
+                return None
+
+        winning: Optional[Dict[str, Any]] = None
+        if target_variant and _to_eur(target_variant.get("price")):
+            winning = target_variant
+        else:
+            avail_priced = [
+                (v, _to_eur(v.get("price")))
+                for v in variants
+                if v.get("available") is True and _to_eur(v.get("price"))
+            ]
+            if avail_priced:
+                winning = min(avail_priced, key=lambda pair: pair[1])[0]
+            else:
+                all_priced = [
+                    (v, _to_eur(v.get("price")))
+                    for v in variants
+                    if _to_eur(v.get("price"))
+                ]
+                if all_priced:
+                    winning = min(all_priced, key=lambda pair: pair[1])[0]
+
+        if winning is not None:
+            price = _to_eur(winning.get("price"))
+            orig = _to_eur(winning.get("compare_at_price"))
+            if not orig and _to_eur(pj.get("compare_at_price")):
+                # Only use product-level compare_at_price if it matches the same price tier
+                pj_price = _to_eur(pj.get("price"))
+                if pj_price is None or (price and abs(pj_price - price) < 0.02):
+                    orig = _to_eur(pj.get("compare_at_price"))
+        else:
+            price = _to_eur(pj.get("price"))
+            orig = _to_eur(pj.get("compare_at_price"))
+
+        if orig and price and orig <= price:
+            orig = None
+        return price, orig
+
     @staticmethod
     def _clean_product_url(base_url: str, raw_url: str) -> Optional[str]:
         if not raw_url:
@@ -144,9 +216,9 @@ class ShopifyBaseScraper(BaseScraper):
         return self.normalize_gallery_urls(raw_imgs, base_url=self.base_url, limit=8)
 
     def fetch_pdp_details(self, product_url: str, title: Optional[str] = None) -> Dict[str, Any]:
-        """Extract verified in-stock sizes, multi-angle gallery, live price, and stock state from Shopify /products/<handle>.js."""
+        """Extract verified in-stock sizes, multi-angle gallery, live IT EUR price, and stock state from Shopify /products/<handle>.js."""
         js_url = self._extract_js_url(product_url)
-        pj = self._fetch_json(js_url)
+        pj = self._fetch_json(js_url, params=self._with_market_country())
         if not pj or not isinstance(pj, dict):
             return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
         sizes = self._extract_sizes_from_js(pj, product_url=product_url, title=title or pj.get("title"))
@@ -161,33 +233,7 @@ class ShopifyBaseScraper(BaseScraper):
                 vid = str(qs["variant"][0])
                 target_variant = next((v for v in variants if str(v.get("id")) == vid), None)
 
-        avail_prices = [v.get("price") for v in variants if v.get("available") is True and v.get("price")]
-        if target_variant and target_variant.get("price") is not None:
-            raw_price_cents = target_variant.get("price")
-        elif avail_prices:
-            raw_price_cents = min(avail_prices)
-        else:
-            raw_price_cents = pj.get("price")
-        price = round(float(raw_price_cents) / 100.0, 2) if raw_price_cents and float(raw_price_cents) > 0 else None
-
-        raw_compare_cents = (
-            target_variant.get("compare_at_price")
-            if target_variant and target_variant.get("compare_at_price") is not None
-            else pj.get("compare_at_price")
-        )
-        if not raw_compare_cents:
-            avail_compares = [
-                v.get("compare_at_price")
-                for v in variants
-                if v.get("available") is True and v.get("compare_at_price")
-            ]
-            if avail_compares:
-                raw_compare_cents = max(avail_compares)
-        orig_price = (
-            round(float(raw_compare_cents) / 100.0, 2)
-            if price and raw_compare_cents and float(raw_compare_cents) / 100.0 > price
-            else None
-        )
+        price, orig_price = self._pick_variant_pricing_cents(variants, pj, target_variant=target_variant)
 
         return {
             "sizes": sizes,
@@ -203,7 +249,7 @@ class ShopifyBaseScraper(BaseScraper):
 
     def _hydrate_candidate_from_js(self, cand: Dict[str, Any]) -> Optional[Offer]:
         url = cand["url"]
-        pj = self._fetch_json(self._extract_js_url(url))
+        pj = self._fetch_json(self._extract_js_url(url), params=self._with_market_country())
         if not pj or not isinstance(pj, dict):
             return None
 
@@ -228,34 +274,16 @@ class ShopifyBaseScraper(BaseScraper):
                 vid = str(qs["variant"][0])
                 target_variant = next((v for v in variants if str(v.get("id")) == vid), None)
 
-        raw_price_cents = target_variant.get("price") if target_variant and target_variant.get("price") is not None else pj.get("price")
-        if not raw_price_cents:
-            avail_prices = [v.get("price") for v in variants if v.get("available") is True and v.get("price")]
-            if avail_prices:
-                raw_price_cents = min(avail_prices)
-        price = round(float(raw_price_cents) / 100.0, 2) if raw_price_cents else cand.get("fallback_price")
+        price, orig_price = self._pick_variant_pricing_cents(variants, pj, target_variant=target_variant)
+        if not price or price <= 0:
+            price = cand.get("fallback_price")
         if not price or price <= 0:
             return None
 
-        raw_compare_cents = (
-            target_variant.get("compare_at_price")
-            if target_variant and target_variant.get("compare_at_price") is not None
-            else pj.get("compare_at_price")
-        )
-        if not raw_compare_cents:
-            avail_compares = [
-                v.get("compare_at_price")
-                for v in variants
-                if v.get("available") is True and v.get("compare_at_price")
-            ]
-            if avail_compares:
-                raw_compare_cents = max(avail_compares)
-
-        orig_price = (
-            round(float(raw_compare_cents) / 100.0, 2)
-            if raw_compare_cents and float(raw_compare_cents) / 100.0 > price
-            else cand.get("fallback_orig_price")
-        )
+        if not orig_price:
+            fb_orig = cand.get("fallback_orig_price")
+            if fb_orig and fb_orig > price:
+                orig_price = fb_orig
 
         img_url = cand.get("image_url") or pj.get("featured_image")
         if not img_url and isinstance(pj.get("images"), list) and pj["images"]:
@@ -302,11 +330,11 @@ class ShopifyBaseScraper(BaseScraper):
             return []
 
         suggest_url = f"{self.base_url.rstrip('/')}/search/suggest.json"
-        params = {
+        params = self._with_market_country({
             "q": clean_query,
             "resources[type]": "product",
             "resources[limit]": min(max(limit * 2, 10), 25),
-        }
+        })
         data = self._fetch_json(suggest_url, params=params)
         if not data or not isinstance(data, dict):
             return []
@@ -326,7 +354,7 @@ class ShopifyBaseScraper(BaseScraper):
 
             fallback_price = self.parse_price(p.get("price"))
             fallback_orig = self.parse_price(p.get("compare_at_price_max") or p.get("compare_at_price_min"))
-            if fallback_orig and fallback_price and fallback_orig <= fallback_price:
+            if not fallback_orig or fallback_orig <= 0 or (fallback_price and fallback_orig <= fallback_price):
                 fallback_orig = None
 
             img = p.get("image") or (p.get("featured_image") or {}).get("url")
@@ -367,23 +395,23 @@ class ShopifyBaseScraper(BaseScraper):
         if not any_available:
             return None
 
-        avail_prices: List[float] = []
-        avail_compares: List[float] = []
-        all_prices: List[float] = []
+        avail_pairs: List[Tuple[float, Optional[float]]] = []
+        all_pairs: List[Tuple[float, Optional[float]]] = []
         for v in variants:
             vp = self.parse_price(v.get("price"))
             vc = self.parse_price(v.get("compare_at_price"))
+            if vc is not None and vc <= 0:
+                vc = None
             if vp and vp > 0:
-                all_prices.append(vp)
+                all_pairs.append((vp, vc))
                 if v.get("available") is True:
-                    avail_prices.append(vp)
-            if v.get("available") is True and vc and vc > 0:
-                avail_compares.append(vc)
+                    avail_pairs.append((vp, vc))
 
-        price = min(avail_prices) if avail_prices else (min(all_prices) if all_prices else None)
-        if not price or price <= 0:
+        chosen = min(avail_pairs, key=lambda pair: pair[0]) if avail_pairs else (min(all_pairs, key=lambda pair: pair[0]) if all_pairs else None)
+        if not chosen or chosen[0] <= 0:
             return None
-        orig_price = max(avail_compares) if (avail_compares and max(avail_compares) > price) else None
+        price = chosen[0]
+        orig_price = chosen[1] if (chosen[1] and chosen[1] > price) else None
 
         brand = (str(p.get("vendor") or "").strip() or None) or ProductNormalizer.extract_brand(raw_title)
         title = (
@@ -433,7 +461,7 @@ class ShopifyBaseScraper(BaseScraper):
         while (len(direct_offers) + len(js_fallback_candidates)) < limit:
             remaining = limit - (len(direct_offers) + len(js_fallback_candidates))
             col_url = f"{self.base_url.rstrip('/')}/collections/{clean_handle}/products.json"
-            data = self._fetch_json(col_url, params={"limit": min(250, remaining + 30), "page": page})
+            data = self._fetch_json(col_url, params=self._with_market_country({"limit": min(250, remaining + 30), "page": page}))
             products = (data or {}).get("products") if isinstance(data, dict) else None
             if not products:
                 break

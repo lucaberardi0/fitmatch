@@ -44,7 +44,18 @@ def _is_homepage_redirect(final_url: str) -> bool:
     """Detect redirects to a merchant's root/locale homepage (discontinued PDP)."""
     final_clean = (final_url or "").split("?")[0].rstrip("/")
     parsed = urllib.parse.urlparse(final_clean)
-    return parsed.path.strip("/").lower() in {"", "it", "it-it", "it/it"}
+    return parsed.path.strip("/").lower() in {"", "it", "it-it", "it/it", "eu_it"}
+
+
+def _is_category_redirect(orig_url: str, final_url: str) -> bool:
+    """Detect discontinued PDPs that 301-redirect to a category/collection listing (e.g. Alltricks `/P-...` -> `/C-...`)."""
+    orig_path = urllib.parse.urlparse((orig_url or "").split("?")[0]).path
+    final_path = urllib.parse.urlparse((final_url or "").split("?")[0]).path
+    if "/P-" in orig_path and "/C-" in final_path and "/P-" not in final_path:
+        return True
+    if "/products/" in orig_path.lower() and "/collections/" in final_path.lower() and "/products/" not in final_path.lower():
+        return True
+    return False
 
 # Stores whose HTML PDPs are routinely WAF-blocked on datacenter IPs, or whose
 # search APIs return complete, real-time price/size/stock payloads much faster than HTML.
@@ -60,6 +71,7 @@ API_PDP_STORES = {
     "nonsolosport",
     "intersport",
     "bshopzone",
+    "footpatrol",
     "tradeinn",
     "puma",
 }
@@ -72,6 +84,7 @@ _SHOPIFY_STORES = {
     "nonsolosport",
     "intersport",
     "bshopzone",
+    "footpatrol",
 }
 
 _SOFT_404_MARKERS = (
@@ -266,7 +279,7 @@ class LiveOfferRefresher:
         target_url = url
         is_shopify_js = store_id in _SHOPIFY_STORES and "/products/" in url
         if is_shopify_js:
-            target_url = f"{url.split('?')[0]}.js"
+            target_url = f"{url.split('?')[0]}.js?country=IT"
 
         try:
             resp = cffi_requests.get(
@@ -283,6 +296,8 @@ class LiveOfferRefresher:
             return {"state": "dead", "reason": f"http_{resp.status_code}", "status": resp.status_code}
         if not is_shopify_js and _is_homepage_redirect(str(resp.url)):
             return {"state": "dead", "reason": "redirected_to_homepage", "status": resp.status_code}
+        if not is_shopify_js and _is_category_redirect(url, str(resp.url)):
+            return {"state": "dead", "reason": "redirected_to_category", "status": resp.status_code}
         if resp.status_code in (403, 429) or resp.status_code >= 500:
             return {"state": "blocked", "status": resp.status_code}
         if resp.status_code == 200 and not is_shopify_js and resp.text:
@@ -389,6 +404,99 @@ class LiveOfferRefresher:
             }
         return {"verified": False, "reason": probe.get("state", "error"), "status": probe.get("status")}
 
+    def _refresh_generic_store_offer(self, store_id: str, offer_row: Dict[str, Any]) -> Dict[str, Any]:
+        """Live PDP refresh for Awin-feed-only stores (`footpatrol` Shopify `.js?country=IT`, `bstn` JSON-LD HTML)."""
+        offer_url = (offer_row.get("product_url") or "").strip()
+        raw_title = (offer_row.get("raw_title") or "").strip()
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+            ),
+            "Accept-Language": "it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7",
+        }
+        if store_id == "footpatrol" and "/products/" in offer_url:
+            base_u = offer_url.split("?")[0].rstrip("/")
+            try:
+                resp = cffi_requests.get(
+                    f"{base_u}.js?country=IT",
+                    headers=headers,
+                    impersonate="chrome",
+                    timeout=self.request_timeout,
+                )
+            except Exception as e:
+                return {"verified": False, "reason": f"error:{e}"}
+            if resp.status_code in (404, 410):
+                return {"verified": True, "source": "shopify_js", "in_stock": False, "sizes": [], "dead_reason": f"http_{resp.status_code}"}
+            if resp.status_code != 200:
+                return {"verified": False, "reason": f"http_{resp.status_code}"}
+            try:
+                pj = resp.json()
+                variants = [v for v in (pj.get("variants") or []) if isinstance(v, dict)]
+                avail = [v for v in variants if v.get("available") is True]
+                in_stock = len(avail) > 0 if variants else None
+                winning = min(avail, key=lambda v: float(v.get("price") or 99999999)) if avail else (variants[0] if variants else None)
+                price = round(float(winning["price"]) / 100.0, 2) if winning and winning.get("price") else None
+                comp = round(float(winning["compare_at_price"]) / 100.0, 2) if winning and winning.get("compare_at_price") else None
+                orig = comp if (comp and price and comp > price) else None
+                raw_sizes = []
+                for v in avail:
+                    tok = str(v.get("title") or v.get("option1") or "").strip()
+                    if re.match(r"^\d{1,2}(?:[.,]5)?$", tok):
+                        try:
+                            if 3.5 <= float(tok.replace(",", ".")) <= 14.5:
+                                tok = f"UK {tok.replace(',', '.')}"
+                        except ValueError:
+                            pass
+                    if tok:
+                        raw_sizes.append(tok)
+                sizes = normalize_sizes(raw_sizes)
+                gallery = [
+                    clean_image_url(f"https:{im}" if isinstance(im, str) and im.startswith("//") else im)
+                    for im in (pj.get("images") or [])
+                    if isinstance(im, str)
+                ]
+                return {
+                    "verified": True,
+                    "source": "shopify_js",
+                    "price": price,
+                    "original_price": orig,
+                    "sizes": sizes,
+                    "gallery_images": [g for g in gallery if g][:8],
+                    "in_stock": in_stock,
+                }
+            except Exception as e:
+                return {"verified": False, "reason": f"parse_error:{e}"}
+
+        if store_id == "bstn":
+            try:
+                resp = cffi_requests.get(
+                    offer_url,
+                    headers=headers,
+                    impersonate="chrome",
+                    timeout=self.request_timeout,
+                    allow_redirects=True,
+                )
+            except Exception as e:
+                return {"verified": False, "reason": f"error:{e}"}
+            if resp.status_code in (404, 410) or _is_homepage_redirect(str(resp.url)):
+                return {"verified": True, "source": "http_probe", "in_stock": False, "sizes": [], "dead_reason": f"http_{resp.status_code}"}
+            if resp.status_code != 200:
+                return {"verified": False, "reason": f"http_{resp.status_code}"}
+            soup = BeautifulSoup(resp.text, "html.parser")
+            ld_ps = BaseScraper.extract_jsonld_price_and_stock(soup)
+            gallery = BaseScraper.extract_jsonld_images(soup, base_url="https://www.bstn.com", limit=8)
+            return {
+                "verified": True,
+                "source": "pdp_jsonld",
+                "price": ld_ps.get("price"),
+                "original_price": None,
+                "sizes": [],
+                "gallery_images": gallery,
+                "in_stock": ld_ps.get("in_stock"),
+            }
+        return {"verified": False, "reason": "no_scraper"}
+
     def refresh_single_offer(
         self,
         offer_row: Dict[str, Any],
@@ -405,10 +513,11 @@ class LiveOfferRefresher:
 
         scraper = self._get_scraper(sid)
         if not scraper:
-            return {"offer_id": oid, "status": "skipped_no_scraper", "updated": False}
-
-        # Choose the most reliable live data path per store
-        if sid in SEARCH_FIRST_STORES:
+            if sid in {"footpatrol", "bstn"}:
+                live = self._refresh_generic_store_offer(sid, offer_row)
+            else:
+                return {"offer_id": oid, "status": "skipped_no_scraper", "updated": False}
+        elif sid in SEARCH_FIRST_STORES:
             live = self._refresh_via_search_api(scraper, offer_row)
             if not live.get("verified") and sid == "deporvillage":
                 live = self._refresh_via_pdp(scraper, offer_row)
@@ -839,11 +948,13 @@ class LiveOfferRefresher:
         consecutive_errors = 0
         circuit_broken = False
 
-        # Process in small chunks so a WAF-blocked store trips the circuit breaker immediately
-        chunk_size = max(1, min(max_workers * 2, circuit_breaker_threshold))
+        # Process in small chunks so a WAF-blocked store trips the circuit breaker immediately;
+        # cap Shopify concurrency to <=2 workers so storefront `.js` endpoints never burst-trigger HTTP 429.
+        effective_workers = min(max_workers, 2) if sid in _SHOPIFY_STORES else max_workers
+        chunk_size = max(1, min(effective_workers * 2, circuit_breaker_threshold))
         for start_idx in range(0, len(candidates), chunk_size):
             batch = candidates[start_idx : start_idx + chunk_size]
-            with ThreadPoolExecutor(max_workers=min(max_workers, len(batch))) as ex:
+            with ThreadPoolExecutor(max_workers=min(effective_workers, len(batch))) as ex:
                 outcomes = list(ex.map(lambda r: self.refresh_single_offer(r, True, True), batch))
 
             for out in outcomes:

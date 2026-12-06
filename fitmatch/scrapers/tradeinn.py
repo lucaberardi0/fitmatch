@@ -36,6 +36,40 @@ class TradeinnScraper(BaseScraper):
     DC_ENDPOINT = "https://dc.tradeinn.com"
     ITALY_COUNTRY_ID = 98
     NO_RRP_SENTINEL = 99900.0
+    NON_SPORT_SHOPS = frozenset({
+        "bricoinn", "kidinn", "techinn", "dressinn",
+        "grocerinn", "motardinn", "waveinn", "outletinn",
+    })
+
+    @classmethod
+    def is_non_sport_url(cls, url: Optional[str]) -> bool:
+        """Return True if a Tradeinn URL belongs to a non-sport vertical (bricoinn, kidinn, techinn, etc.)."""
+        if not url:
+            return False
+        low = url.lower()
+        return any(f"tradeinn.com/{shop}/" in low for shop in cls.NON_SPORT_SHOPS)
+
+    @staticmethod
+    def build_gallery_urls(product_id: str, product_url: Optional[str], image_created: int = 1, limit: int = 8) -> List[str]:
+        """Build real full-res (`/f/`) Tradeinn CDN URLs.
+
+        Tradeinn's CDN uses `/f/{id//10000}/{id}/{slug}.webp` for angle 1, then `_2`, `_3`, ..., `_N`
+        up to `image_created` (NEVER `_1`, which always returns HTTP 404!).
+        """
+        clean_id = str(product_id or "").strip()
+        if not clean_id.isdigit():
+            return []
+        div_folder = int(clean_id) // 10000
+        slug = "product"
+        if product_url:
+            m = re.search(r"/([^/]+)/" + re.escape(clean_id) + r"/p(?:$|[/?#])", product_url)
+            if m and m.group(1):
+                slug = m.group(1)
+        count = max(1, min(int(image_created or 1), limit))
+        urls = [f"https://www.tradeinn.com/f/{div_folder}/{clean_id}/{slug}.webp"]
+        for idx in range(2, count + 1):
+            urls.append(f"https://www.tradeinn.com/f/{div_folder}/{clean_id}_{idx}/{slug}.webp")
+        return urls[:limit]
 
     def __init__(self, timeout: int = 12):
         super().__init__(timeout=timeout)
@@ -181,11 +215,19 @@ class TradeinnScraper(BaseScraper):
 
         in_stock = has_in_stock_variant if productes else fallback_in_stock
         sizes = self.normalize_sizes_for_product(raw_sizes, title=title, url=product_url) if raw_sizes else []
+        image_created = self._safe_int(src.get("image_created"), 1)
+        pid_dc = str(src.get("id_modelo") or payload.get("_id") or "").strip()
+        if not pid_dc and product_url:
+            m_id = re.search(r"/(\d{6,12})/p(?:$|[/?#])", product_url)
+            if m_id:
+                pid_dc = m_id.group(1)
+        gallery = self.build_gallery_urls(pid_dc, product_url, image_created=image_created) if pid_dc else []
 
         return {
             "price": round(resolved_price, 2) if resolved_price else fallback_price,
             "original_price": original_price,
             "sizes": sizes,
+            "gallery_images": gallery,
             "in_stock": in_stock,
             "dc_ok": True,
         }
@@ -326,48 +368,41 @@ class TradeinnScraper(BaseScraper):
             brands = product.get("brands") or []
             brand = brands[0] if brands else None
 
-            # Price extraction: Country 98 is Italy in Tradeinn
+            # Clean product URL & skip non-sport Tradeinn verticals (bricoinn, kidinn, techinn, waveinn, etc.)
+            raw_uri = product.get("uri") or f"https://www.tradeinn.com/runnerinn/it/p/{p_id}/p"
+            clean_url = raw_uri.split("?")[0]
+            if self.is_non_sport_url(clean_url):
+                continue
+
+            # Price extraction: Country 98 is Italy (EUR) in Tradeinn — NEVER fallback to non-Italy currencies!
             price: Optional[float] = None
             attributes = product.get("attributes") or {}
 
-            # First priority: check price_all_91_to_100 for '98:...'
             p_text = attributes.get("price_all_91_to_100", {}).get("text", [])
             for entry in p_text:
-                if entry.startswith("98:"):
+                if isinstance(entry, str) and entry.startswith("98:"):
                     raw_val = entry.split(":", 1)[1]
                     price = self.parse_price(raw_val)
                     break
 
-            # Fallback: scan all price_all_ keys if 98 not found
             if not price:
                 for k, v in attributes.items():
                     if k.startswith("price_all_") and isinstance(v, dict):
                         for entry in v.get("text", []):
-                            if ":" in entry:
+                            if isinstance(entry, str) and entry.startswith("98:"):
                                 val_candidate = self.parse_price(entry.split(":", 1)[1])
-                                if val_candidate and val_candidate > 5.0:
+                                if val_candidate and val_candidate > 0:
                                     price = val_candidate
                                     break
                     if price:
                         break
 
-            if not price:
+            if not price or price <= 0:
                 continue
 
-            # Clean product URL
-            raw_uri = product.get("uri") or f"https://www.tradeinn.com/runnerinn/it/p/{p_id}/p"
-            clean_url = raw_uri.split("?")[0]
-
-            # Construct clean webp product image
-            try:
-                div_folder = int(p_id) // 10000
-                slug_match = re.search(r"/([^/]+)/" + re.escape(p_id) + r"/p", clean_url)
-                slug = slug_match.group(1) if slug_match else "product"
-                img_url = f"https://www.tradeinn.com/h/{div_folder}/{p_id}/{slug}.webp"
-                gallery = [img_url, f"https://www.tradeinn.com/h/{div_folder}/{p_id}_1/{slug}.webp"]
-            except Exception:
-                img_url = None
-                gallery = []
+            # Construct verified full-res (`/f/`) primary image (never fabricate `_1`, which is always HTTP 404!)
+            gallery = self.build_gallery_urls(p_id, clean_url, image_created=1)
+            img_url = gallery[0] if gallery else None
 
             # Check stock
             in_stock = product.get("availability") == "IN_STOCK"
@@ -414,6 +449,8 @@ class TradeinnScraper(BaseScraper):
         for c, details in zip(candidates, details_list):
             final_price = details.get("price") or c["price"]
             orig_price = details.get("original_price")
+            final_gallery = details.get("gallery_images") or c["gallery"]
+            final_img = final_gallery[0] if final_gallery else c["img_url"]
             offers.append(
                 Offer(
                     store_id=self.store_id,
@@ -424,8 +461,8 @@ class TradeinnScraper(BaseScraper):
                     price=final_price,
                     original_price=orig_price,
                     url=c["clean_url"],
-                    image_url=c["img_url"],
-                    gallery_images=c["gallery"],
+                    image_url=final_img,
+                    gallery_images=final_gallery,
                     available_sizes=details.get("sizes") or [],
                     in_stock=bool(details.get("in_stock", c["in_stock"])),
                 )
@@ -474,7 +511,7 @@ class TradeinnScraper(BaseScraper):
                 if dc_res.get("dc_ok"):
                     return {
                         "sizes": dc_res.get("sizes") or [],
-                        "gallery_images": [],
+                        "gallery_images": dc_res.get("gallery_images") or [],
                         "in_stock": dc_res.get("in_stock"),
                         "price": dc_res.get("price"),
                         "original_price": dc_res.get("original_price"),

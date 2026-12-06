@@ -99,12 +99,26 @@ class CategoryCrawler:
             ],
             "queries": ["running", "salomon", "nike", "sci", "nuoto", "calcio"],
         },
+        "df_sportspecialist": {
+            "collections": [
+                "running-e-trail-running",
+                "trail-running",
+                "scarpe-per-lo-sport-uomo",
+                "calzature-donna",
+                "montagna-trekking",
+                "ciclismo",
+                "sport-invernali-sci-discesa",
+                "attrezzatura-sportiva-uomo",
+                "saldi",
+            ],
+            "queries": ["garmin", "padel", "tennis", "calcio", "basket", "nuoto", "hoka", "asics"],
+        },
         "bshopzone": {
             "collections": [
                 "scarpe-trail-running", "scarpe-trekking", "scarpe-arrampicata",
                 "scarponi-sci", "caschi-sci", "sci-attacchi", "alpinismo", "running",
             ],
-            "queries": ["scarpa", "nordica", "atomic", "salomon", "hoka"],
+            "queries": ["la sportiva", "scarpa", "montura", "dynafit", "hoka"],
         },
     }
 
@@ -550,6 +564,8 @@ class CategoryCrawler:
                         seen_urls.add(url)
 
                         orig_price = self.misterrunning.parse_price(p.get("list_price"))
+                        if orig_price and orig_price <= price:
+                            orig_price = None
                         brand = self.normalizer.extract_brand(name, p.get("brand"), url=url)
                         image = p.get("image")
                         pid = str(p.get("id")) if p.get("id") else None
@@ -849,11 +865,16 @@ class CategoryCrawler:
 
                 hits_found = 0
                 for h in hits:
+                    if h.get("type") != "item":
+                        continue
                     attrs = h.get("attributes", {})
+                    avail = attrs.get("availability")
+                    if avail is not None and str(avail).strip().lower() in {"0", "false", "out_of_stock"}:
+                        continue
                     title = attrs.get("title")
                     price = self.top4running.parse_price(attrs.get("price_amount"))
-                    raw_url = h.get("url")
-                    if not title or not price or not raw_url:
+                    product_url, pid = self.top4running.extract_canonical_url_and_id(h)
+                    if not title or not price or price <= 0 or not product_url:
                         continue
 
                     brand_raw = attrs.get("brand")
@@ -862,12 +883,12 @@ class CategoryCrawler:
 
                     full_title = f"{brand} {title}" if brand and not title.lower().startswith(brand.lower()) else title
                     orig_price = self.top4running.parse_price(attrs.get("price_old_amount"))
+                    if orig_price and orig_price <= price:
+                        orig_price = None
                     img_url = attrs.get("image_link")
-                    product_url = urllib.parse.urljoin(self.top4running.base_url, raw_url)
                     if product_url in seen_urls:
                         continue
                     seen_urls.add(product_url)
-                    pid = str(h.get("id") or attrs.get("id") or "")
                     raw_sizes = attrs.get("sizes_eu") or attrs.get("sizes_default") or attrs.get("Size") or []
                     gender = self.normalizer.extract_gender(full_title, product_url)
                     category = self._detect_category(full_title)
@@ -1009,20 +1030,20 @@ class CategoryCrawler:
                     if img_url and "nw=210" in img_url:
                         img_url = img_url.replace("nw=210", "nw=500")
 
-                    gallery_urls = []
-                    if img_url:
-                        gallery_urls.append(img_url)
-                    if pid:
-                        for i in range(1, 5):
-                            u = f"https://img.runningwarehouse.eu/watermark/rs.php?path={pid}-{i}.jpg&nw=500"
-                            if u not in gallery_urls:
-                                gallery_urls.append(u)
+                    # Only keep verified card image (never fabricate guessing -2/-3/-4.jpg 404s)
+                    gallery_urls = [img_url] if img_url else []
 
                     if self.fast_mode:
                         sizes = []
                     else:
                         time.sleep(0.3)
-                        sizes = self.runningwarehouse.fetch_sizes(product_url, title=title)
+                        pdp = self.runningwarehouse.fetch_pdp_details(product_url, title=title)
+                        sizes = pdp.get("sizes") or []
+                        if pdp.get("gallery_images"):
+                            merged_g = list(pdp["gallery_images"])
+                            if img_url and img_url not in merged_g:
+                                merged_g.insert(0, img_url)
+                            gallery_urls = merged_g[:8]
 
                     offer = Offer(
                         store_id=self.runningwarehouse.store_id,
@@ -1162,18 +1183,41 @@ class CategoryCrawler:
                     ]
                     img_url = gallery_urls[0] if gallery_urls else (h.get("image") or h.get("image_url"))
 
-                    # Sizes
-                    sizes = []
-                    raw_sizes = h.get("sizes")
-                    if isinstance(raw_sizes, list):
-                        for s in raw_sizes:
-                            if isinstance(s, dict) and s.get("name"):
-                                sizes.append(str(s["name"]).strip())
-                            elif isinstance(s, str):
-                                sizes.append(s.strip())
+                    # Strictly in-stock sizes (filter variants[].items by stockLabel != NO_STOCK)
+                    raw_sizes_list: List[str] = []
+                    variants_raw = h.get("variants") or []
+                    saw_variant_items = False
+                    in_stock_hit = True
+                    if isinstance(variants_raw, list) and variants_raw:
+                        in_stock_vars: List[str] = []
+                        for vgrp in variants_raw:
+                            if not isinstance(vgrp, dict):
+                                continue
+                            for vit in (vgrp.get("items") or []):
+                                if not isinstance(vit, dict):
+                                    continue
+                                saw_variant_items = True
+                                if str(vit.get("stockLabel") or "").upper() != "NO_STOCK":
+                                    vname = str(vit.get("name") or "").strip()
+                                    if vname:
+                                        in_stock_vars.append(vname)
+                        if saw_variant_items:
+                            if not in_stock_vars:
+                                in_stock_hit = False
+                            raw_sizes_list = in_stock_vars
+                    if not raw_sizes_list and not saw_variant_items:
+                        raw_sizes = h.get("sizes")
+                        if isinstance(raw_sizes, list):
+                            for s in raw_sizes:
+                                if isinstance(s, dict) and s.get("name"):
+                                    raw_sizes_list.append(str(s["name"]).strip())
+                                elif isinstance(s, str):
+                                    raw_sizes_list.append(s.strip())
+                    if not in_stock_hit:
+                        continue
                     gender = self.normalizer.extract_gender(full_title, url_str)
                     category = self._detect_category(full_title)
-                    sizes = normalize_sizes(sizes, gender=gender, category=category)
+                    sizes = normalize_sizes(raw_sizes_list, gender=gender, category=category)
 
                     pid = str(h.get("objectID") or h.get("id") or "")
 
@@ -1260,12 +1304,12 @@ class CategoryCrawler:
                 for item in results:
                     title = item.get("value")
                     d = item.get("data") or {}
-                    raw_url = d.get("url")
+                    raw_url = (d.get("url") or "").split("?")[0].strip()
 
                     raw_price = d.get("sale_price") or d.get("price")
                     price = self.alltricks.parse_price(raw_price)
 
-                    if not title or not price or not raw_url or raw_url in seen_urls:
+                    if not title or not price or price <= 0 or price >= self.alltricks.MAX_VALID_PRICE or not raw_url or raw_url in seen_urls:
                         continue
                     seen_urls.add(raw_url)
 
@@ -1276,18 +1320,16 @@ class CategoryCrawler:
 
                     full_title = f"{brand} {title}" if brand and not title.lower().startswith(brand.lower()) else title
                     list_price = self.alltricks.parse_price(d.get("price"))
-                    orig_price = list_price if (list_price and list_price > price) else None
+                    orig_price = list_price if (list_price and list_price < self.alltricks.MAX_VALID_PRICE and list_price > price) else None
 
                     img_url = d.get("image_url")
-                    pid = str(d.get("id") or item.get("variation_id") or "")
+                    pid = self.alltricks.extract_canonical_product_id(raw_url, fallback_id=d.get("id") or item.get("variation_id")) or ""
                     if self.fast_mode:
                         pdp = {}
                     else:
                         time.sleep(0.12)
                         pdp = self.alltricks.fetch_pdp_details(raw_url, title=full_title)
-                    gallery = pdp.get("gallery_images") or ([img_url] if img_url else [])
-                    if img_url and img_url not in gallery:
-                        gallery.insert(0, img_url)
+                    gallery = self.alltricks._merge_gallery_dedupe_thumbs(img_url, pdp.get("gallery_images") or [])
 
                     offer = Offer(
                         store_id=self.alltricks.store_id,
@@ -1433,11 +1475,9 @@ class CategoryCrawler:
                     img_el = art.find("img")
                     img_url = (img_el.get("src") or img_el.get("data-src")) if img_el else None
 
-                    pid = None
-                    if "/p/" in product_url:
-                        parts = [p for p in product_url.split("/") if p]
-                        if len(parts) >= 2:
-                            pid = parts[-1].replace(".html", "").replace("p-", "")
+                    if orig_price and orig_price <= price:
+                        orig_price = None
+                    pid = self.decathlon.extract_canonical_product_id(product_url)
 
                     offer = Offer(
                         store_id=self.decathlon.store_id,
@@ -1515,6 +1555,9 @@ class CategoryCrawler:
                             continue
                         raw_href = link_el["href"]
                         product_url = urllib.parse.urljoin(self.decathlon.base_url, raw_href)
+                        if product_url in seen_urls:
+                            continue
+                        seen_urls.add(product_url)
                         clean_rel = raw_href.split("?")[0]
                         raw_sizes = raw_url_to_sizes.get(clean_rel) or raw_url_to_sizes.get(raw_href) or []
                         gender = self.normalizer.extract_gender(title, product_url)
@@ -1545,11 +1588,9 @@ class CategoryCrawler:
                         img_el = art.find("img")
                         img_url = (img_el.get("src") or img_el.get("data-src")) if img_el else None
 
-                        pid = None
-                        if "/p/" in product_url:
-                            parts = [p for p in product_url.split("/") if p]
-                            if len(parts) >= 2:
-                                pid = parts[-1].replace(".html", "").replace("p-", "")
+                        if orig_price and orig_price <= price:
+                            orig_price = None
+                        pid = self.decathlon.extract_canonical_product_id(product_url)
 
                         offer = Offer(
                             store_id=self.decathlon.store_id,
@@ -1625,7 +1666,11 @@ class CategoryCrawler:
                 if not html:
                     continue
 
-                offers = self.nike._parse_wall_products(html, limit=min(max_items - total_indexed, cat_cap))
+                offers = self.nike._parse_wall_products(
+                    html,
+                    limit=min(max_items - total_indexed, cat_cap),
+                    fetch_sizes=not self.fast_mode,
+                )
                 for offer in offers:
                     if offer.url in seen_urls:
                         continue
@@ -2079,57 +2124,8 @@ class CategoryCrawler:
         return total_indexed
 
     def crawl_df_sport(self, max_items: int = 500) -> int:
-        """Crawl DF Sport Specialist catalog across sports categories."""
-        start_time = time.time()
-        logger.info(f"[DF Sport Specialist] Starting catalog crawl (target: {max_items} items)...")
-        queries = [
-            "running", "trail running", "scarpe", "garmin", "smartwatch",
-            "padel", "tennis", "calcio", "basket", "sci", "scarponi sci",
-            "nuoto", "ciclismo", "trekking", "salewa", "asics", "hoka"
-        ]
-        total_indexed = 0
-        seen_urls = set()
-        batch: List[Dict[str, Any]] = []
-
-        for q_idx, q in enumerate(queries):
-            if total_indexed >= max_items:
-                break
-            q_cap = self._bucket_cap(total_indexed, max_items, len(queries) - q_idx)
-            try:
-                offers = self.df_sport.search(q, limit=min(max_items - total_indexed, q_cap, 60))
-                for offer in offers:
-                    if not offer.url or offer.url in seen_urls:
-                        continue
-                    seen_urls.add(offer.url)
-                    brand = self.normalizer.extract_brand(offer.title, offer.brand, url=offer.url)
-                    cleaned_title, _ = self.normalizer.clean_title(offer.title, brand)
-                    category = self._detect_category(offer.title, url=offer.url)
-                    gender = self.normalizer.extract_gender(offer.title, offer.url)
-                    cluster_key = self.normalizer.extract_cluster_key(offer)
-                    canonical = f"{brand} {cleaned_title}".strip() if brand else cleaned_title
-
-                    batch.append({
-                        "cluster_key": cluster_key,
-                        "canonical_name": canonical,
-                        "brand": brand,
-                        "category": category,
-                        "gender": gender,
-                        "offer": offer
-                    })
-                    total_indexed += 1
-                    if len(batch) >= self.BATCH_SIZE:
-                        self._flush_batch(batch)
-
-                    if total_indexed >= max_items:
-                        break
-            except Exception as e:
-                logger.debug(f"[DFSport] Crawl query {q} error: {e}")
-
-        self._flush_batch(batch)
-        duration = time.time() - start_time
-        self.db.record_crawl_log("df_sportspecialist", "catalog", total_indexed, duration, session_id=self.current_session_id)
-        logger.info(f"[DF Sport Specialist] Indexed {total_indexed} products in {round(duration, 1)}s.")
-        return total_indexed
+        """Crawl DF Sport Specialist catalog via Shopify collections + targeted search queries."""
+        return self._crawl_shopify_store(self.df_sport, max_items=max_items)
 
     def crawl_sportler(self, max_items: int = 500) -> int:
         """Crawl Sportler catalog across verified /it/l/ category listings with FactFinder fallback."""

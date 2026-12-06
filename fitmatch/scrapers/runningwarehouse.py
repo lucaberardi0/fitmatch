@@ -55,9 +55,9 @@ class RunningWarehouseScraper(BaseScraper):
                 if not title:
                     continue
 
-                # Brand cleaning (remove category suffixes like " RUNNING Footwear")
+                # Brand cleaning (remove category suffixes like " RUNNING Footwear" or " RUNNING")
                 raw_brand = cell.get("data-gtm_impression_brand") or ""
-                brand = re.sub(r"(?i)\s*(running|footwear|padel|tennis|-.*)$", "", raw_brand).strip()
+                brand = re.sub(r"(?i)\s*(?:running|footwear|padel|tennis|apparel|accessories|equipment|-).*$", "", raw_brand).strip()
                 if not brand:
                     brand = None
 
@@ -111,14 +111,8 @@ class RunningWarehouseScraper(BaseScraper):
                     if parsed_vals and all(v >= 32.0 for _, v in parsed_vals):
                         sizes = [c for c, _ in parsed_vals]
 
-                gallery_urls = []
-                if img_url:
-                    gallery_urls.append(img_url)
-                if pid:
-                    for i in range(1, 5):
-                        angle_url = f"https://img.runningwarehouse.eu/watermark/rs.php?path={pid}-{i}.jpg&nw=500"
-                        if angle_url not in gallery_urls:
-                            gallery_urls.append(angle_url)
+                # Only keep verified card image here — never fabricate guessing `-2/-3/-4.jpg` 404 URLs!
+                gallery_urls = [img_url] if img_url else []
 
                 candidates.append({
                     "pid": pid,
@@ -139,19 +133,26 @@ class RunningWarehouseScraper(BaseScraper):
         if not candidates:
             return []
 
-        # Find candidates missing sizes and fetch them with polite concurrency
-        missing_indices = [i for i, c in enumerate(candidates) if not c["sizes"]]
-        if missing_indices:
-            def _polite_fetch(idx: int) -> List[str]:
+        # Fetch real PDP details (verified EU sizes, real multi-angle gallery, live price/SRP)
+        with ThreadPoolExecutor(max_workers=min(len(candidates), 2)) as executor:
+            def _polite_pdp(c: dict) -> dict:
                 time.sleep(0.15)
-                return self.fetch_sizes(candidates[idx]["url"], title=candidates[idx]["title"])
+                return self.fetch_pdp_details(c["url"], title=c["title"])
+            pdp_list = list(executor.map(_polite_pdp, candidates))
 
-            with ThreadPoolExecutor(max_workers=min(len(missing_indices), 2)) as executor:
-                fetched_sizes = list(executor.map(_polite_fetch, missing_indices))
-            for idx, s in zip(missing_indices, fetched_sizes):
-                candidates[idx]["sizes"] = s
-
-        for c in candidates:
+        for c, det in zip(candidates, pdp_list):
+            if det.get("sizes"):
+                c["sizes"] = det["sizes"]
+            if det.get("gallery_images"):
+                merged = list(det["gallery_images"])
+                if c["img_url"] and c["img_url"] not in merged:
+                    merged.insert(0, c["img_url"])
+                c["gallery_urls"] = merged[:8]
+            live_price = det.get("price") or c["price"]
+            live_orig = det.get("original_price") if det.get("price") else c["orig_price"]
+            if live_orig and live_orig <= live_price:
+                live_orig = None
+            in_stock = True if det.get("in_stock") is None else bool(det["in_stock"])
             offers.append(
                 Offer(
                     store_id=self.store_id,
@@ -159,13 +160,13 @@ class RunningWarehouseScraper(BaseScraper):
                     product_id=c["pid"],
                     title=c["title"],
                     brand=c["brand"],
-                    price=c["price"],
-                    original_price=c["orig_price"],
+                    price=live_price,
+                    original_price=live_orig,
                     url=c["url"],
-                    image_url=c["img_url"],
+                    image_url=c["gallery_urls"][0] if c["gallery_urls"] else c["img_url"],
                     gallery_images=c["gallery_urls"],
                     available_sizes=c["sizes"],
-                    in_stock=True
+                    in_stock=in_stock
                 )
             )
 
@@ -185,12 +186,38 @@ class RunningWarehouseScraper(BaseScraper):
                 price_el = soup.select_one(".afterpay-price, .product_price, .price, [itemprop='price']")
                 if price_el:
                     live_price = self.parse_price(price_el.get("content") or price_el.get_text(" ", strip=True))
+            # Scope original_price STRICTLY to the primary product price header so related-product SRPs never leak!
             orig_price: Optional[float] = None
-            m_srp = re.search(r"SRP\s*([0-9]+[\.,][0-9]{2})", soup.get_text(" ", strip=True))
-            if m_srp:
-                cand_orig = self.parse_price(m_srp.group(1))
+            list_price_el = soup.select_one(
+                ".desc_top-head-price .list_price, "
+                ".desc_top-head-price .strike, "
+                ".desc_top-head-price del, "
+                ".desc_top-head-price s"
+            )
+            if list_price_el:
+                cand_orig = self.parse_price(list_price_el.get_text(" ", strip=True))
                 if cand_orig and live_price and cand_orig > live_price:
                     orig_price = cand_orig
+
+            # Extract ONLY real gallery paths actually present in the PDP HTML (upgraded to nw=500, zero fabricated 404s)
+            real_gallery: List[str] = []
+            pid_m = re.search(r"descpage-([A-Z0-9]+?)(?:-IT)?\.html", product_url or "", re.IGNORECASE)
+            if pid_m:
+                code = pid_m.group(1)
+                found_paths = re.findall(
+                    r"watermark/rs\.php\?path=(" + re.escape(code) + r"[A-Za-z0-9_-]*\.(?:jpg|jpeg|png|webp))",
+                    html,
+                    re.IGNORECASE,
+                )
+                seen_paths = set()
+                for p_rel in found_paths:
+                    key = p_rel.lower()
+                    if key not in seen_paths:
+                        seen_paths.add(key)
+                        real_gallery.append(f"https://img.runningwarehouse.eu/watermark/rs.php?path={p_rel}&nw=500")
+            if not real_gallery:
+                real_gallery = self.extract_jsonld_images(soup, base_url=self.base_url, limit=8)
+            gallery = self.normalize_gallery_urls(real_gallery, base_url=self.base_url, limit=8)
 
             rows = soup.select("table.styled_subproduct_list tr.subproduct")
             sizes: List[str] = []
@@ -229,7 +256,7 @@ class RunningWarehouseScraper(BaseScraper):
             in_stock = (len(norm_sizes) > 0) if rows else ld_ps.get("in_stock")
             return {
                 "sizes": norm_sizes,
-                "gallery_images": self.extract_jsonld_images(soup, base_url=self.base_url, limit=8),
+                "gallery_images": gallery,
                 "in_stock": in_stock,
                 "price": live_price,
                 "original_price": orig_price,

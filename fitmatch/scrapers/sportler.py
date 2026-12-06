@@ -281,12 +281,73 @@ class SportlerScraper(BaseScraper):
             in_stock=True
         )
 
+    def fetch_pdp_details(self, product_url: str, title: Optional[str] = None) -> Dict[str, Any]:
+        """Extract live price, discount, gallery, and verified in-stock sizes from Sportler PDP when accessible."""
+        try:
+            html = self._fetch_html(product_url)
+            if not html or "Client Challenge" in html or "/_fs-ch-" in html:
+                return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
+
+            soup = BeautifulSoup(html, "html.parser")
+            ld_ps = self.extract_jsonld_price_and_stock(soup)
+            price: Optional[float] = ld_ps.get("price")
+            orig_price: Optional[float] = None
+            for m in re.findall(r"dataLayer\.push\((.*?)\);", html, re.DOTALL):
+                if "item_name" not in m:
+                    continue
+                try:
+                    d = json.loads(m.strip())
+                    items = d.get("ecommerce", {}).get("items", [])
+                    if items:
+                        it = items[0]
+                        p_val = self.parse_price(it.get("price"))
+                        if p_val and p_val > 0:
+                            price = p_val
+                            disc = self.parse_price(it.get("discount"))
+                            if disc and disc > 0:
+                                orig_price = round(price + disc, 2)
+                        break
+                except Exception:
+                    pass
+
+            if not price:
+                p_match = re.search(r"class=[\"']price[\"'][^>]*>[\s\n]*€?\s*([\d\.,]+)", html, re.I)
+                if p_match:
+                    price = self.parse_price(p_match.group(1))
+
+            raw_gallery = self.extract_jsonld_images(soup, base_url=self.base_url, limit=8)
+            og_img = soup.find("meta", property="og:image")
+            if og_img and og_img.get("content"):
+                raw_gallery = self.normalize_gallery_urls([og_img["content"]] + raw_gallery, base_url=self.base_url, limit=8)
+
+            size_select = soup.find("select", id=re.compile(r"filterorig_size", re.I))
+            sizes = self.fetch_sizes(product_url, html=html, title=title)
+            in_stock = ld_ps.get("in_stock")
+            if size_select is not None:
+                real_opts = [
+                    o for o in size_select.find_all("option")
+                    if o.get_text(strip=True) and not any(w in o.get_text(strip=True).lower() for w in ("seleziona", "scegli", "taglia"))
+                ]
+                if len(real_opts) >= 1:
+                    in_stock = len(sizes) > 0
+
+            return {
+                "sizes": sizes,
+                "gallery_images": raw_gallery,
+                "in_stock": in_stock,
+                "price": price,
+                "original_price": orig_price if (orig_price and price and orig_price > price) else None,
+            }
+        except Exception as e:
+            logger.debug(f"[Sportler] fetch_pdp_details error on {product_url}: {e}")
+            return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
+
     def fetch_sizes(self, product_url: str, html: Optional[str] = None, title: Optional[str] = None) -> List[str]:
         """Extract verified in-stock sizes from Sportler PDP without stripping unit markers (UK/US/EU)."""
         try:
             if not html:
                 html = self._fetch_html(product_url)
-            if not html:
+            if not html or "Client Challenge" in html or "/_fs-ch-" in html:
                 return []
             soup = BeautifulSoup(html, "html.parser")
             sizes: List[str] = []

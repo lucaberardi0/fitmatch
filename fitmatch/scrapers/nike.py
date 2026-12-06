@@ -49,7 +49,7 @@ class NikeScraper(BaseScraper):
         offers = self._parse_wall_products(html, limit=limit)
         return offers
 
-    def _parse_wall_products(self, html: str, limit: int = 10) -> List[Offer]:
+    def _parse_wall_products(self, html: str, limit: int = 10, fetch_sizes: bool = True) -> List[Offer]:
         """Extract product cards from Next.js __NEXT_DATA__ wall state."""
         try:
             soup = BeautifulSoup(html, "html.parser")
@@ -82,16 +82,21 @@ class NikeScraper(BaseScraper):
                     subtitle = (copy_data.get("subTitle") or "").strip()
                     if not title:
                         continue
+                    # Skip digital/physical gift cards (Nike lists them at 0.00 EUR)
+                    if p.get("isGiftCard") or p.get("isDigitalGiftCard"):
+                        continue
+                    tl_low = f"{title} {subtitle}".lower()
+                    if "gift card" in tl_low or "carta regalo" in tl_low:
+                        continue
 
                     full_title = f"{title} ({subtitle})" if subtitle else title
 
                     prices = p.get("prices") or {}
                     curr_price = prices.get("currentPrice")
-                    if curr_price is None:
+                    if curr_price is None or float(curr_price) <= 0:
                         continue
 
                     init_price = prices.get("initialPrice")
-                    disc_pct = prices.get("discountPercentage")
 
                     pdp = p.get("pdpUrl") or {}
                     purl = pdp.get("url") or ""
@@ -110,8 +115,7 @@ class NikeScraper(BaseScraper):
                         "code": str(code),
                         "title": full_title,
                         "price": float(curr_price),
-                        "orig_price": float(init_price) if init_price and init_price > curr_price else None,
-                        "disc_pct": float(disc_pct) if disc_pct and disc_pct > 0 else None,
+                        "orig_price": float(init_price) if init_price and float(init_price) > float(curr_price) else None,
                         "url": purl,
                         "image_url": img_url,
                         "gallery_images": gallery_urls
@@ -125,9 +129,12 @@ class NikeScraper(BaseScraper):
             if not candidates:
                 return []
 
-            # Concurrently fetch sizes for all candidate items
-            with ThreadPoolExecutor(max_workers=min(len(candidates), 8)) as executor:
-                sizes_list = list(executor.map(lambda c: self.fetch_sizes(c["url"], title=c["title"]), candidates))
+            if fetch_sizes:
+                # Concurrently fetch sizes for all candidate items
+                with ThreadPoolExecutor(max_workers=min(len(candidates), 8)) as executor:
+                    sizes_list = list(executor.map(lambda c: self.fetch_sizes(c["url"], title=c["title"]), candidates))
+            else:
+                sizes_list = [[] for _ in candidates]
 
             for c, sizes in zip(candidates, sizes_list):
                 offers.append(
@@ -139,12 +146,11 @@ class NikeScraper(BaseScraper):
                         brand="Nike",
                         price=c["price"],
                         original_price=c["orig_price"],
-                        discount_pct=c["disc_pct"],
                         url=c["url"],
                         image_url=c["image_url"],
                         gallery_images=c["gallery_images"],
                         available_sizes=sizes,
-                        in_stock=bool(sizes)
+                        in_stock=bool(sizes) if fetch_sizes else True
                     )
                 )
 
@@ -253,9 +259,26 @@ class NikeScraper(BaseScraper):
                     norm_sizes = normalize_sizes(active_sizes, gender=gender, category=category)
                     in_stock = len(norm_sizes) > 0
 
+            # Extract real multi-angle high-res gallery from Next.js selectedProduct.contentImages
+            raw_gallery: List[str] = []
+            for item in (sp.get("contentImages") or []):
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("cardType") or "").lower() not in ("image", ""):
+                    continue
+                props = item.get("properties") or {}
+                sq = props.get("squarish") or {}
+                pt = props.get("portrait") or {}
+                u = sq.get("url") or pt.get("url") or item.get("url") or item.get("squarishURL")
+                if u:
+                    raw_gallery.append(str(u))
+            if not raw_gallery:
+                raw_gallery = self.extract_jsonld_images(soup, base_url=self.base_url, limit=8)
+            gallery = self.normalize_gallery_urls(raw_gallery, base_url=self.base_url, limit=8)
+
             return {
                 "sizes": norm_sizes,
-                "gallery_images": self.extract_jsonld_images(soup, base_url=self.base_url, limit=8),
+                "gallery_images": gallery,
                 "in_stock": in_stock,
                 "price": live_price,
                 "original_price": orig_price,

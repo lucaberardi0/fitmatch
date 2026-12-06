@@ -7,6 +7,7 @@ from typing import List, Optional, Dict, Any
 from bs4 import BeautifulSoup
 from fitmatch.scrapers.base import BaseScraper
 from fitmatch.models import Offer, normalize_sizes
+from fitmatch.matcher.normalizer import ProductNormalizer
 
 
 class NenciniSportScraper(BaseScraper):
@@ -99,7 +100,7 @@ class NenciniSportScraper(BaseScraper):
                 continue
             title = (item.get("title") or "").strip()
             raw_link = (item.get("link") or "").strip()
-            if not title or not raw_link:
+            if not title or not raw_link or ProductNormalizer.is_non_sport_junk(title):
                 continue
             product_url = self._clean_product_url(raw_link)
             if product_url in seen_urls:
@@ -247,6 +248,10 @@ class NenciniSportScraper(BaseScraper):
             gallery = det.get("gallery_images") or ([cand["img_url"]] if cand["img_url"] else [])
             if cand["img_url"] and cand["img_url"] not in gallery:
                 gallery.insert(0, cand["img_url"])
+            live_price = det.get("price") or cand["price"]
+            live_orig = det.get("original_price") if det.get("price") else cand["orig_price"]
+            if live_orig and live_orig <= live_price:
+                live_orig = None
             offers.append(
                 Offer(
                     store_id=self.store_id,
@@ -254,8 +259,8 @@ class NenciniSportScraper(BaseScraper):
                     product_id=cand["pid"],
                     title=cand["title"],
                     brand=cand["brand"],
-                    price=cand["price"],
-                    original_price=cand["orig_price"],
+                    price=live_price,
+                    original_price=live_orig,
                     url=cand["product_url"],
                     image_url=cand["img_url"] or (gallery[0] if gallery else None),
                     gallery_images=gallery[:8],
@@ -278,8 +283,20 @@ class NenciniSportScraper(BaseScraper):
                 pass
             html = self._fetch_html(product_url)
         if not html:
-            return {"sizes": [], "gallery_images": [], "in_stock": None}
+            return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
         soup = BeautifulSoup(html, "html.parser")
+        ld_ps = self.extract_jsonld_price_and_stock(soup)
+        live_price = ld_ps.get("price")
+        if not live_price:
+            p_el = soup.select_one(".main-price, [itemprop='price'], .product-price .price")
+            if p_el:
+                live_price = self.parse_price(p_el.get("content") or p_el.get_text(" ", strip=True))
+        orig_price: Optional[float] = None
+        old_el = soup.select_one(".regular-price, .old-price, .prezzo_listino, del, s")
+        if old_el:
+            cand_orig = self.parse_price(old_el.get_text(" ", strip=True))
+            if cand_orig and live_price and cand_orig > live_price:
+                orig_price = cand_orig
 
         raw_gallery: List[str] = []
         for a in soup.select("a[data-fancybox]"):
@@ -342,8 +359,14 @@ class NenciniSportScraper(BaseScraper):
                     in_stock_sizes.append(txt)
 
         norm_sizes = self.normalize_sizes_for_product(in_stock_sizes, title=title, url=product_url, soup=soup)
-        in_stock = (len(in_stock_sizes) > 0) if len(all_size_els) >= 2 else None
-        return {"sizes": norm_sizes, "gallery_images": gallery, "in_stock": in_stock}
+        in_stock = (len(in_stock_sizes) > 0) if len(all_size_els) >= 2 else ld_ps.get("in_stock")
+        return {
+            "sizes": norm_sizes,
+            "gallery_images": gallery,
+            "in_stock": in_stock,
+            "price": live_price,
+            "original_price": orig_price,
+        }
 
     def fetch_sizes(self, product_url: str, title: Optional[str] = None) -> List[str]:
         """Extract verified in-stock sizes from Nencini product detail page."""

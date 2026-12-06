@@ -1464,238 +1464,16 @@ class Database:
             except Exception as e:
                 logger.error(f"[Database] Error get_store_details from Supabase: {e}")
 
-        metadata = {
-            "cisalfa": {
-                "name": "Cisalfa Sport",
-                "base_url": "https://www.cisalfasport.it",
-                "rating": "4.8",
-                "review_count": "18.2k recensioni",
-                "description": "Leader italiano nella vendita di abbigliamento, calzature e attrezzature sportive dei migliori marchi mondiali.",
-                "full_description": "Fondata nel 1977, Cisalfa Sport è la catena di articoli sportivi numero uno in Italia con oltre 160 megastore fisici. Offre la massima sicurezza per gli acquisti con garanzia ufficiale, prodotti 100% autentici dei top brand (Nike, adidas, Asics, Hoka) e la possibilità di effettuare resi e cambi sia online che comodamente in qualsiasi punto vendita sul territorio nazionale.",
-                "badges": ["Rivenditore Ufficiale", "160+ Negozi in Italia", "Reso 30 Giorni", "Garanzia Italia"],
-                "highlights": ["160+ Punti Vendita Fisici", "Reso Facile in Negozio", "Top Brand Certificati"],
-                "location": "Sede & Magazzino Centrale: Curno (BG), Italia",
-                "shipping_info": "Spedizione standard 9,90 € • Gratuita da 99,00 € (o gratis con ritiro in negozio)",
-                "shipping_rule": {"standard": 9.90, "free_threshold": 99.0, "label": "Gratis da 99 €", "courier": "BRT / GLS"},
-                "return_policy": "30 giorni per reso online o in qualsiasi negozio",
-                "rating_breakdown": {
-                    "score": 4.8,
-                    "positive_pct": "96%",
-                    "review_count": "18.200+",
-                    "platform": "Trustpilot / Feedaty"
-                }
-            },
-            "maxisport": {
-                "name": "Maxi Sport",
-                "base_url": "https://www.maxisport.com",
-                "rating": "4.9",
-                "review_count": "24.5k recensioni",
-                "description": "Oltre 30 anni di passione sport & street style con le ultime novità running, trail e moda sportswear.",
-                "full_description": "Maxi Sport è una delle eccellenze italiane nel retail specializzato sport e lifestyle con megastore moderni in Lombardia e un e-commerce pluripremiato. Uno staff di oltre 200 tecnici ed esperti seleziona con cura ogni modello per assicurare al cliente la miglior scarpa per il proprio appoggio e stile di corsa, garantendo trasparenza e resi rapidi.",
-                "badges": ["Spedizione Rapida", "Reso Gratuito", "Rivenditore Autorizzato", "Assistenza Dedicata"],
-                "highlights": ["Consulenza Tecnica Running", "Reso Rapido & Gratuito", "Oltre 30 Anni di Esperienza"],
-                "location": "Sede & Hub Logistico: Merate (LC), Italia",
-                "shipping_info": "Spedizione standard 7,90 € • Gratuita in tutta Italia per ordini superiori a 99,00 €",
-                "shipping_rule": {"standard": 7.90, "free_threshold": 99.0, "label": "Gratis da 99 €", "courier": "GLS / DHL"},
-                "return_policy": "Reso facile entro 30 giorni",
-                "rating_breakdown": {
-                    "score": 4.9,
-                    "positive_pct": "98%",
-                    "review_count": "24.500+",
-                    "platform": "Feedaty / Recensioni Certificate"
-                }
-            },
-            "misterrunning": {
-                "name": "Mister Running",
-                "base_url": "https://www.misterrunning.com",
-                "rating": "4.9",
-                "review_count": "15.1k recensioni",
-                "description": "Lo specialista online del running con la più vasta gamma di scarpe tecniche, abbigliamento e accessori.",
-                "full_description": "Mister Running è il portale specializzato leader in Europa per atleti, podisti e maratoneti. Gestito da runner professionisti ed entusiasti della disciplina, il catalogo comprende le ultime novità di scarpe da gara in carbonio, modelli daily training e trail con disponibilità reale in magazzino, miglior prezzo garantito e spedizioni veloci con tracciamento in tempo reale.",
-                "badges": ["Spedizione 24/48h", "Prezzo Minimo Garantito", "Reso 14 Giorni", "100% Originale"],
-                "highlights": ["Specialista Tecnico Running", "Stock 100% Reale", "Spedizione Espressa 24h"],
-                "location": "Sede & Magazzino Centrale: Cosenza, Italia",
-                "shipping_info": "Spedizione standard 4,90 € • Gratuita in tutta Italia per ordini da 49,00 €",
-                "shipping_rule": {"standard": 4.90, "free_threshold": 49.0, "label": "Gratis da 49 €", "courier": "DHL / UPS"},
-                "return_policy": "Reso garantito e rimborso immediato",
-                "rating_breakdown": {
-                    "score": 4.9,
-                    "positive_pct": "98%",
-                    "review_count": "15.100+",
-                    "platform": "Trustpilot / Trusted Shops"
-                }
-            },
-            "nencini": {
-                "name": "Nencini Sport",
-                "base_url": "https://www.nencinisport.it",
-                "rating": "4.7",
-                "review_count": "9.8k recensioni",
-                "description": "Punto di riferimento toscano e online per lo sport con offerte esclusive outlet e migliori marche.",
-                "full_description": "Nato nel 1954 in Toscana, Nencini Sport unisce una lunga tradizione familiare a una moderna piattaforma online. Punto di forza è l'ampiezza dell'assortimento con offerte outlet esclusive e sconti continuativi sui modelli di fine serie e nuovi arrivi, con la sicurezza di prodotti rigorosamente originali e un servizio clienti sempre attivo.",
-                "badges": ["Outlet & Novità", "Consegna Espressa", "Pagamenti Sicuri", "Garanzia Ufficiale"],
-                "highlights": ["Tradizione dal 1954", "Grandi Sconti Outlet", "Assistenza Clienti Telefonica"],
-                "location": "Sede & Magazzino: Calenzano (FI), Italia",
-                "shipping_info": "Spedizione standard 5,90 € • Gratuita per ordini superiori a 100,00 €",
-                "shipping_rule": {"standard": 5.90, "free_threshold": 100.0, "label": "Gratis da 100 €", "courier": "BRT Espresso"},
-                "return_policy": "30 giorni per reso e cambio taglia",
-                "rating_breakdown": {
-                    "score": 4.7,
-                    "positive_pct": "94%",
-                    "review_count": "9.800+",
-                    "platform": "Trustpilot / E-Commerce Sicuro"
-                }
-            },
-            "top4running": {
-                "name": "Top4Running",
-                "base_url": "https://top4running.it",
-                "rating": "4.8",
-                "review_count": "11.3k recensioni",
-                "description": "La destinazione europea per runner, atleti da pista e maratoneti con scarpe racing d'élite.",
-                "full_description": "Top4Running fa parte di Top4Sport, uno dei network sportivi più all'avanguardia in Europa. Dedicato a chi vive la corsa come una passione seria, dalle gare su pista alle ultra-maratone, collabora direttamente con i dipartimenti racing di Nike, Asics e adidas per portare in anteprima le scarpe da record, unendo tecnologia all'esperienza del Top4Running Club.",
-                "badges": ["Top Club Sconti", "Scarpe da Gara", "Reso 30 Giorni", "Spedizione Veloce"],
-                "highlights": ["Anteprime Super-Shoes", "Top4Running Club Vantaggi", "Community Atleti Internazionali"],
-                "location": "Hub Logistico Centrale: Praga, Unione Europea",
-                "shipping_info": "Spedizione standard 4,90 € • Gratuita per ordini a partire da 75,00 €",
-                "shipping_rule": {"standard": 4.90, "free_threshold": 75.0, "label": "Gratis da 75 €", "courier": "DPD / BRT"},
-                "return_policy": "30 giorni di reso semplice e sicuro",
-                "rating_breakdown": {
-                    "score": 4.8,
-                    "positive_pct": "96%",
-                    "review_count": "11.300+",
-                    "platform": "Trustpilot / Heureka Certified"
-                }
-            },
-            "runningwarehouse": {
-                "name": "Running Warehouse Europe",
-                "base_url": "https://www.runningwarehouse.eu",
-                "rating": "4.9",
-                "review_count": "32.0k recensioni",
-                "description": "Il colosso globale del running con la selezione tecnica più approfondita per maratona, trail e ultra.",
-                "full_description": "Nato in California e affermatosi in tutto il mondo, Running Warehouse Europe è considerato dalla community podistica il punto di riferimento assoluto per ampiezza di taglie, schede tecniche dettagliate (drop, peso al grammo, altezza suola) e un servizio post-vendita leggendario, che include una politica di reso fino a 60 giorni.",
-                "badges": ["Catalogo Globale", "Consulenza Tecnica", "Reso 60 Giorni", "Stock Certificato"],
-                "highlights": ["Schede Tecniche al Millimetro", "Reso Record 60 Giorni", "Assortimento Taglie Unico"],
-                "location": "Hub Europeo: Schutterwald, Germania (UE)",
-                "shipping_info": "Spedizione standard 10,00 € • Gratuita per l'Italia per ordini superiori a 59,00 €",
-                "shipping_rule": {"standard": 10.00, "free_threshold": 59.0, "label": "Gratis da 59 €", "courier": "UPS Standard"},
-                "return_policy": "Fino a 60 giorni per il reso gratuito o cambio",
-                "rating_breakdown": {
-                    "score": 4.9,
-                    "positive_pct": "99%",
-                    "review_count": "32.000+",
-                    "platform": "Trustpilot / Trusted Shops Global"
-                }
-            },
-            "deporvillage": {
-                "name": "Deporvillage",
-                "base_url": "https://www.deporvillage.it",
-                "rating": "4.3",
-                "review_count": "92.5k recensioni",
-                "description": "Leader nel Sud Europa per ciclismo, outdoor, elettronica sportiva, occhiali tecnici e nutrizione.",
-                "full_description": "Deporvillage è il punto di riferimento per gli appassionati di sport outdoor in Italia, Spagna e Francia. Con oltre 100.000 articoli a catalogo, si distingue per la straordinaria profondità di gamma negli accessori per ciclismo, smartwatch e cardiofrequenzimetri Garmin e Polar, occhiali sportivi Oakley e integratori dei migliori brand mondiali.",
-                "badges": ["Specialista Ciclismo & Outdoor", "90k+ Recensioni Verificate", "Reso 365 Giorni", "Garmin & Oakley Partner"],
-                "highlights": ["Catalogo Accessori N.1", "Reso Esteso 365 Giorni", "Spedizione Tracciata 24/48h"],
-                "location": "Hub Logistico: Barcellona (Spagna) con spedizione rapida in Italia",
-                "shipping_info": "Spedizione standard 4,99 € • Gratuita in tutta Italia per ordini superiori a 80,00 €",
-                "shipping_rule": {"standard": 4.99, "free_threshold": 80.0, "label": "Gratis da 80 €", "courier": "GLS / DPD"},
-                "return_policy": "Fino a 365 giorni per reso o sostituzione",
-                "rating_breakdown": {
-                    "score": 4.3,
-                    "positive_pct": "91%",
-                    "review_count": "92.500+",
-                    "platform": "Trustpilot Verified Reviews"
-                }
-            },
-            "alltricks": {
-                "name": "Alltricks",
-                "base_url": "https://www.alltricks.it",
-                "rating": "4.4",
-                "review_count": "45.8k recensioni",
-                "description": "Gigante europeo di ciclismo, trail, elettronica Garmin e attrezzatura fitness (Gruppo Decathlon).",
-                "full_description": "Fondata da ciclisti ed entrata a far parte della galassia Decathlon, Alltricks è la mecca europea per chi cerca componenti, ciclocomputer, caschi ad alta protezione, accessori per il recupero muscolare come pistole massaggianti Theragun e abbigliamento trail d'alta quota, garantendo spedizioni rapide con corriere espresso.",
-                "badges": ["Gruppo Decathlon", "Spedizione Bartolini 24/48h", "Prezzo Minimo Garantito", "Reso Facile 60 Giorni"],
-                "highlights": ["Garanzia Gruppo Decathlon", "Spedizione Rapida Bartolini", "Esperti Ciclismo & Fitness"],
-                "location": "Piattaforma Logistica Europea: Châteaudun (Francia) con consegna diretta Italia",
-                "shipping_info": "Spedizione standard 4,99 € • Gratuita con Bartolini per ordini a partire da 69,00 €",
-                "shipping_rule": {"standard": 4.99, "free_threshold": 69.0, "label": "Gratis da 69 €", "courier": "Bartolini (BRT)"},
-                "return_policy": "Fino a 60 giorni per il reso (100 giorni con Alltricks+)",
-                "rating_breakdown": {
-                    "score": 4.4,
-                    "positive_pct": "92%",
-                    "review_count": "45.800+",
-                    "platform": "Trustpilot / Avis Vérifiés"
-                }
-            },
-            "tradeinn": {
-                "name": "Tradeinn",
-                "base_url": "https://www.tradeinn.com",
-                "rating": "4.7",
-                "review_count": "18.5k recensioni",
-                "description": "Gigante europeo dell'e-commerce sportivo con megastore verticali: Runnerinn, Bikeinn, Smashinn e Trekkinn.",
-                "full_description": "Tradeinn è uno dei più grandi network europei di negozi sportivi specializzati con oltre 3 milioni di prodotti in catalogo. Comprende canali dedicati come Runnerinn per la corsa, Bikeinn per il ciclismo, Smashinn per il padel e Trekkinn per l'outdoor, offrendo prezzi altamente competitivi e spedizioni tracciate verso l'Italia.",
-                "badges": ["Catalogo Globale 3M+", "Prezzi Outlet Garantiti", "Reso 30 Giorni", "Pagamenti Sicuri"],
-                "highlights": ["3M+ Prodotti a Stock", "Specialista Multi-Sport", "Prezzi Ultra Competitivi"],
-                "location": "Hub Logistico Europeo: Celrà (Girona), Spagna con consegna espressa in Italia",
-                "shipping_info": "Spedizione standard 4,99 € • Gratuita da 150,00 € con corriere Poste Italiane / GLS",
-                "shipping_rule": {"standard": 4.99, "free_threshold": 150.0, "label": "Gratis da 150 €", "courier": "Poste / GLS / DPD"},
-                "return_policy": "30 giorni per il reso semplice",
-                "rating_breakdown": {
-                    "score": 4.7,
-                    "positive_pct": "95%",
-                    "review_count": "18.500+",
-                    "platform": "Trustpilot / eKomi"
-                }
-            },
-            "df_sportspecialist": {
-                "name": "DF Sport Specialist",
-                "base_url": "https://www.df-sportspecialist.it",
-                "rating": "4.6",
-                "review_count": "38k recensioni",
-                "description": "Storica catena italiana punto di riferimento per corsa, montagna, outdoor, ciclismo e padel.",
-                "full_description": "Fondata da Sergio Longoni, DF Sport Specialist è la catena di negozi sportivi di riferimento nel Nord Italia con oltre 15 megastore e un portale e-commerce moderno su Shopify. Conosciuta per l'eccellenza dello staff tecnico e la qualità dei brand trattati, offre assistenza specializzata per la scelta delle scarpe da corsa, attrezzatura da alpinismo e racchette da padel.",
-                "badges": ["15+ Megastore in Italia", "Spedizione Veloce 24/48h", "Staff Tecnico Esperto", "Reso Facile 30 Giorni"],
-                "highlights": ["15 Megastore Fisici", "Consulenza Tecnica Specializzata", "Spedizione Gratuita da 100€"],
-                "location": "Sede Centrale: Barzanò (LC), Italia",
-                "shipping_info": "Spedizione standard 8,00 € • Gratuita in tutta Italia da 100,00 € con Corriere Espresso",
-                "shipping_rule": {"standard": 8.00, "free_threshold": 100.0, "label": "Gratis da 100 €", "courier": "Corriere Espresso"},
-                "return_policy": "30 giorni per reso in negozio o con corriere",
-                "rating_breakdown": {
-                    "score": 4.6,
-                    "positive_pct": "94%",
-                    "review_count": "38.000+",
-                    "platform": "Trustpilot / Feedaty"
-                }
-            },
-            "puma": {
-                "name": "Puma",
-                "base_url": "https://eu.puma.com/it/it",
-                "rating": "1.5",
-                "review_count": "3.2k recensioni",
-                "description": "Store ufficiale del brand sportivo globale leader per running NITRO, HYROX, calcio, basket e training.",
-                "full_description": "Fondata a Herzogenaurach nel 1948, Puma è protagonista nello sport ad alte prestazioni con la tecnologia in schiuma NITROFOAM, le piastre in carbonio PWRPLATE, la suola ad alta trazione PUMAGRIP e la partnership ufficiale HYROX. Lo store ufficiale italiano garantisce prodotti 100% autentici e reso gratuito.",
-                "badges": ["Brand Ufficiale", "Prodotti 100% Originali", "Reso Gratuito 30 Giorni", "Spedizione DHL"],
-                "highlights": ["Store Ufficiale Diretto", "Linea NITRO & HYROX", "Reso Facile & Gratuito"],
-                "location": "Sede Globale: Herzogenaurach, Germania • Store Ufficiale Italia",
-                "shipping_info": "Spedizione standard 4,95 € • Gratuita da 50,00 € (30,00 € con account PUMA)",
-                "shipping_rule": {"standard": 4.95, "free_threshold": 50.0, "label": "Gratis da 50 €", "courier": "DHL"},
-                "return_policy": "Reso gratuito entro 30 giorni (60 giorni con account PUMA)",
-                "rating_breakdown": {
-                    "score": 1.5,
-                    "positive_pct": "30%",
-                    "review_count": "3.200+",
-                    "platform": "Trustpilot Verified Reviews"
-                }
-            }
-        }
-
+        from fitmatch.supabase_client import STORE_METADATA
         sid = store_id.lower().strip()
-        info = metadata.get(sid)
+        info = STORE_METADATA.get(sid)
         if not info:
             # Fallback for unrecognized store id
             info = {
                 "name": store_id.capitalize(),
                 "base_url": "",
-                "rating": "4.8",
-                "review_count": "10k+ recensioni",
+                "rating": None,
+                "review_count": None,
                 "description": "Rivenditore partner verificato con offerte esclusive e catalogo sportivo.",
                 "badges": ["Rivenditore Verificato", "Spedizione Rapida", "Pagamenti Sicuri"]
             }
@@ -1704,7 +1482,7 @@ class Database:
             stat_row = conn.execute("""
                 SELECT COUNT(*), AVG(discount_pct), MIN(current_price)
                 FROM store_offers
-                WHERE store_id = ?
+                WHERE store_id = ? AND COALESCE(in_stock, 1) != 0
             """, (sid,)).fetchone()
 
             total_offers = stat_row[0] if stat_row else 0
@@ -1723,7 +1501,7 @@ class Database:
             from fitmatch.smart_search import LocalHeuristicParser
             clean_q = LocalHeuristicParser.normalize_typos(query.strip().lower()) if query.strip() else ""
             words = clean_q.split() if clean_q else []
-            where_clauses = ["o.store_id = ?"]
+            where_clauses = ["o.store_id = ?", "COALESCE(o.in_stock, 1) != 0"]
             params = [sid]
 
             for w in words:
@@ -1770,18 +1548,15 @@ class Database:
                 "shipping_rule": info.get("shipping_rule"),
                 "return_policy": info.get("return_policy"),
                 "rating_breakdown": info.get("rating_breakdown"),
-                "contact_email": f"supporto@{sid}.com",
-                "contact_phone": "+39 02 8295 1860",
-                "social_instagram": f"@{sid}",
+                "contact_email": None,
+                "contact_phone": None,
+                "social_instagram": None,
                 "privacy_policy_url": info["base_url"],
                 "terms_url": info["base_url"],
                 "refund_policy": info.get("return_policy"),
                 "shipping_policy": info.get("shipping_info"),
                 "city_or_location": info.get("location"),
-                "customer_reviews": [
-                    {"author": "Cliente Verificato", "rating": 5.0, "text": "Esperienza d'acquisto eccellente, prodotti originali e spedizione rapida.", "date": "2 settimane fa"},
-                    {"author": "Runner Appassionato", "rating": 4.9, "text": "Ottimo rapporto qualità/prezzo e servizio clienti sempre disponibile.", "date": "3 settimane fa"}
-                ],
+                "customer_reviews": [],
                 "customer_photos": [p["image_url"] for p in prods if p.get("image_url")][:8],
                 "total_offers": total_offers,
                 "avg_discount": avg_discount,

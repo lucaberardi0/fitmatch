@@ -272,7 +272,37 @@ def _resolve_canonical_offer_product_id(row: Dict[str, Any], store_id: str) -> s
         parts = [p.strip() for p in raw_mpid.split("|") if p.strip()]
         if len(parts) >= 2:
             return f"{parts[0]}|{parts[1]}"
+    if sid == "footpatrol":
+        # Footpatrol Awin feed lacks parent_product_id; URL `/products/<handle>` uniquely identifies the product!
+        raw_link = _ci_get(row, "merchant_deep_link", "link")
+        m_fp = re.search(r"/products/([A-Za-z0-9_-]+)", raw_link)
+        if m_fp:
+            return m_fp.group(1)
     return _ci_get(row, "parent_product_id", "item_group_id", "merchant_product_id", "id", "aw_product_id")
+
+
+def _normalize_feed_sizes(
+    raw_sizes: List[str],
+    store_id: str,
+    gender: Optional[str],
+    category: Optional[str],
+) -> List[str]:
+    """Normalize feed sizes with store-specific unit awareness (Footpatrol UK shoe sizing)."""
+    sid = (store_id or "").lower().strip()
+    prepared: List[str] = []
+    for raw in raw_sizes:
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        if sid == "footpatrol" and re.match(r"^\d{1,2}(?:[.,]5)?$", s):
+            try:
+                val = float(s.replace(",", "."))
+                if 3.5 <= val <= 14.5:
+                    s = f"UK {s.replace(',', '.')}"
+            except ValueError:
+                pass
+        prepared.append(s)
+    return normalize_sizes(prepared, gender=gender, category=category)
 
 
 def _build_variant_group_key(
@@ -521,7 +551,10 @@ class AwinFeedImporter:
                     rrp = store_p
 
             merchant_url = _extract_merchant_url(row)
-            if not title or not price or price < 5.0 or not merchant_url:
+            if not title or not price or price < 5.0 or price >= 50000.0 or not merchant_url:
+                skipped_invalid += 1
+                continue
+            if self.normalizer.is_non_sport_junk(title):
                 skipped_invalid += 1
                 continue
 
@@ -531,7 +564,7 @@ class AwinFeedImporter:
                 if brand and brand.lower() not in title.lower()
                 else title
             )
-            orig_price = rrp if (rrp and rrp > price) else None
+            orig_price = rrp if (rrp and rrp < 50000.0 and rrp > price) else None
 
             colour = _ci_get(row, "colour", "color", "Fashion:colour")
             size_val = _ci_get(row, "Fashion:size", "size", "fashion_size", "dimensions")
@@ -551,22 +584,33 @@ class AwinFeedImporter:
             pid = _resolve_canonical_offer_product_id(row, store_id)
 
             # Collect images (Awin + Google `image_link` / `additional_image_link`)
-            raw_imgs = [
+            # Split multi-image fields on BOTH comma and pipe (BSTN uses pipe `|`), and prefer direct merchant CDN over productserve proxies.
+            direct_raw_imgs: List[str] = []
+            proxy_raw_imgs: List[str] = []
+            raw_fields = [
                 _ci_get(row, "merchant_image_url", "image_link"),
                 _ci_get(row, "large_image"),
-                _ci_get(row, "aw_image_url"),
                 _ci_get(row, "alternate_image"),
                 _ci_get(row, "alternate_image_two"),
                 _ci_get(row, "alternate_image_three"),
                 _ci_get(row, "alternate_image_four"),
+                _ci_get(row, "additional_image_link"),
+                _ci_get(row, "aw_image_url"),
             ]
-            add_imgs = _ci_get(row, "additional_image_link")
-            if add_imgs:
-                for piece in add_imgs.split(","):
-                    if piece.strip():
-                        raw_imgs.append(piece.strip())
+            for field_val in raw_fields:
+                if not field_val:
+                    continue
+                for piece in re.split(r"[,|]", field_val):
+                    p_clean = piece.strip()
+                    if not p_clean:
+                        continue
+                    if "productserve.com" in p_clean.lower():
+                        proxy_raw_imgs.append(p_clean)
+                    else:
+                        direct_raw_imgs.append(p_clean)
+            ordered_raw_imgs = direct_raw_imgs if direct_raw_imgs else proxy_raw_imgs
             imgs: List[str] = []
-            for raw_im in raw_imgs:
+            for raw_im in ordered_raw_imgs:
                 ci = clean_image_url(raw_im)
                 if ci and ci not in imgs:
                     imgs.append(ci)
@@ -619,7 +663,7 @@ class AwinFeedImporter:
             gender_src = f"{prod.title} {prod.gender_hint}".strip()
             gender = self.normalizer.extract_gender(gender_src, prod.url)
             size_gender = "women" if is_female_context(gender=gender, title=gender_src) else None
-            sizes = normalize_sizes(prod.raw_sizes, gender=size_gender, category=category)
+            sizes = _normalize_feed_sizes(prod.raw_sizes, store_id=store_id, gender=size_gender, category=category)
 
             offer = Offer(
                 store_id=store_id,
@@ -782,7 +826,7 @@ class AwinFeedImporter:
             gender_src = f"{prod.title} {prod.gender_hint}".strip()
             gender = self.normalizer.extract_gender(gender_src, prod.url)
             size_gender = "women" if is_female_context(gender=gender, title=gender_src) else None
-            fresh_sizes = normalize_sizes(prod.raw_sizes, gender=size_gender, category=cat)
+            fresh_sizes = _normalize_feed_sizes(prod.raw_sizes, store_id=sid, gender=size_gender, category=cat)
 
             patch: Dict[str, Any] = {"last_checked_at": now_iso}
             price_changed = False
@@ -803,7 +847,11 @@ class AwinFeedImporter:
                 if not old_sizes:
                     sizes_filled = True
 
-            if prod.gallery_images and len(prod.gallery_images) > len(old_gallery):
+            old_gallery_corrupted = any(
+                ("|" in str(u) or "productserve.com" in str(u).lower())
+                for u in old_gallery
+            )
+            if prod.gallery_images and (old_gallery_corrupted or len(prod.gallery_images) > len(old_gallery)):
                 patch["gallery_images"] = prod.gallery_images[:8]
 
             # Upgrade stale non-IT Nike URLs (/fr/ or /gb/) to official Italian URL from Awin feed
@@ -867,6 +915,75 @@ class AwinFeedImporter:
         delimiter = "|" if first_line.count("|") > first_line.count(",") else ","
         return csv.DictReader(stream, delimiter=delimiter)
 
+    def _filter_live_footpatrol_items(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Verify Footpatrol Shopify handles live via `.js?country=IT` because Footpatrol's Awin feed frequently includes deleted 404 handles."""
+        if not items:
+            return []
+
+        def _check_one(it: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+            off: Offer = it["offer"]
+            base_u = (off.url or "").split("?")[0].rstrip("/")
+            if "/products/" not in base_u:
+                return it
+            resp = None
+            for attempt in range(3):
+                try:
+                    resp = cffi_requests.get(
+                        f"{base_u}.js?country=IT",
+                        headers={"Accept-Language": "it-IT,it;q=0.9"},
+                        impersonate="chrome",
+                        timeout=8,
+                    )
+                    if resp.status_code == 429 and attempt < 2:
+                        time.sleep(1.2 * (attempt + 1))
+                        continue
+                    break
+                except Exception:
+                    if attempt < 2:
+                        time.sleep(0.6)
+                        continue
+                    return None
+            if resp is None or resp.status_code != 200:
+                return None
+            try:
+                pj = resp.json()
+                if isinstance(pj, dict):
+                    variants = [v for v in (pj.get("variants") or []) if isinstance(v, dict)]
+                    avail = [v for v in variants if v.get("available") is True]
+                    if variants and not avail:
+                        return None
+                    prices = [round(float(v["price"]) / 100.0, 2) for v in avail if v.get("price") and float(v["price"]) > 0]
+                    if prices:
+                        off.price = min(prices)
+                    raw_live_sizes = [str(v.get("title") or v.get("option1") or "").strip() for v in avail]
+                    live_sizes = _normalize_feed_sizes(
+                        raw_live_sizes,
+                        store_id="footpatrol",
+                        gender="women" if is_female_context(gender=it.get("gender"), title=off.title) else None,
+                        category=it.get("category"),
+                    )
+                    if live_sizes:
+                        off.available_sizes = live_sizes
+                    raw_imgs = [
+                        (f"https:{im}" if isinstance(im, str) and im.startswith("//") else im)
+                        for im in (pj.get("images") or [])
+                        if isinstance(im, str)
+                    ]
+                    clean_imgs = [clean_image_url(u) for u in raw_imgs if clean_image_url(u)]
+                    if clean_imgs:
+                        off.image_url = clean_imgs[0]
+                        off.gallery_images = clean_imgs[:8]
+                return it
+            except Exception:
+                return None
+
+        live_items: List[Dict[str, Any]] = []
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            for res in ex.map(_check_one, items):
+                if res is not None:
+                    live_items.append(res)
+        return live_items
+
     def sync_feed(
         self,
         descriptor: AwinFeedDescriptor,
@@ -882,6 +999,10 @@ class AwinFeedImporter:
         self.ensure_store_registered(sid, advertiser_name=descriptor.advertiser_name)
         rows_iter = self._download_feed_rows(descriptor.feed_url)
         items, parse_stats = self.parse_feed_rows(rows_iter, store_id=sid, store_name=store_name, max_items=max_items)
+        if sid == "footpatrol" and items:
+            before_n = len(items)
+            items = self._filter_live_footpatrol_items(items)
+            logger.info(f"[AwinFeed] Footpatrol live Shopify check kept {len(items)}/{before_n} live HTTP-200 items.")
         backfill_stats = self.backfill_existing_offers_from_feed(sid, self._last_grouped_products)
 
         indexed = 0

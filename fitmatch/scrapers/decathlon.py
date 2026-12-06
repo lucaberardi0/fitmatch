@@ -110,12 +110,11 @@ class DecathlonScraper(BaseScraper):
             img_el = art.find("img")
             img_url = (img_el.get("src") or img_el.get("data-src")) if img_el else None
 
-            # 6. Product ID
-            pid = None
-            if "/p/" in product_url:
-                parts = [p for p in product_url.split("/") if p]
-                if len(parts) >= 2:
-                    pid = parts[-1].split("?")[0]
+            # 6. Product ID (collision-free model+variant key, never bare color codes like 'c1'/'c4')
+            pid = self.extract_canonical_product_id(product_url)
+
+            if orig_price and orig_price <= price:
+                orig_price = None
 
             raw_sizes = raw_url_to_sizes.get(clean_rel) or raw_url_to_sizes.get(raw_href) or []
             gender = self.normalizer.extract_gender(title, product_url)
@@ -142,6 +141,36 @@ class DecathlonScraper(BaseScraper):
                 break
 
         return offers
+
+    @staticmethod
+    def extract_canonical_product_id(product_url: str) -> Optional[str]:
+        """Extract a collision-free canonical product ID from Decathlon URLs.
+
+        Real Decathlon URLs end with `/<model_id>/<color_or_sku>` (e.g. `/p/mp/.../839b5ea3-.../c4`
+        or `/p/scarpe-running/372979/m8968093`), or legacy `/_/R-p-340562`. Combining the two
+        trailing segments prevents unrelated products sharing `/c1` or `/c4` from colliding.
+        """
+        if not product_url:
+            return None
+        path = urllib.parse.urlparse(product_url).path.rstrip("/")
+        m_rp = re.search(r"/R-p-([A-Za-z0-9_-]+)", path)
+        if m_rp:
+            return m_rp.group(1)
+        if "/p/" not in path:
+            return None
+        tail = path.split("/p/", 1)[1]
+        parts = [
+            p.replace(".html", "").strip()
+            for p in tail.split("/")
+            if p.strip()
+        ]
+        if len(parts) >= 2:
+            model_seg = re.sub(r"^p-", "", parts[-2])
+            variant_seg = re.sub(r"^p-", "", parts[-1])
+            return f"{model_seg}_{variant_seg}"
+        if len(parts) == 1:
+            return re.sub(r"^p-", "", parts[0])
+        return None
 
     @staticmethod
     def extract_rsc_raw_sizes(soup: BeautifulSoup) -> Dict[str, List[str]]:

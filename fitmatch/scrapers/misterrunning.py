@@ -1,5 +1,6 @@
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 from bs4 import BeautifulSoup
 from fitmatch.scrapers.base import BaseScraper
@@ -40,42 +41,75 @@ class MisterRunningScraper(BaseScraper):
             return []
 
         products = data.get("product_data", [])
-        offers: List[Offer] = []
+        candidates: List[Dict[str, Any]] = []
 
         for p in products:
             try:
                 name = p.get("name")
                 price = self.parse_price(p.get("price"))
                 url = p.get("url")
-                if not name or not price or not url:
+                if not name or not price or price <= 0 or not url:
                     continue
 
                 orig_price = self.parse_price(p.get("list_price"))
+                if orig_price and orig_price <= price:
+                    orig_price = None
                 brand = p.get("brand")
                 image = p.get("image")
                 pid = str(p.get("id")) if p.get("id") else None
                 raw_sizes = p.get("sizes", [])
                 gender = "women" if is_female_context(title=name) or is_female_context(title=url) else self.normalizer.extract_gender(name, url)
                 category = self.normalizer.detect_article_type(name)
-                sizes = normalize_sizes(raw_sizes, gender=gender, category=category)
+                fallback_sizes = normalize_sizes(raw_sizes, gender=gender, category=category)
 
-                offers.append(
-                    Offer(
-                        store_id=self.store_id,
-                        store_name=self.store_name,
-                        product_id=pid,
-                        title=name,
-                        brand=brand,
-                        price=price,
-                        original_price=orig_price,
-                        url=url,
-                        image_url=image,
-                        available_sizes=sizes,
-                        in_stock=True
-                    )
-                )
+                candidates.append({
+                    "pid": pid,
+                    "name": name,
+                    "brand": brand,
+                    "price": price,
+                    "orig_price": orig_price,
+                    "url": url,
+                    "image": image,
+                    "fallback_sizes": fallback_sizes,
+                })
             except Exception:
                 continue
+
+        if not candidates:
+            return []
+
+        # Hydrate authoritative brand-specific EU sizes (`data-eu`), live price, and multi-angle gallery from PDP
+        with ThreadPoolExecutor(max_workers=min(len(candidates), 3)) as ex:
+            details_list = list(ex.map(lambda c: self.fetch_pdp_details(c["url"], title=c["name"]), candidates))
+
+        offers: List[Offer] = []
+        for c, det in zip(candidates, details_list):
+            live_price = det.get("price") or c["price"]
+            live_orig = det.get("original_price") if det.get("price") else c["orig_price"]
+            if live_orig and live_orig <= live_price:
+                live_orig = None
+            gallery = det.get("gallery_images") or ([c["image"]] if c["image"] else [])
+            if c["image"] and c["image"] not in gallery:
+                gallery.append(c["image"])
+            sizes = det.get("sizes") if det.get("sizes") else c["fallback_sizes"]
+            in_stock = True if det.get("in_stock") is None else bool(det["in_stock"])
+
+            offers.append(
+                Offer(
+                    store_id=self.store_id,
+                    store_name=self.store_name,
+                    product_id=c["pid"],
+                    title=c["name"],
+                    brand=c["brand"],
+                    price=live_price,
+                    original_price=live_orig,
+                    url=c["url"],
+                    image_url=gallery[0] if gallery else c["image"],
+                    gallery_images=gallery[:8],
+                    available_sizes=sizes,
+                    in_stock=in_stock,
+                )
+            )
 
         return offers
 
@@ -88,8 +122,14 @@ class MisterRunningScraper(BaseScraper):
             soup = BeautifulSoup(html, "html.parser")
             ld_ps = self.extract_jsonld_price_and_stock(soup)
             live_price = ld_ps.get("price")
+            if not live_price:
+                price_el = soup.select_one(
+                    "[itemprop='price'], .product-price .price.offer, .product-price .price, .price.offer"
+                )
+                if price_el:
+                    live_price = self.parse_price(price_el.get("content") or price_el.get_text(" ", strip=True))
             orig_price: Optional[float] = None
-            old_el = soup.select_one(".price_listino, .old-price, del, s")
+            old_el = soup.select_one(".first_price, .price_listino, .old-price, del, s")
             if old_el:
                 cand_orig = self.parse_price(old_el.get_text(" ", strip=True))
                 if cand_orig and live_price and cand_orig > live_price:

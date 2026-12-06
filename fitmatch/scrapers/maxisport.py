@@ -111,9 +111,19 @@ class MaxiSportScraper(BaseScraper):
 
         offers: List[Offer] = []
         for cand, det in zip(candidates, details_results):
-            gallery = det.get("gallery_images") or ([cand["img_url"]] if cand["img_url"] else [])
-            if cand["img_url"] and cand["img_url"] not in gallery:
-                gallery.insert(0, cand["img_url"])
+            pdp_gallery = det.get("gallery_images") or []
+            # Prefer full-res Magento Fotorama gallery first; skip duplicate low-res search cache thumbnail
+            gallery = list(pdp_gallery)
+            tile_img = cand["img_url"]
+            if tile_img:
+                tile_name = urllib.parse.urlparse(tile_img).path.rsplit("/", 1)[-1].lower()
+                existing_names = {urllib.parse.urlparse(g).path.rsplit("/", 1)[-1].lower() for g in gallery}
+                if not gallery or (tile_name and tile_name not in existing_names):
+                    gallery.insert(0, tile_img)
+            live_price = det.get("price") or cand["price"]
+            live_orig = det.get("original_price") if det.get("price") else cand["orig_price"]
+            if live_orig and live_orig <= live_price:
+                live_orig = None
             offers.append(
                 Offer(
                     store_id=self.store_id,
@@ -121,10 +131,10 @@ class MaxiSportScraper(BaseScraper):
                     product_id=cand["product_id"],
                     title=cand["title"],
                     brand=cand["brand"],
-                    price=cand["price"],
-                    original_price=cand["orig_price"],
+                    price=live_price,
+                    original_price=live_orig,
                     url=cand["product_url"],
-                    image_url=cand["img_url"] or (gallery[0] if gallery else None),
+                    image_url=gallery[0] if gallery else tile_img,
                     gallery_images=gallery[:8],
                     available_sizes=det.get("sizes") or [],
                     in_stock=True if det.get("in_stock") is None else bool(det["in_stock"]),

@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from typing import Dict, List, Optional, Any
 from bs4 import BeautifulSoup
 from fitmatch.scrapers.base import BaseScraper
@@ -104,13 +105,36 @@ class DeporvillageScraper(BaseScraper):
             ]
             img_url = gallery_urls[0] if gallery_urls else None
 
-            # Extract available sizes in stock
+            # Extract strictly in-stock sizes (prefer Algolia `variants[].items` with stockLabel != NO_STOCK)
             raw_sizes: List[str] = []
-            for s in (h.get("sizes") or []):
-                if isinstance(s, dict) and s.get("name"):
-                    raw_sizes.append(str(s["name"]).strip())
-                elif isinstance(s, str) and s.strip():
-                    raw_sizes.append(s.strip())
+            variants_raw = h.get("variants") or []
+            saw_variant_items = False
+            in_stock_hit = True
+            if isinstance(variants_raw, list) and variants_raw:
+                variant_in_stock: List[str] = []
+                for vgrp in variants_raw:
+                    if not isinstance(vgrp, dict):
+                        continue
+                    for vit in (vgrp.get("items") or []):
+                        if not isinstance(vit, dict):
+                            continue
+                        saw_variant_items = True
+                        if str(vit.get("stockLabel") or "").upper() != "NO_STOCK":
+                            vname = str(vit.get("name") or "").strip()
+                            if vname:
+                                variant_in_stock.append(vname)
+                if saw_variant_items:
+                    if not variant_in_stock:
+                        in_stock_hit = False
+                    raw_sizes = variant_in_stock
+            if not raw_sizes and not saw_variant_items:
+                for s in (h.get("sizes") or []):
+                    if isinstance(s, dict) and s.get("name"):
+                        raw_sizes.append(str(s["name"]).strip())
+                    elif isinstance(s, str) and s.strip():
+                        raw_sizes.append(s.strip())
+            if not in_stock_hit:
+                continue
             gender = "women" if is_female_context(title=full_title) or is_female_context(title=url_str) else self.normalizer.extract_gender(full_title, url_str)
             category = self.normalizer.detect_article_type(full_title)
             sizes = normalize_sizes(raw_sizes, gender=gender, category=category)
@@ -166,6 +190,16 @@ class DeporvillageScraper(BaseScraper):
                 return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
             soup = BeautifulSoup(html, "html.parser")
             ld_ps = self.extract_jsonld_price_and_stock(soup)
+            live_price = ld_ps.get("price")
+            orig_price: Optional[float] = None
+            del_candidates: List[float] = []
+            for del_el in soup.select("del[class*='amount'], del"):
+                cand_orig = self.parse_price(del_el.get_text(" ", strip=True))
+                if cand_orig and live_price and live_price < cand_orig < live_price * 4.0:
+                    del_candidates.append(cand_orig)
+            if del_candidates:
+                orig_price = max(del_candidates)
+
             raw_sizes: List[str] = []
             for sc in soup.find_all("script", type="application/ld+json"):
                 if not sc.string or "hasVariant" not in sc.string:
@@ -175,16 +209,35 @@ class DeporvillageScraper(BaseScraper):
                     raw_sizes.extend(self._collect_variants_from_ld(data))
                 except Exception:
                     continue
+
+            gallery = self.extract_jsonld_images(soup, base_url=self.base_url, limit=8)
+            if len(gallery) < 2 and gallery:
+                # Extract sibling product-vertical angles for the exact same SKU prefix from PDP HTML
+                sku_m = re.search(r"/product-vertical/([A-Za-z0-9_-]+?)(?:_\d{3})?\.(?:jpg|jpeg|png|webp)", gallery[0], re.IGNORECASE)
+                if sku_m:
+                    sku_prefix = sku_m.group(1)
+                    angle_files = re.findall(
+                        r"/product-vertical/(" + re.escape(sku_prefix) + r"(?:_\d{3})?\.(?:jpg|jpeg|png|webp))",
+                        html,
+                        re.IGNORECASE,
+                    )
+                    extra = [
+                        f"https://cdn.deporvillage.com/cdn-cgi/image/h=500,w=400,f=auto,q=75,fit=contain,background=white/product-vertical/{fn}"
+                        for fn in dict.fromkeys(angle_files)
+                    ]
+                    if extra:
+                        gallery = self.normalize_gallery_urls(extra + gallery, base_url=self.base_url, limit=8)
+
             pdp_title = title or (soup.find("h1").get_text(strip=True) if soup.find("h1") else "")
             gender = "women" if is_female_context(title=pdp_title) or is_female_context(title=product_url) else self.normalizer.extract_gender(pdp_title, product_url)
             category = self.normalizer.detect_article_type(pdp_title) if pdp_title else None
             sizes = normalize_sizes(raw_sizes, gender=gender, category=category)
             return {
                 "sizes": sizes,
-                "gallery_images": self.extract_jsonld_images(soup, base_url=self.base_url, limit=8),
+                "gallery_images": gallery,
                 "in_stock": True if sizes else ld_ps.get("in_stock"),
-                "price": ld_ps.get("price"),
-                "original_price": None,
+                "price": live_price,
+                "original_price": orig_price,
             }
         except Exception as e:
             logger.debug(f"[Deporvillage] fetch_pdp_details error on {product_url}: {e}")

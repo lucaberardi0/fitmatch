@@ -58,7 +58,17 @@ def _is_homepage_redirect(final_url: str) -> bool:
     if final_clean in STORE_HOME_URLS:
         return True
     parsed = urllib.parse.urlparse(final_clean)
-    return parsed.path.strip("/").lower() in {"", "it", "it-it", "it/it"}
+    return parsed.path.strip("/").lower() in {"", "it", "it-it", "it/it", "eu_it"}
+
+
+def _is_category_redirect(orig_url: str, final_url: str) -> bool:
+    orig_path = urllib.parse.urlparse((orig_url or "").split("?")[0]).path
+    final_path = urllib.parse.urlparse((final_url or "").split("?")[0]).path
+    if "/P-" in orig_path and "/C-" in final_path and "/P-" not in final_path:
+        return True
+    if "/products/" in orig_path.lower() and "/collections/" in final_path.lower() and "/products/" not in final_path.lower():
+        return True
+    return False
 
 
 def audit_offer_url(offer: Dict[str, Any]) -> Dict[str, Any]:
@@ -91,9 +101,11 @@ def audit_offer_url(offer: Dict[str, Any]) -> Dict[str, Any]:
         if resp.status_code in (404, 410):
             return {"id": oid, "product_id": pid, "action": "delete", "reason": f"http_{resp.status_code}", "url": url}
 
-        # 2. Redirected to domain homepage (discontinued product)
+        # 2. Redirected to domain homepage or category page (discontinued product)
         if _is_homepage_redirect(resp.url):
             return {"id": oid, "product_id": pid, "action": "delete", "reason": "redirected_to_homepage", "url": url}
+        if _is_category_redirect(url, resp.url):
+            return {"id": oid, "product_id": pid, "action": "delete", "reason": "redirected_to_category", "url": url}
 
         # 3. Soft-404 check on visible <title> / <h1> only (never raw <script> i18n bundles)
         if resp.status_code == 200 and sid not in _BLOCKED_PDP_STORES:

@@ -63,6 +63,8 @@ class PriceUpdater:
             batch_items: List[Dict[str, Any]] = []
             for offer in offers:
                 try:
+                    if not offer.price or offer.price <= 0 or offer.price >= 50000.0:
+                        continue
                     off_cat = self.normalizer.detect_article_type(offer.title, url=offer.url)
                     if off_cat == "non_sport":
                         continue
@@ -74,11 +76,14 @@ class PriceUpdater:
                     offer_id = f"{offer.store_id}:{offer.product_id or offer.url}"
                     old_price = self.db.get_offer_price(offer_id)
 
-                    if old_price is not None and abs(old_price - offer.price) > 0.01:
-                        updated += 1
-                        if offer.price < old_price:
-                            drops += 1
-                            savings += (old_price - offer.price)
+                    if old_price is not None and old_price > 0 and abs(old_price - offer.price) > 0.01:
+                        ratio = offer.price / old_price
+                        # Sanity guard: ignore absurd >85% single-refresh swings caused by parsing/ID anomalies
+                        if 0.15 <= ratio <= 5.0:
+                            updated += 1
+                            if offer.price < old_price:
+                                drops += 1
+                                savings += (old_price - offer.price)
 
                     batch_items.append({
                         "cluster_key": cluster_key,

@@ -3,13 +3,13 @@ import urllib.parse
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import List, Optional, Dict, Any
-from fitmatch.scrapers.base import BaseScraper
+from fitmatch.scrapers.shopify_base import ShopifyBaseScraper
 from fitmatch.models import Offer, normalize_sizes, is_female_context
 
 logger = logging.getLogger("fitmatch.scraper.df_sport")
 
 
-class DFSportScraper(BaseScraper):
+class DFSportScraper(ShopifyBaseScraper):
     """
     Scraper for DF Sport Specialist (df-sportspecialist.it).
     Major Italian retail sports chain specializing in outdoor, mountain, running, cycling and padel.
@@ -33,11 +33,11 @@ class DFSportScraper(BaseScraper):
             return []
 
         search_url = f"{self.base_url}/search/suggest.json"
-        params = {
+        params = self._with_market_country({
             "q": clean_query,
             "resources[type]": "product",
             "resources[limit]": min(max(limit * 2, 10), 30)
-        }
+        })
 
         data = self._fetch_json(search_url, params=params)
         if not data or not isinstance(data, dict):
@@ -67,7 +67,7 @@ class DFSportScraper(BaseScraper):
             # Compare at price (MSRP original price)
             raw_compare = p.get("compare_at_price_max") or p.get("compare_at_price_min")
             orig_price = self.parse_price(raw_compare)
-            if orig_price and orig_price <= price:
+            if not orig_price or orig_price <= 0 or orig_price <= price:
                 orig_price = None
 
             # Product URL
@@ -109,6 +109,10 @@ class DFSportScraper(BaseScraper):
             if c["img_url"] and c["img_url"] not in gallery:
                 gallery.insert(0, c["img_url"])
             in_stock = det["in_stock"] if det.get("in_stock") is not None else c["in_stock"]
+            live_price = det.get("price") or c["price"]
+            live_orig = det.get("original_price") if det.get("price") else c["orig_price"]
+            if live_orig and live_orig <= live_price:
+                live_orig = None
             offers.append(
                 Offer(
                     store_id=self.store_id,
@@ -116,8 +120,8 @@ class DFSportScraper(BaseScraper):
                     product_id=c["p_id"] if c["p_id"] else None,
                     title=c["full_title"],
                     brand=c["brand"],
-                    price=c["price"],
-                    original_price=c["orig_price"],
+                    price=live_price,
+                    original_price=live_orig,
                     url=c["clean_url"],
                     image_url=c["img_url"] or (gallery[0] if gallery else None),
                     gallery_images=gallery[:8],
@@ -146,7 +150,7 @@ class DFSportScraper(BaseScraper):
         try:
             clean_url = product_url.split("?")[0]
             js_url = f"{clean_url}.js"
-            data = self._fetch_json(js_url)
+            data = self._fetch_json(js_url, params=self._with_market_country())
             if not data or not isinstance(data, dict):
                 return {"sizes": [], "gallery_images": [], "in_stock": None, "price": None, "original_price": None}
 
@@ -184,35 +188,33 @@ class DFSportScraper(BaseScraper):
 
             sizes: List[str] = []
             any_avail = False
-            avail_prices: List[float] = []
-            all_prices: List[float] = []
-            compare_prices: List[float] = []
+            avail_pairs = []
+            all_pairs = []
             for v in variants:
                 if not isinstance(v, dict):
                     continue
                 vp = _cents_to_eur(v.get("price"))
                 vc = _cents_to_eur(v.get("compare_at_price"))
                 if vp:
-                    all_prices.append(vp)
-                if vc:
-                    compare_prices.append(vc)
+                    all_pairs.append((vp, vc))
                 if v.get("available") is not True:
                     continue
                 any_avail = True
                 if vp:
-                    avail_prices.append(vp)
+                    avail_pairs.append((vp, vc))
                 sz = self._extract_variant_size(v, size_idx)
                 if sz and sz not in sizes:
                     sizes.append(sz)
 
-            live_price = (
-                min(avail_prices)
-                if avail_prices
-                else (min(all_prices) if all_prices else _cents_to_eur(data.get("price")))
+            chosen = (
+                min(avail_pairs, key=lambda pair: pair[0])
+                if avail_pairs
+                else (min(all_pairs, key=lambda pair: pair[0]) if all_pairs else None)
             )
+            live_price = chosen[0] if chosen else _cents_to_eur(data.get("price"))
             orig_price = (
-                max(compare_prices)
-                if compare_prices
+                chosen[1]
+                if (chosen and chosen[1])
                 else _cents_to_eur(data.get("compare_at_price") or data.get("compare_at_price_max"))
             )
             if orig_price and live_price and orig_price <= live_price:

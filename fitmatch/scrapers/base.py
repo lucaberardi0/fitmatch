@@ -117,24 +117,30 @@ class BaseScraper(ABC):
                 types = ntype if isinstance(ntype, list) else [ntype]
                 if not any(str(t).lower() in ("product", "productgroup") for t in types if t):
                     continue
-                offer_list: List[Any] = []
+                offer_queue: List[Any] = []
                 offers_raw = node.get("offers")
                 if isinstance(offers_raw, list):
-                    offer_list.extend(offers_raw)
+                    offer_queue.extend(offers_raw)
                 elif isinstance(offers_raw, dict):
-                    offer_list.append(offers_raw)
+                    offer_queue.append(offers_raw)
                 for variant in (node.get("hasVariant") or []):
                     if isinstance(variant, dict):
                         v_off = variant.get("offers")
                         if isinstance(v_off, list):
-                            offer_list.extend(v_off)
+                            offer_queue.extend(v_off)
                         elif isinstance(v_off, dict):
-                            offer_list.append(v_off)
-                for off in offer_list:
+                            offer_queue.append(v_off)
+                while offer_queue:
+                    off = offer_queue.pop(0)
                     if not isinstance(off, dict):
                         continue
+                    nested_offers = off.get("offers")
+                    if isinstance(nested_offers, list):
+                        offer_queue.extend(nested_offers)
+                    elif isinstance(nested_offers, dict):
+                        offer_queue.append(nested_offers)
                     p = cls.parse_price(off.get("price") or off.get("lowPrice"))
-                    if p and p > 0 and (best_price is None or p < best_price):
+                    if p and 0 < p < 50000.0 and (best_price is None or p < best_price):
                         best_price = p
                     avail = str(off.get("availability") or "").lower()
                     if "instock" in avail or "limitedavailability" in avail or "preorder" in avail:

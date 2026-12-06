@@ -1,6 +1,6 @@
 import re
 import json
-from pydantic import BaseModel, Field, computed_field, field_validator
+from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 from typing import Optional, List, Any
 from datetime import datetime
 
@@ -11,6 +11,8 @@ def clean_image_url(url: Optional[str]) -> Optional[str]:
         return None
     cleaned = url.strip()
     if not (cleaned.startswith("http://") or cleaned.startswith("https://")):
+        return None
+    if "|" in cleaned or any(ch in cleaned for ch in (" ", "\t", "\n", "\r")):
         return None
     lower = cleaned.lower()
     if any(p in lower for p in ("blank.gif", "pixel.gif", "spacer.gif", "placeholder")):
@@ -223,6 +225,15 @@ def normalize_sizes(
         if RE_INVALID_SIZE.search(s_str):
             continue
 
+        # Normalize parenthesized shoe fractions BEFORE stripping parenthetical unit annotations
+        # e.g. Deporvillage '40(2/3) EU - 7 UK - 7.5 US' or '43(1/3)' -> '40.5 EU - 7 UK - 7.5 US', '43.5'
+        s_str = re.sub(r"(\d+)\s*\(\s*(?:1/2|1/3|2/3)\s*\)", r"\1.5", s_str)
+
+        # Preserve EU-first multi-unit strings like '40.5 EU - 7 UK - 7.5 US' or '43.5 EU / 9 UK'
+        eu_lead_m = re.match(r"^(?:EU\s*)?(\d{2}(?:[.,]\d+)?)\s*EU(?:\s*[-/|].*)?$", s_str, re.IGNORECASE)
+        if eu_lead_m:
+            s_str = eu_lead_m.group(1)
+
         # Check dual UK/US/CM-EU format like '10 UK - 44.5' or '7.5 UK - 41.5' (avoid matching EU ranges like '47-50')
         if re.search(r"(?i)\b(?:UK|US|CM|JP)\b", s_str):
             uk_eu_m = re.search(r"-\s*(\d+(?:[.,]\d+)?)\s*(?:EU)?$", s_str, re.IGNORECASE)
@@ -235,8 +246,8 @@ def normalize_sizes(
             clothing_sizes.append(f"{range_m.group(1)}-{range_m.group(2)}")
             continue
 
-        # Decathlon format '46 (UK 11)' or '40.5 (UK 7)'
-        uk_m = re.search(r"^(\d+(?:[.,]\d+)?)\s*\([^\)]*\)", s_str)
+        # Decathlon format '46 (UK 11)' or '40.5 (UK 7)' (never swallow fractions like '(2/3)')
+        uk_m = re.search(r"^(\d+(?:[.,]\d+)?)\s*\((?![^\)]*\d/\d)[^\)]*\)", s_str)
         if uk_m:
             s_str = uk_m.group(1)
 
@@ -409,6 +420,12 @@ class Offer(BaseModel):
             if c and c not in cleaned:
                 cleaned.append(c)
         return cleaned
+
+    @model_validator(mode="after")
+    def sanitize_original_price(self) -> "Offer":
+        if self.original_price is not None and (self.original_price <= 0 or self.original_price <= self.price):
+            self.original_price = None
+        return self
 
     def matches_size(self, target_size: Optional[str], allow_unverified: bool = False) -> bool:
         """Check if requested size is available, handling EU <-> US conversions."""
