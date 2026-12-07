@@ -792,6 +792,14 @@ export function resolveFollowUpTransition(opts: {
       : normalizedQ;
   } else if (isDigitOnlyRefinement) {
     effectiveSubjectQuery = [currentBrand ?? prevBrand, ...currentEntities].filter(Boolean).join(" ");
+  } else if (broadeningFollowUp && prior.entityTokens.length > 0 && currentEntities.length === 0) {
+    // Strip prior narrow model tokens (e.g. "New balance 1906" -> "Altri" => "New Balance") so broadening fetches other models!
+    let broadened = prior.subjectQuery ?? "";
+    for (const et of prior.entityTokens) {
+      broadened = broadened.replace(new RegExp(`\\b${escapeRegExp(et)}\\b`, "gi"), " ");
+    }
+    broadened = broadened.replace(/\s+/g, " ").trim();
+    effectiveSubjectQuery = broadened || (currentBrand ?? prevBrand ?? normalizedQ);
   } else if (!pureQuestion && (currentExplicitPType || currentEntities.length > 0)) {
     effectiveSubjectQuery = (!currentBrand && prevBrand && !brandSwitched && currentEntities.length > 0)
       ? `${prevBrand} ${normalizedQ}`

@@ -35,7 +35,7 @@ import {
   resolveFollowUpTransition,
 } from "../_shared/followup.ts";
 
-const SMART_SEARCH_CACHE_VERSION = "v13_google_grade_search_3";
+const SMART_SEARCH_CACHE_VERSION = "v14_editorial_polish_2";
 const CACHE_TTL_RESULTS_MS = 15 * 60 * 1000; // 15 min for grounded product searches
 const CACHE_TTL_EMPTY_MS = 5 * 60 * 1000;    // 5 min for valid LLM empty / Q&A responses
 
@@ -1191,6 +1191,15 @@ Deno.serve(async (req: Request) => {
         if (allTrail) continue;
       }
 
+      // Broadening follow-up protection: if user asked "Altri" / "Alternative" after a single narrow model (e.g. "New balance 1906"),
+      // drop Stage-1 LLM sub-queries that are still locked exclusively to the prior narrow model tokens!
+      if (broadeningFollowUp && prior.entityTokens.length > 0 && currentEntities.length === 0) {
+        const allLockedToPriorEntity = cleanedTerms.every((t) =>
+          prior.entityTokens.some((et) => new RegExp(`\\b${et.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(t))
+        );
+        if (allLockedToPriorEntity) continue;
+      }
+
       if (cleanedTerms.length > 0) {
         pushSubQuery({
           label: label || cleanedTerms[0],
@@ -1310,7 +1319,7 @@ Deno.serve(async (req: Request) => {
       const needsConceptualHybridBrowse = effectiveEntityTokens.length === 0 &&
         !isComparison &&
         (brand || productType) &&
-        (hasStructuredFilter || hasExplicitFilterMutation || plannedSubQueries.length === 0 || loadMore || (productType != null && plannedSubQueries.length < 2));
+        (hasStructuredFilter || hasExplicitFilterMutation || plannedSubQueries.length === 0 || loadMore || broadeningFollowUp || (productType != null && plannedSubQueries.length < 2));
       if (needsConceptualHybridBrowse) {
         const browseParts = [
           brand,
@@ -1320,7 +1329,7 @@ Deno.serve(async (req: Request) => {
           maxPrice != null ? `sotto €${Math.round(maxPrice)}` : null,
           sortBy === "price_asc" ? "più economiche" : sortBy === "discount_desc" ? "sconti più alti" : null,
         ].filter(Boolean);
-        const prioritizeBrowse = plannedSubQueries.length === 0 || sortBy != null || local.resetExclusions || local.resetAllFilters || loadMore;
+        const prioritizeBrowse = plannedSubQueries.length === 0 || sortBy != null || local.resetExclusions || local.resetAllFilters || loadMore || broadeningFollowUp;
         const browseSpec: SubQuerySpec = {
           label: browseParts.join(" ") || normalizedQ,
           terms: [], // Direct SQL-filtered catalog scan in search_products_catalog_v4 + parallel filtered pgvector RRF
@@ -2122,17 +2131,20 @@ Deno.serve(async (req: Request) => {
         "Ricevi la query dell'utente, eventuali filtri attivi/contesto chat e la lista REALE dei prodotti trovati (`indice|ruolo P/V/C|nome|genere|prezzo|sconto|store|titolo_offerta`).\n\n" +
         "REGOLE TASSATIVE:\n" +
         "1. 'summary' (2-3 frasi nitide in italiano, max 290 caratteri):\n" +
-        "   - Stile editoriale diretto basato SOLO sui modelli presenti nella lista (privilegia i primi modelli della sezione 1!): spiega le famiglie/varianti trovate e conferma in modo naturale i filtri applicati (es. budget, taglia, colore, negozio, sconto, ordinamento per prezzo crescente), con **grassetto** su 2-4 nomi modello/tecnologie.\n" +
+        "   - Stile editoriale diretto e naturale basato SOLO sui modelli presenti nella lista (privilegia i primi modelli della sezione 1!): presenta i modelli migliori trovati e conferma in modo naturale eventuali filtri applicati (budget, taglia, colore, negozio, sconto, ordinamento), con **grassetto** su 2-4 nomi modello/tecnologie.\n" +
         "   - Se 'sort_by' è 'price_asc', evidenzia subito l'opzione più conveniente con il suo prezzo reale e rispetta l'ordine di prezzo crescente.\n" +
-        "   - Se nei filtri attivi è presente 'generation_fallback_note', apri subito il summary chiarendo in modo trasparente che la versione esatta cercata non è al momento disponibile e stai mostrando le generazioni più vicine in stock.\n" +
-        "   - NON citare MAI un brand o un modello o un prezzo che non compaia esattamente nella lista prodotti fornita!\n" +
-        "   - VIETA cliché vuoti ('Scopri la gamma', 'Offrono comfort e stile', 'Per ogni esigenza').\n" +
+        (generationFallbackNote
+          ? "   - NOTA IMPORTANTE: la versione numerica esatta richiesta dall'utente non è disponibile in stock (vedi 'generation_fallback_note'): apri il summary chiarendo in modo trasparente che quel modello esatto non è al momento disponibile e che stai mostrando le generazioni più vicine.\n"
+          : "   - I prodotti in lista SONO risultati pertinenti e disponibili per la ricerca dell'utente: NON dire MAI che un prodotto non è disponibile o non è stato trovato!\n") +
+        "   - NON citare MAI un brand, un modello o un prezzo che non compaia esattamente nella lista prodotti fornita.\n" +
+        "   - VIETA aperture robotiche ('Attualmente,', 'Ecco una selezione di') e cliché vuoti ('Scopri la gamma', 'Offrono comfort e stile', 'Per ogni esigenza', 'Per migliorare le tue prestazioni').\n" +
         "2. 'sections' (2-3 sezioni se ci sono >= 5 prodotti; 1-2 sezioni se < 5):\n" +
-        "   - Raggruppa SEMPRE per **uso sportivo, profilo tecnico, linea/modello, tipo capo o clima** (es. per orologi da corsa: 'I migliori GPS per la corsa' multi-brand con Garmin/Coros/Suunto/Polar, poi 'Multisport, trail e autonomia estesa'; per padel: 'Racchette controllo e versatili', poi 'Potenza e attacco'; per long sleeve: 'Maglie a manica lunga', poi 'Half-zip e strati tecnici', poi 'Pile e strati caldi').\n" +
+        "   - Raggruppa SEMPRE per **uso sportivo, profilo tecnico, linea/modello, tipo capo o clima** (es. per orologi da corsa: 'I migliori GPS per la corsa' mescolando Garmin/Coros/Suunto/Polar, poi 'Multisport, trail e autonomia estesa'; per padel: 'Racchette controllo e versatili', poi 'Potenza e attacco'; per long sleeve: 'Maglie a manica lunga', poi 'Half-zip e strati tecnici', poi 'Pile e strati caldi').\n" +
         "   - INCLUDI PIÙ PRODOTTI POSSIBILI dalla lista (fino a 12-14 per sezione, non solo 2-3!), così l'utente può esplorare tutta la selezione reale.\n" +
-        "   - Titolo ultra-pulito (2-5 parole, SENZA due punti ':'), sottotitolo breve e chiaro (max 8 parole, senza punto finale).\n" +
+        "   - Titolo editoriale pulito (2-5 parole, SENZA due punti ':'), sottotitolo breve e chiaro (max 8 parole, senza punto finale).\n" +
+        "   - VIETA parole tecniche/interne come 'multi-brand' o 'multibrand' nei titoli e sottotitoli.\n" +
         "   - VIETA ASSOLUTAMENTE sezioni divise per genere ('Per Uomo'/'Per Donna'), per fascia di prezzo ('Economiche'/'Fascia bassa'/'Premium'/'Sconti più Alti'/'Miglior Prezzo' — a meno che sort_by=='price_asc'!), oppure per singolo brand ('Orologi Garmin', 'Scarpe Nike') quando 'brand' nei filtri attivi è null!\n" +
-        "   - Se 'brand' nei filtri attivi è null e ci sono più brand nella lista, la PRIMA sezione DEVE essere multi-brand (includi gli indici 0, 1, 2, 3... variando i brand tra i primi 4 prodotti!) e il suo titolo NON DEVE nominare un singolo brand!\n" +
+        "   - Se 'brand' nei filtri attivi è null e ci sono più brand nella lista, la PRIMA sezione DEVE mescolare prodotti di brand diversi (indici 0, 1, 2, 3...) senza nominare un singolo brand nel titolo.\n" +
         "   - Ogni sezione DEVE avere almeno 2 prodotti (se il totale >= 4).\n" +
         "   - Ogni indice può comparire al massimo in UNA sezione (zero duplicati).\n" +
         "3. 'featured' (esattamente 2 schede se N >= 2, altrimenti 1):\n" +
@@ -2207,9 +2219,16 @@ Deno.serve(async (req: Request) => {
       });
 
       if (merchJson) {
-        // 1. Grounded summary
+        // 1. Grounded summary with zero-trust anti-hallucination guardrail
         const llmSummary = typeof merchJson.summary === "string" ? merchJson.summary.trim() : "";
-        const usedLlmSummary = llmSummary.length >= 25;
+        const hasFalseUnavailabilityClaim =
+          !generationFallbackNote &&
+          !sizeFallbackNote &&
+          !colorFilteredNote &&
+          finalResults.length > 0 &&
+          effectiveEntityTokens.length === 0 &&
+          /\b(?:non\s+(?:è|e['’]|risulta|sono)\s+disponibil[ei]|non\s+ho\s+trovato\s+(?:il\s+modello|l['’]orologio|la\s+scarpa|il\s+prodotto)\s+specific|modello\s+specifico\s+(?:cercato\s+)?non\b|non\s+ci\s+sono\s+altre\s+varianti)/i.test(llmSummary);
+        const usedLlmSummary = llmSummary.length >= 25 && !hasFalseUnavailabilityClaim;
         summary = appendSummaryNotes(usedLlmSummary ? llmSummary : fallback.summary, usedLlmSummary);
 
         // 2. Validated disjoint curated sections (up to 14 items/section + rescue ALL unplaced products!)
@@ -2315,8 +2334,17 @@ Deno.serve(async (req: Request) => {
           // =========================================================================
           // DETERMINISTIC ZERO-HALLUCINATION & MULTI-BRAND MERCHANDISING GUARDRAILS
           // =========================================================================
-          // 1. Scrub hallucinated brand names from section titles (e.g. "Maglie On" when 0 products in section are On!)
+          // 1. Scrub hallucinated brand names and internal jargon ("multi-brand") from section titles & subtitles
           for (const sec of builtSections) {
+            sec.title = sec.title
+              .replace(/\s*[-–·]?\s*\bmulti[\s-]*brand\b/gi, "")
+              .replace(/\s{2,}/g, " ")
+              .replace(/[-–:]\s*$/, "")
+              .trim() || "Modelli selezionati";
+            sec.subtitle = sec.subtitle
+              .replace(/\bmulti[\s-]*brand\b/gi, "tra i migliori brand")
+              .replace(/\s{2,}/g, " ")
+              .trim();
             const secBrands = new Set(sec.products.map((p) => (p.brand ?? "").trim().toLowerCase()).filter(Boolean));
             for (const kb of KNOWN_BRANDS) {
               const kbLow = kb.toLowerCase();
@@ -2369,7 +2397,7 @@ Deno.serve(async (req: Request) => {
               const rebuilt: CuratedSection[] = [{
                 id: "sec_multi_top",
                 title: cleanMultiTitle,
-                subtitle: "Selezione multi-brand confrontata nei negozi partner",
+                subtitle: "I modelli più apprezzati confrontati nei negozi partner",
                 products: diverseTop,
               }];
               if (restProds.length >= 2) {
@@ -2393,6 +2421,35 @@ Deno.serve(async (req: Request) => {
               }
               builtSections.length = 0;
               builtSections.push(...rebuilt);
+            } else if (builtSections[0].products.length >= 4) {
+              // Even when Section 1 contains >= 2 brands, deterministically round-robin interleave its leading cards
+              // so the user NEVER sees 4 consecutive cards from the same brand (e.g. 4 Nikes before Adidas/Asics)!
+              const s0 = builtSections[0].products;
+              const buckets = new Map<string, MatchedProductOut[]>();
+              const order: string[] = [];
+              for (const p of s0) {
+                const bk = (p.brand ?? p.canonical_name.split(/\s+/)[0] ?? "other").trim().toLowerCase();
+                if (!buckets.has(bk)) {
+                  buckets.set(bk, []);
+                  order.push(bk);
+                }
+                buckets.get(bk)!.push(p);
+              }
+              if (order.length >= 2) {
+                const interleaved: MatchedProductOut[] = [];
+                while (interleaved.length < s0.length) {
+                  let pushedAny = false;
+                  for (const bk of order) {
+                    const arr = buckets.get(bk)!;
+                    if (arr.length > 0) {
+                      interleaved.push(arr.shift()!);
+                      pushedAny = true;
+                    }
+                  }
+                  if (!pushedAny) break;
+                }
+                builtSections[0].products = interleaved;
+              }
             }
           }
 

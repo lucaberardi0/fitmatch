@@ -12,8 +12,10 @@ import {
   extractExcludedStores,
   extractSpecificEntityTokens,
   extractStoreFilter,
+  formatDisplayProductName,
   getAllowedCategoriesForProductType,
   getBlockedCategoriesForProductType,
+  isBroadeningFollowUp,
   isProductCompatible,
   modelFamilyKey,
   normalizeProductTypeGroup,
@@ -683,4 +685,20 @@ Deno.test("buildCatalogSearchTerms expands Gore-Tex -> GTX, brand road flagships
     buildCanonicalMergeKey("Polar Pacer", "Polar"),
     "Watch colorway 'Notturno' merges cleanly",
   );
+});
+
+Deno.test("formatDisplayProductName normalizes card casing cleanly while preserving acronyms & connectors", () => {
+  assertEq(formatDisplayProductName("Garmin forerunner 265"), "Garmin Forerunner 265", "Capitalizes Forerunner");
+  assertEq(formatDisplayProductName("Polar pacer"), "Polar Pacer", "Capitalizes Pacer");
+  assertEq(formatDisplayProductName("New Balance rebel v5 (uomo)"), "New Balance Rebel v5 (Uomo)", "Preserves v5 and capitalizes (Uomo)");
+  assertEq(formatDisplayProductName("Adidas adizero evo sl"), "Adidas Adizero Evo SL", "Uppercases SL, capitalizes Evo");
+  assertEq(formatDisplayProductName("Salomon speedcross 6 gtx"), "Salomon Speedcross 6 GTX", "Uppercases GTX");
+  assertEq(formatDisplayProductName("On performance long-t"), "On Performance Long-T", "Formats Long-T");
+  assertEq(formatDisplayProductName("Maglia in lana merino da corsa"), "Maglia in Lana Merino da Corsa", "Keeps connectors lowercase");
+  assertEq(formatDisplayProductName("Garmin Fenix 8 Pro"), "Garmin Fenix 8 Pro", "Keeps Pro capitalized naturally");
+
+  assertEq(isBroadeningFollowUp("Altri"), true, "Standalone 'Altri' triggers broadening");
+  assertEq(isBroadeningFollowUp("Altre?"), true, "Standalone 'Altre?' triggers broadening");
+  assertEq(isBroadeningFollowUp("Mostrane altri"), true, "'Mostrane altri' triggers broadening");
+  assertEq(isBroadeningFollowUp("Sotto 150 euro"), false, "Price filter is NOT broadening");
 });

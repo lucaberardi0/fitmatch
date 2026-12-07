@@ -937,7 +937,10 @@ export function normalizeProductTypeGroup(pt: ProductType | null): string | null
 export function isBroadeningFollowUp(query: string): boolean {
   const t = (query ?? "").trim().toLowerCase();
   if (!t) return false;
-  return /\b(alternativ[aeio]|altri\s+modelli|altre\s+opzioni|altri\s+esempi|pi[uù]\s+esempi|mostramene\s+altr[ioe]|modelli\s+(?:di|per|con)|confronta|confronto|\bvs\b|differenz[ae]|top\s+di\s+gamma|fascia\s+(?:alta|superiore))\b/.test(t);
+  if (/^(?:altri|altre|altro|altra|qualcos['’]?altro|ancora|di\s+pi[uù]|pi[uù]\s+opzioni|altri\s+risultati)[?!.\s]*$/i.test(t)) {
+    return true;
+  }
+  return /\b(alternativ[aeio]|altri\s+modelli|altre\s+opzioni|altri\s+esempi|altri\s+prodotti|pi[uù]\s+esempi|mostram(?:i|ene|eli|ele)\s+altr[ioe]|mostran(?:e|i)\s+altr[ioe]|famm(?:i|ene)\s+vedere\s+altr[ioe]|modelli\s+(?:di|per|con)|confronta|confronto|\bvs\b|differenz[ae]|top\s+di\s+gamma|fascia\s+(?:alta|superiore))\b/.test(t);
 }
 
 export function mapProductTypeToCategory(pt: ProductType | null): string | null {
@@ -2224,10 +2227,78 @@ export function groupOffersToMatchedProducts(
   return out.slice(0, opts?.limit ?? 35);
 }
 
+const DISPLAY_UPPER_TOKENS = new Set([
+  "gtx", "gps", "hrm", "mips", "acg", "sl", "se", "sp", "tf", "fg", "ag", "sg", "mg",
+  "xt", "xr", "xcs", "mtb", "uv", "usb", "nfc", "amoled", "boa", "ii", "iii", "iv", "vi",
+  "xs", "xl", "xxl", "xxxl", "2xl", "3xl", "2in1", "3d", "rf", "kd", "ua", "nb", "at10", "ml10",
+  "12k", "18k", "3k", "2l", "3l", "ls", "ss", "ic", "tr", "wp",
+]);
+const DISPLAY_LOWER_CONNECTORS = new Set([
+  "da", "di", "per", "in", "su", "con", "a", "e", "ed", "al", "ai", "del", "della", "dei", "degli", "delle",
+  "by", "of", "the", "and", "for", "with", "de", "la", "le", "il", "lo", "gli", "un", "una",
+]);
+const DISPLAY_EXACT_CASING: Record<string, string> = {
+  "igpsport": "iGPSPORT",
+  "etrex": "eTrex",
+  "dri-fit": "Dri-FIT",
+  "therma-fit": "Therma-FIT",
+  "storm-fit": "Storm-FIT",
+  "aeroswift": "AeroSwift",
+  "gore-tex": "GORE-TEX",
+  "g-shock": "G-Shock",
+  "t-shirt": "T-Shirt",
+  "t-rex": "T-Rex",
+  "long-t": "Long-T",
+  "performance-t": "Performance-T",
+  "court-t": "Court-T",
+  "zero-t": "Zero-T",
+  "half-zip": "Half-Zip",
+  "camelbak": "CamelBak",
+  "powerbar": "PowerBar",
+  "namedsport": "NamedSport",
+  "sis": "SiS",
+  "on": "On",
+};
+
+/**
+ * Formats catalog canonical names cleanly for UI cards (e.g. "Garmin forerunner 265" -> "Garmin Forerunner 265",
+ * "Polar pacer" -> "Polar Pacer", "New Balance rebel v5" -> "New Balance Rebel v5") while preserving acronyms & intentional casing.
+ */
+export function formatDisplayProductName(raw: string): string {
+  const cleaned = (raw ?? "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+
+  const formatWord = (word: string, isFirst: boolean): string => {
+    // Handle parenthesized gender suffixes like "(uomo)" -> "(Uomo)"
+    const parenMatch = word.match(/^(\()(.+)(\))$/);
+    if (parenMatch) {
+      return `(${formatWord(parenMatch[2], true)})`;
+    }
+    const low = word.toLowerCase();
+    if (DISPLAY_EXACT_CASING[low]) return DISPLAY_EXACT_CASING[low];
+    // Preserve intentional mixed camelCase / internal uppercase like "iGPSPORT", "Dri-FIT", "AirFlow", "QuickFit"
+    if (/[a-z][A-Z]/.test(word)) return word;
+    if (word.includes("-")) {
+      return word.split("-").map((part, idx) => formatWord(part, isFirst && idx === 0)).join("-");
+    }
+    if (DISPLAY_UPPER_TOKENS.has(low)) return low.toUpperCase();
+    // Version tags like "v5", "v15", "v14" -> keep clean lowercase "v5" / "v15"
+    if (/^v\d{1,2}$/.test(low)) return low;
+    if (!isFirst && DISPLAY_LOWER_CONNECTORS.has(low)) return low;
+    // Standard capitalize (handles all-lowercase "forerunner" / "pacer" / "rebel" and ALL-CAPS "FORERUNNER")
+    return low.charAt(0).toUpperCase() + low.slice(1);
+  };
+
+  return cleaned
+    .split(" ")
+    .map((w, idx) => formatWord(w, idx === 0))
+    .join(" ");
+}
+
 function stripInternalFields(p: InternalProduct): MatchedProductOut {
   return {
     id: p.id,
-    canonical_name: p.canonical_name,
+    canonical_name: formatDisplayProductName(p.canonical_name),
     brand: p.brand,
     image_url: p.image_url,
     gallery_images: p.gallery_images,

@@ -368,3 +368,26 @@ Deno.test("Regression: 'Maglia manica lunga uomo' -> 'Brand On' preserves long_s
   assertEq(tr.currentBrand, "On", "Resolves brand to On");
   assertEq(tr.currentEntities, [], "Zero stray entity tokens for 'Brand On'");
 });
+
+Deno.test("Regression: 'New balance 1906' -> 'Altri' broadens away from '1906' while keeping brand 'New Balance'", () => {
+  const prior = reconstructPriorContext({
+    prevContext: {
+      subject_query: "New balance 1906",
+      product_type: "shoes",
+      brand: "New Balance",
+      entity_tokens: ["1906"],
+    },
+    contextQuery: "New balance 1906",
+    recentTurns: [{ query: "New balance 1906" }],
+    preferredSize: null,
+  });
+  const local = parseLocalConstraints("Altri");
+  const tr = resolveFollowUpTransition({ local, isFollowUp: true, prior });
+
+  assertEq(tr.broadeningFollowUp, true, "'Altri' sets broadeningFollowUp = true");
+  assertEq(tr.currentBrand, null, "'Altri' itself does not introduce a new brand");
+  assertEq(tr.prevBrand, "New Balance", "Keeps prior brand New Balance");
+  assertEq(tr.currentEntities, [], "Drops narrow '1906' entity token");
+  assertEq(tr.prevEntities, [], "Does NOT re-inherit '1906'");
+  assert(!/\b1906\b/.test(tr.effectiveSubjectQuery), `Subject must drop '1906', got: '${tr.effectiveSubjectQuery}'`);
+});
