@@ -493,15 +493,19 @@ class NotificationManager: NSObject, ObservableObject, UNUserNotificationCenterD
                     )
 
                     if shouldAlert {
-                        sendPriceDropNotification(
-                            productTitle: item.canonical_name,
-                            oldPrice: oldPrice,
-                            newPrice: liveBest,
-                            storeName: store,
-                            targetPrice: item.targetAlertPrice,
-                            url: directMatch.url,
-                            imageUrl: directMatch.imageUrl ?? item.image_url
-                        )
+                        if self.deviceToken?.isEmpty ?? true {
+                            sendPriceDropNotification(
+                                productTitle: item.canonical_name,
+                                oldPrice: oldPrice,
+                                newPrice: liveBest,
+                                storeName: store,
+                                targetPrice: item.targetAlertPrice,
+                                url: directMatch.url,
+                                imageUrl: directMatch.imageUrl ?? item.image_url
+                            )
+                        } else {
+                            recordNotifiedPriceDrop(canonicalName: item.canonical_name, price: liveBest)
+                        }
                     }
 
                     if let idx = WishlistManager.shared.items.firstIndex(where: { $0.canonical_name == item.canonical_name }) {
@@ -545,6 +549,22 @@ class NotificationManager: NSObject, ObservableObject, UNUserNotificationCenterD
                 oldPrice: 149.99,
                 newPrice: 104.90,
                 discountPct: 30.0
+            )
+        case .backInStock:
+            notif = AppNotification(
+                type: .backInStock,
+                title: "✅ Taglia 42.5 Tornata Disponibile!",
+                subtitle: "Asics Novablast 5 è di nuovo disponibile in taglia 42.5",
+                body: "Disponibile su Mister Running a €119.90. Tocca per vedere l'offerta.",
+                timestamp: Date(),
+                isRead: false,
+                productCanonicalName: "Asics Novablast 5",
+                storeId: "misterrunning",
+                storeName: "Mister Running",
+                imageUrl: "https://img.runningwarehouse.eu/watermark/rs.php?path=ANB5M4-1.jpg&nw=500",
+                oldPrice: 150.00,
+                newPrice: 119.90,
+                discountPct: 20.0
             )
         case .storeDrop:
             notif = AppNotification(
@@ -600,16 +620,24 @@ class NotificationManager: NSObject, ObservableObject, UNUserNotificationCenterD
         }
 
         let prodName = (userInfo["product"] ?? userInfo["product_canonical_name"]) as? String
+        let rawProdId = userInfo["product_id"] as? String
 
         // 1. Try finding cached notification for highest fidelity
         if let id = notifId, let cached = notifications.first(where: { $0.id == id }) {
+            let pid = (rawProdId ?? cached.productId)?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let matched = cached.toMatchedProduct() {
                 self.deepLinkProduct = matched
-                if let name = cached.productCanonicalName {
-                    Task {
-                        if let results = try? await APIService.shared.search(query: name), let full = results.first {
-                            self.deepLinkProduct = full
-                        }
+                let targetUrl = cached.actionUrl
+                Task {
+                    if let pid, !pid.isEmpty,
+                       let hydrated = await SupabaseManager.shared.fetchHydratedProductDirect(productId: pid, preferredOfferUrl: targetUrl) {
+                        self.deepLinkProduct = hydrated
+                        return
+                    }
+                    if let name = cached.productCanonicalName,
+                       let results = try? await APIService.shared.search(query: name),
+                       let full = results.first {
+                        self.deepLinkProduct = full
                     }
                 }
                 return
@@ -621,18 +649,21 @@ class NotificationManager: NSObject, ObservableObject, UNUserNotificationCenterD
 
         // 2. Direct product payload from APNs push
         if let name = prodName, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let pid = rawProdId?.trimmingCharacters(in: .whitespacesAndNewlines)
             let price = (userInfo["price"] as? Double) ?? (userInfo["new_price"] as? Double) ?? 0.0
             let oldPrice = (userInfo["old_price"] as? Double)
             let storeId = (userInfo["store_id"] as? String) ?? "store"
             let storeName = (userInfo["store_name"] as? String) ?? "Negozio Partner"
             let url = (userInfo["url"] as? String) ?? ""
             let img = (userInfo["image_url"] as? String)
+            let fallbackType: NotificationType = ((userInfo["type"] as? String) == "back_in_stock") ? .backInStock : .priceDrop
 
             let fallbackNotif = AppNotification(
-                type: .priceDrop,
+                type: fallbackType,
                 title: name,
                 body: "",
                 productCanonicalName: name,
+                productId: (pid?.isEmpty == false) ? pid : nil,
                 storeId: storeId,
                 storeName: storeName,
                 imageUrl: img,
@@ -644,6 +675,11 @@ class NotificationManager: NSObject, ObservableObject, UNUserNotificationCenterD
             if let matched = fallbackNotif.toMatchedProduct() {
                 self.deepLinkProduct = matched
                 Task {
+                    if let pid, !pid.isEmpty,
+                       let hydrated = await SupabaseManager.shared.fetchHydratedProductDirect(productId: pid, preferredOfferUrl: url.isEmpty ? nil : url) {
+                        self.deepLinkProduct = hydrated
+                        return
+                    }
                     if let results = try? await APIService.shared.search(query: name), let full = results.first {
                         self.deepLinkProduct = full
                     }

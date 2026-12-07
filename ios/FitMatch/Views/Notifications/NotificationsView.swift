@@ -3,6 +3,7 @@ import SwiftUI
 enum NotificationFilter: String, CaseIterable, Identifiable {
     case all = "Tutte"
     case priceDrop = "Cali prezzo"
+    case backInStock = "Taglie"
     case promo = "Promozioni"
 
     var id: String { rawValue }
@@ -11,6 +12,7 @@ enum NotificationFilter: String, CaseIterable, Identifiable {
         switch self {
         case .all: return "bell.fill"
         case .priceDrop: return "flame.fill"
+        case .backInStock: return "checkmark.seal.fill"
         case .promo: return "tag.fill"
         }
     }
@@ -31,6 +33,8 @@ struct NotificationsView: View {
             return notifManager.notifications
         case .priceDrop:
             return notifManager.notifications.filter { $0.type == .priceDrop }
+        case .backInStock:
+            return notifManager.notifications.filter { $0.type == .backInStock }
         case .promo:
             return notifManager.notifications.filter { $0.type == .promo }
         }
@@ -185,6 +189,7 @@ struct NotificationsView: View {
                         switch filter {
                         case .all: return notifManager.notifications.count
                         case .priceDrop: return notifManager.notifications.filter { $0.type == .priceDrop }.count
+                        case .backInStock: return notifManager.notifications.filter { $0.type == .backInStock }.count
                         case .promo: return notifManager.notifications.filter { $0.type == .promo }.count
                         }
                     }()
@@ -330,6 +335,9 @@ struct NotificationsView: View {
         case .priceDrop:
             titleText = "Nessun calo di prezzo"
             subtitleText = "Salva un prodotto per ricevere un avviso appena scende di prezzo."
+        case .backInStock:
+            titleText = "Nessun restock"
+            subtitleText = "Quando una taglia esaurita dei tuoi salvati torna disponibile, ti avvisiamo qui."
         case .promo:
             titleText = "Nessuna promo attiva"
             subtitleText = "Segui i tuoi negozi preferiti per ricevere avvisi su sconti e saldi."

@@ -1,5 +1,85 @@
 import Foundation
 
+// MARK: - Thread-Safe Cached Date Formatters
+
+enum FastDateFormatters {
+    private static let lock = NSLock()
+
+    private static let isoFractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+
+    private static let isoPlain: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    private static let ymdLocal: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    private static let ymdUTC: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        return f
+    }()
+
+    private static let shortItalian: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "it_IT")
+        f.dateFormat = "d MMM"
+        return f
+    }()
+
+    private static let fullItalian: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "it_IT")
+        f.dateFormat = "d MMMM"
+        return f
+    }()
+
+    static func parseISO(_ raw: String) -> Date? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let d = isoFractional.date(from: raw) { return d }
+        if let d = isoPlain.date(from: raw) { return d }
+        let normalized = raw.replacingOccurrences(of: " ", with: "T")
+        return isoFractional.date(from: normalized) ?? isoPlain.date(from: normalized)
+    }
+
+    static func parseHistoryDate(_ raw: String) -> Date {
+        lock.lock()
+        defer { lock.unlock() }
+        if let d = isoFractional.date(from: raw) { return d }
+        if let d = isoPlain.date(from: raw) { return d }
+        return ymdLocal.date(from: raw) ?? Date()
+    }
+
+    static func utcDayKey(for date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return ymdUTC.string(from: date)
+    }
+
+    static func shortItalianString(from date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return shortItalian.string(from: date)
+    }
+
+    static func fullItalianString(from date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return fullItalian.string(from: date)
+    }
+}
+
 // MARK: - Dynamic Runtime Catalog Registry (Zero App Update for New Stores / Categories / Brands)
 
 final class DynamicCatalogRegistry {
@@ -12,6 +92,8 @@ final class DynamicCatalogRegistry {
     private var categoriesList: [DynamicCategoryItem] = []
     private var categoriesById: [String: DynamicCategoryItem] = [:]
     private var brandsList: [String] = []
+    private var mergedKnownBrands: [String] = ProductBrandHelper.fallbackBrands
+    private var mergedKnownStores: Set<String> = ProductBrandHelper.fallbackStores
 
     private init() {
         if let data = UserDefaults.standard.data(forKey: storageKey),
@@ -27,20 +109,24 @@ final class DynamicCatalogRegistry {
 
     private func apply(_ response: ActiveStoresResponse) {
         var map: [String: ActiveStoreItem] = [:]
+        var storeIds = ProductBrandHelper.fallbackStores
         for store in response.active_stores {
             let idLow = store.id.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             let nameLow = store.name.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             if !idLow.isEmpty {
                 map[idLow] = store
                 map[normalizeKey(idLow)] = store
+                storeIds.insert(idLow)
             }
             if !nameLow.isEmpty {
                 map[nameLow] = store
                 map[normalizeKey(nameLow)] = store
+                storeIds.insert(nameLow)
             }
         }
         self.storesList = response.active_stores
         self.storesByKey = map
+        self.mergedKnownStores = storeIds
 
         if let cats = response.categories, !cats.isEmpty {
             self.categoriesList = cats
@@ -48,6 +134,16 @@ final class DynamicCatalogRegistry {
         }
         if let brands = response.known_brands, !brands.isEmpty {
             self.brandsList = brands
+            var seen = Set(ProductBrandHelper.fallbackBrands.map { $0.lowercased() })
+            var merged = ProductBrandHelper.fallbackBrands
+            for brand in brands {
+                let low = brand.lowercased()
+                if !seen.contains(low) {
+                    seen.insert(low)
+                    merged.append(brand)
+                }
+            }
+            self.mergedKnownBrands = merged
         }
     }
 
@@ -181,12 +277,24 @@ final class DynamicCatalogRegistry {
         defer { lock.unlock() }
         return brandsList
     }
+
+    var knownBrandsSnapshot: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return mergedKnownBrands
+    }
+
+    var knownStoresSnapshot: Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return mergedKnownStores
+    }
 }
 
 // MARK: - Brand Detection & Cleaning Helper
 
 struct ProductBrandHelper {
-    private static let fallbackBrands = [
+    fileprivate static let fallbackBrands = [
         "Nike", "Adidas", "Asics", "Hoka", "Brooks", "Saucony", "Puma", "Mizuno",
         "New Balance", "Salomon", "On", "Garmin", "Polar", "Suunto", "Coros",
         "Under Armour", "La Sportiva", "Altra", "Compressport", "Oakley", "The North Face",
@@ -198,21 +306,10 @@ struct ProductBrandHelper {
     ]
 
     static var knownBrands: [String] {
-        let dynamic = DynamicCatalogRegistry.shared.allBrands
-        if dynamic.isEmpty { return fallbackBrands }
-        var seen = Set(fallbackBrands.map { $0.lowercased() })
-        var merged = fallbackBrands
-        for brand in dynamic {
-            let low = brand.lowercased()
-            if !seen.contains(low) {
-                seen.insert(low)
-                merged.append(brand)
-            }
-        }
-        return merged
+        DynamicCatalogRegistry.shared.knownBrandsSnapshot
     }
 
-    private static let fallbackStores: Set<String> = [
+    fileprivate static let fallbackStores: Set<String> = [
         "mister running", "misterrunning", "alltricks", "top4running", "maxi sport",
         "maxisport", "cisalfa", "cisalfa sport", "running warehouse", "runningwarehouse",
         "deporvillage", "sportler", "nencini", "nencini sport", "df sport specialist",
@@ -222,7 +319,7 @@ struct ProductBrandHelper {
     ]
 
     static var knownStores: Set<String> {
-        fallbackStores.union(DynamicCatalogRegistry.shared.allStoreIdentifiers)
+        DynamicCatalogRegistry.shared.knownStoresSnapshot
     }
 
     static func extractBrand(from text: String, fallback: String? = nil) -> String {
@@ -421,6 +518,15 @@ struct Offer: Identifiable, Codable, Hashable {
         }
     }
 
+    private static let euToUs: [String: String] = [
+        "36": "4.5", "36.5": "5", "37": "5", "37.5": "5.5", "38": "6", "38.5": "6",
+        "39": "6.5", "39.5": "7", "40": "7", "40.5": "7.5", "41": "8", "41.5": "8.5", "42": "8.5",
+        "42.5": "9", "43": "9.5", "43.5": "10", "44": "10", "44.5": "10.5", "45": "11",
+        "45.5": "11.5", "46": "12", "46.5": "12.5", "47": "12.5", "47.5": "13", "48": "13.5",
+        "48.5": "14", "49": "14.5"
+    ]
+    private static let usToEu: [String: String] = Dictionary(euToUs.map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+
     func hasSize(_ targetSize: String?) -> Bool {
         guard let target = targetSize, !target.isEmpty else { return true }
         guard let sizes = available_sizes, !sizes.isEmpty else { return false }
@@ -444,17 +550,8 @@ struct Offer: Identifiable, Codable, Hashable {
             }
         }
 
-        let euToUs: [String: String] = [
-            "36": "4.5", "36.5": "5", "37": "5", "37.5": "5.5", "38": "6", "38.5": "6",
-            "39": "6.5", "39.5": "7", "40": "7", "40.5": "7.5", "41": "8", "41.5": "8.5", "42": "8.5",
-            "42.5": "9", "43": "9.5", "43.5": "10", "44": "10", "44.5": "10.5", "45": "11",
-            "45.5": "11.5", "46": "12", "46.5": "12.5", "47": "12.5", "47.5": "13", "48": "13.5",
-            "48.5": "14", "49": "14.5"
-        ]
-        let usToEu = Dictionary(euToUs.map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-
-        if let us = euToUs[normTarget], normSizes.contains(us) { return true }
-        if let eu = usToEu[normTarget], normSizes.contains(eu) { return true }
+        if let us = Self.euToUs[normTarget], normSizes.contains(us) { return true }
+        if let eu = Self.usToEu[normTarget], normSizes.contains(eu) { return true }
 
         return false
     }
@@ -560,15 +657,7 @@ struct Offer: Identifiable, Codable, Hashable {
         guard let raw = last_checked_at?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return nil
         }
-        let isoFrac = ISO8601DateFormatter()
-        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = isoFrac.date(from: raw) { return d }
-        let isoPlain = ISO8601DateFormatter()
-        isoPlain.formatOptions = [.withInternetDateTime]
-        if let d = isoPlain.date(from: raw) { return d }
-        let normalized = raw.replacingOccurrences(of: " ", with: "T")
-        if let d = isoFrac.date(from: normalized) ?? isoPlain.date(from: normalized) { return d }
-        return nil
+        return FastDateFormatters.parseISO(raw)
     }
 
     var freshnessDaysAgo: Int? {
@@ -580,11 +669,6 @@ struct Offer: Identifiable, Codable, Hashable {
     var ageHours: Double? {
         guard let d = parsedLastCheckedDate else { return nil }
         return max(0, Date().timeIntervalSince(d) / 3600.0)
-    }
-
-    func needsLiveRefresh(maxAgeHours: Double = 12.0) -> Bool {
-        guard let age = ageHours else { return true }
-        return age >= maxAgeHours
     }
 
     var isStaleOffer: Bool {
@@ -733,10 +817,16 @@ struct MatchedProduct: Identifiable, Codable, Hashable {
         var base = canonical_name
         let b = effectiveBrand
         if !b.isEmpty {
-            let pattern = "(?i)^(" + NSRegularExpression.escapedPattern(for: b) + "\\s+)+"
-            if let regex = try? NSRegularExpression(pattern: pattern) {
-                let range = NSRange(location: 0, length: base.utf16.count)
-                base = regex.stringByReplacingMatches(in: base, options: [], range: range, withTemplate: "\(b) ")
+            var remaining = base[...]
+            var strippedCount = 0
+            while let range = remaining.range(of: b, options: [.caseInsensitive, .anchored]) {
+                let afterBrand = remaining[range.upperBound...]
+                guard let firstAfter = afterBrand.first, firstAfter.isWhitespace else { break }
+                remaining = afterBrand.drop(while: { $0.isWhitespace })
+                strippedCount += 1
+            }
+            if strippedCount > 0 {
+                base = "\(b) \(remaining)"
             }
         }
         return base.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -833,28 +923,15 @@ struct PriceHistoryPoint: Identifiable, Codable, Hashable {
     }
 
     var parsedDate: Date {
-        let isoFormatter = ISO8601DateFormatter()
-        isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = isoFormatter.date(from: date) { return d }
-        isoFormatter.formatOptions = [.withInternetDateTime]
-        if let d = isoFormatter.date(from: date) { return d }
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        return df.date(from: date) ?? Date()
+        FastDateFormatters.parseHistoryDate(date)
     }
 
     var shortDateLabel: String {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "it_IT")
-        df.dateFormat = "d MMM"
-        return df.string(from: parsedDate)
+        FastDateFormatters.shortItalianString(from: parsedDate)
     }
 
     var formattedDateFull: String {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "it_IT")
-        df.dateFormat = "d MMMM"
-        return df.string(from: parsedDate).capitalized
+        FastDateFormatters.fullItalianString(from: parsedDate).capitalized
     }
 }
 
@@ -903,20 +980,6 @@ struct SearchResponse: Codable {
     let matched_products: [MatchedProduct]
 }
 
-struct LiveRefreshProductResponse: Codable {
-    let product_id: String
-    let refreshed_count: Int
-    let checked_count: Int
-    let price_changes: Int
-    let marked_oos: Int
-    let skipped_reason: String?
-    let elapsed_ms: Int
-    let best_price: Double?
-    let highest_price: Double?
-    let cross_store_savings: Double?
-    let offers: [Offer]
-}
-
 struct TopSaving: Identifiable, Codable {
     var id: String { canonical_name }
     let canonical_name: String
@@ -949,6 +1012,24 @@ struct DealTitleSanitizer {
         "XXII", "XXI", "XS/S", "M/L", "S/M", "L/XL", "W", "M"
     ]
 
+    private static let hexEntityRegex = try? NSRegularExpression(pattern: #"&#[xX]([0-9a-fA-F]+);"#)
+    private static let decEntityRegex = try? NSRegularExpression(pattern: #"&#([0-9]+);"#)
+    private static let regexCache: NSCache<NSString, NSRegularExpression> = {
+        let cache = NSCache<NSString, NSRegularExpression>()
+        cache.countLimit = 256
+        return cache
+    }()
+
+    private static func cachedRegex(_ pattern: String) -> NSRegularExpression? {
+        let key = pattern as NSString
+        if let hit = regexCache.object(forKey: key) {
+            return hit
+        }
+        guard let compiled = try? NSRegularExpression(pattern: pattern) else { return nil }
+        regexCache.setObject(compiled, forKey: key)
+        return compiled
+    }
+
     /// Decodes common named and numeric HTML entities (e.g. &nbsp;, &#xE0;, &#224;, &amp;)
     static func decodeHTMLEntities(_ raw: String) -> String {
         var s = raw
@@ -973,7 +1054,7 @@ struct DealTitleSanitizer {
 
         // Generic hex entities: &#xE0;
         if s.contains("&#x") || s.contains("&#X"),
-           let hexRegex = try? NSRegularExpression(pattern: #"&#[xX]([0-9a-fA-F]+);"#) {
+           let hexRegex = Self.hexEntityRegex {
             let matches = hexRegex.matches(in: s, range: NSRange(location: 0, length: s.utf16.count)).reversed()
             for match in matches {
                 if let fullRange = Range(match.range, in: s),
@@ -987,7 +1068,7 @@ struct DealTitleSanitizer {
 
         // Generic decimal entities: &#224;
         if s.contains("&#"),
-           let decRegex = try? NSRegularExpression(pattern: #"&#([0-9]+);"#) {
+           let decRegex = Self.decEntityRegex {
             let matches = decRegex.matches(in: s, range: NSRange(location: 0, length: s.utf16.count)).reversed()
             for match in matches {
                 if let fullRange = Range(match.range, in: s),
@@ -1005,11 +1086,13 @@ struct DealTitleSanitizer {
     /// Cleans noisy store titles: decodes HTML, normalizes ALL CAPS, removes duplicate brand echoes & extra whitespace.
     static func clean(_ rawTitle: String, brand: String? = nil, canonicalName: String? = nil) -> String {
         var s = decodeHTMLEntities(rawTitle)
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
 
         if s.isEmpty, let canon = canonicalName?.trimmingCharacters(in: .whitespacesAndNewlines), !canon.isEmpty {
             s = decodeHTMLEntities(canon)
+                .split(whereSeparator: \.isWhitespace)
+                .joined(separator: " ")
         }
 
         // Normalize shouting ALL CAPS titles (e.g. "SCARPE RUNNING ASICS METASPEED SP M")
@@ -1025,7 +1108,7 @@ struct DealTitleSanitizer {
         if let rawBrand = brand?.trimmingCharacters(in: .whitespacesAndNewlines), !rawBrand.isEmpty {
             let escaped = NSRegularExpression.escapedPattern(for: rawBrand)
             // Remove trailing standalone brand echo ("... PUMA") if brand already appears earlier
-            if let trailingRegex = try? NSRegularExpression(pattern: #"(?i)\s+\b"# + escaped + #"\b$"#) {
+            if let trailingRegex = cachedRegex(#"(?i)\s+\b"# + escaped + #"\b$"#) {
                 let firstLoc = s.range(of: rawBrand, options: .caseInsensitive)?.lowerBound
                 let lastRange = s.range(of: rawBrand, options: [.caseInsensitive, .backwards])
                 if let firstLoc, let lastRange, firstLoc != lastRange.lowerBound {
@@ -1037,10 +1120,10 @@ struct DealTitleSanitizer {
                 }
             }
             // Collapse "Brand Performance Brand ..." or "Brand Scarpe Brand ..."
-            if let midDupRegex = try? NSRegularExpression(pattern: #"(?i)^("# + escaped + #")\s+(?:(?:performance|scarpe(?:\s+da)?\s+\w+|scarpa(?:\s+da)?\s+\w+|orologio(?:\s+gps)?|smartwatch(?:\s+gps)?|racchetta(?:\s+da)?\s+\w+|gel\s+energetico|barrette?\s+energetiche?)\s+)+\1\b"#) {
+            if let midDupRegex = cachedRegex(#"(?i)^("# + escaped + #")\s+(?:(?:performance|scarpe(?:\s+da)?\s+\w+|scarpa(?:\s+da)?\s+\w+|orologio(?:\s+gps)?|smartwatch(?:\s+gps)?|racchetta(?:\s+da)?\s+\w+|gel\s+energetico|barrette?\s+energetiche?)\s+)+\1\b"#) {
                 if midDupRegex.firstMatch(in: s, range: NSRange(location: 0, length: s.utf16.count)) != nil {
                     // Remove only the leading brand prefix so "Scarpe Brand Model" becomes clean "Brand Model"
-                    if let leadRegex = try? NSRegularExpression(pattern: #"(?i)^"# + escaped + #"\s+"#) {
+                    if let leadRegex = cachedRegex(#"(?i)^"# + escaped + #"\s+"#) {
                         s = leadRegex.stringByReplacingMatches(
                             in: s,
                             range: NSRange(location: 0, length: s.utf16.count),
@@ -1052,8 +1135,8 @@ struct DealTitleSanitizer {
         }
 
         return s
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
     }
 
     /// Strips a redundant leading brand name when the brand is already rendered in its own eyebrow label.
@@ -1063,7 +1146,7 @@ struct DealTitleSanitizer {
         }
         let escaped = NSRegularExpression.escapedPattern(for: b)
         let pattern = #"(?i)^"# + escaped + #"(?:\s+performance|\s+swim|\s+running)?[\s:\-–]+"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return cleanedTitle }
+        guard let regex = cachedRegex(pattern) else { return cleanedTitle }
         let stripped = regex.stringByReplacingMatches(
             in: cleanedTitle,
             range: NSRange(location: 0, length: cleanedTitle.utf16.count),

@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import time
 import logging
@@ -52,9 +53,11 @@ class APNsPushService:
 
     def _load_private_key(self):
         """Loads the ES256 .p8 private key if provided via file or string."""
-        if self.key_content and "PRIVATE KEY" in self.key_content:
-            self._private_key = self.key_content.strip()
-            return
+        if self.key_content:
+            normalized_key = self.key_content.strip().strip('"').strip("'").replace("\\n", "\n")
+            if "PRIVATE KEY" in normalized_key:
+                self._private_key = normalized_key
+                return
 
         if self.key_path and os.path.exists(self.key_path):
             try:
@@ -77,6 +80,7 @@ class APNsPushService:
             "key_id": self.key_id if self.key_id else "NON_CONFIGURATO",
             "has_private_key": bool(self._private_key),
             "environment": "sandbox" if self.use_sandbox else "production",
+            "http2_available": importlib.util.find_spec("h2") is not None,
             "protocol": "Apple HTTP/2 (RFC 7540)"
         }
 
@@ -144,6 +148,7 @@ class APNsPushService:
         use_sandbox = self.use_sandbox
         if environment:
             use_sandbox = (environment.lower() == "sandbox")
+        gateway_env = "sandbox" if use_sandbox else "production"
         base_url = self.SANDBOX_URL if use_sandbox else self.PRODUCTION_URL
         url = f"{base_url}/3/device/{clean_token}"
 
@@ -184,7 +189,8 @@ class APNsPushService:
                         "status": "sent",
                         "status_code": 200,
                         "apns_id": apns_id,
-                        "device_token": clean_token
+                        "device_token": clean_token,
+                        "environment": gateway_env,
                     }
                 else:
                     err_body = response.text
@@ -193,12 +199,14 @@ class APNsPushService:
                         "status": "failed",
                         "status_code": response.status_code,
                         "reason": err_body,
-                        "device_token": clean_token
+                        "device_token": clean_token,
+                        "environment": gateway_env,
                     }
         except Exception as e:
             logger.error(f"[APNs] Network error during push delivery: {e}")
             return {
                 "status": "error",
                 "reason": str(e),
-                "device_token": clean_token
+                "device_token": clean_token,
+                "environment": gateway_env,
             }

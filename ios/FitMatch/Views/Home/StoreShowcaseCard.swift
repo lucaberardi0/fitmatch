@@ -65,72 +65,63 @@ struct StoreShowcaseCard: View {
                         NavigationLink(destination: ShopLazyView(ProductDetailView(product: matched))) {
                             VStack(alignment: .leading, spacing: 6) {
                                 // Product Image Box
-                                ZStack(alignment: .topTrailing) {
+                                ZStack(alignment: .topLeading) {
                                     ZStack {
                                         Color.shopSurface
 
                                         if let imgUrl = item.image_url, let url = URL(string: imgUrl), !imgUrl.isEmpty {
-                                            ShopCachedAsyncImage(url: url) { phase in
+                                            ShopCachedAsyncImage(url: url, maxPixelSize: 320) { phase in
                                                 if let img = phase.image {
                                                     img
                                                         .resizable()
                                                         .scaledToFit()
-                                                        .padding(6)
-                                                        .transition(.opacity)
+                                                        .padding(8)
                                                 } else if phase.error != nil {
-                                                    Image(systemName: "tag.fill")
-                                                        .font(.system(size: 24))
-                                                        .foregroundColor(.shopTextMuted.opacity(0.35))
+                                                    Image(systemName: "bag")
+                                                        .font(.system(size: 20, weight: .light))
+                                                        .foregroundColor(.shopTextMuted.opacity(0.32))
                                                 } else {
-                                                    ShopSkeletonBlock(cornerRadius: 12)
+                                                    ShopSkeletonBlock(cornerRadius: 14)
                                                 }
                                             }
                                         } else {
-                                            Image(systemName: "tag.fill")
-                                                .font(.system(size: 24))
-                                                .foregroundColor(.shopTextMuted.opacity(0.35))
+                                            Image(systemName: "bag")
+                                                .font(.system(size: 20, weight: .light))
+                                                .foregroundColor(.shopTextMuted.opacity(0.32))
                                         }
                                     }
-                                    .frame(width: 110, height: 105)
-                                    .cornerRadius(12)
+                                    .frame(width: 112, height: 108)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(Color.black.opacity(0.04), lineWidth: 1)
+                                    )
 
                                     if let badge = item.discountBadge {
-                                        Text(badge)
-                                            .font(.system(size: 9, weight: .black, design: .rounded))
-                                            .foregroundColor(.white)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 2.5)
-                                            .background(Color.shopPurple)
-                                            .cornerRadius(5)
-                                            .padding(5)
+                                        ShopProductCardBadgeView(badge: .discount(badge))
+                                            .padding(6)
                                     }
                                 }
 
                                 // Info
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.canonical_name)
-                                        .font(.system(size: 11.5, weight: .semibold))
+                                VStack(alignment: .leading, spacing: 2.5) {
+                                    Text(item.cleanDisplayTitle)
+                                        .font(.system(size: 12, weight: .semibold))
                                         .foregroundColor(.shopDark)
                                         .lineLimit(1)
-                                        .frame(width: 110, alignment: .leading)
+                                        .frame(width: 112, alignment: .leading)
 
-                                    HStack(spacing: 4) {
-                                        Text(item.formattedPrice)
-                                            .font(.system(size: 13, weight: .heavy, design: .rounded))
+                                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                        Text(ShopPriceFormat.format(item.current_price))
+                                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
                                             .foregroundColor(.shopDark)
 
-                                        if let orig = item.formattedOriginalPrice {
-                                            Text(orig)
-                                                .font(.system(size: 10))
+                                        if let orig = item.original_price, orig > item.current_price + 0.5 {
+                                            Text(ShopPriceFormat.formatCompact(orig))
+                                                .font(.system(size: 10.5))
                                                 .strikethrough()
                                                 .foregroundColor(.shopTextMuted)
                                         }
-                                    }
-
-                                    if let shp = item.shipping_label {
-                                        Text(shp)
-                                            .font(.system(size: 9, weight: .medium))
-                                            .foregroundColor(item.is_free_shipping == true ? .shopGreen : .shopTextMuted)
                                     }
                                 }
                             }

@@ -160,6 +160,28 @@ public final class ImageCacheManager {
         return nil
     }
 
+    public func cachedPreviewImage(for url: URL?, maxPixelSize: CGFloat = 800) -> (image: UIImage, isExactOrHigher: Bool)? {
+        guard let url = url else { return nil }
+        if let exact = cachedImage(for: url, maxPixelSize: maxPixelSize) {
+            return (exact, true)
+        }
+        let baseKey = cacheKey(for: url)
+        let bucket = sizeBucket(for: maxPixelSize)
+        if bucket == "lg" {
+            if let md = memoryCache.object(forKey: "\(baseKey)_md" as NSString) {
+                return (md, false)
+            }
+            if let sm = memoryCache.object(forKey: "\(baseKey)_sm" as NSString) {
+                return (sm, false)
+            }
+        } else if bucket == "md" {
+            if let sm = memoryCache.object(forKey: "\(baseKey)_sm" as NSString) {
+                return (sm, false)
+            }
+        }
+        return nil
+    }
+
     // MARK: - Asynchronous Load (Memory -> Disk -> Network with Background Decompression)
 
     public func loadImage(for url: URL?, maxPixelSize: CGFloat = 800) async -> UIImage? {
@@ -380,6 +402,7 @@ public struct ShopCachedAsyncImage<Content: View>: View {
 
     @State private var phase: AsyncImagePhase
     @State private var loadedURL: URL?
+    @State private var needsHighResUpgrade: Bool
 
     public init(
         url: URL?,
@@ -390,13 +413,15 @@ public struct ShopCachedAsyncImage<Content: View>: View {
         self.maxPixelSize = maxPixelSize
         self.content = content
 
-        // Instant synchronous hit check
-        if let cached = ImageCacheManager.shared.cachedImage(for: url, maxPixelSize: maxPixelSize) {
-            _phase = State(initialValue: .success(Image(uiImage: cached)))
+        // Instant synchronous hit check (including lower-res L1 preview to prevent skeleton flash)
+        if let hit = ImageCacheManager.shared.cachedPreviewImage(for: url, maxPixelSize: maxPixelSize) {
+            _phase = State(initialValue: .success(Image(uiImage: hit.image)))
             _loadedURL = State(initialValue: url)
+            _needsHighResUpgrade = State(initialValue: !hit.isExactOrHigher)
         } else {
             _phase = State(initialValue: .empty)
             _loadedURL = State(initialValue: nil)
+            _needsHighResUpgrade = State(initialValue: false)
         }
     }
 
@@ -406,32 +431,58 @@ public struct ShopCachedAsyncImage<Content: View>: View {
                 guard let url = url else {
                     phase = .empty
                     loadedURL = nil
+                    needsHighResUpgrade = false
                     return
                 }
-                if loadedURL == url, case .success = phase { return }
+                if loadedURL == url, case .success = phase, !needsHighResUpgrade { return }
 
                 // Instant 0ms L1 check on URL updates (e.g. reused views or variant switches)
                 if let cached = ImageCacheManager.shared.cachedImage(for: url, maxPixelSize: maxPixelSize) {
                     self.phase = .success(Image(uiImage: cached))
                     self.loadedURL = url
+                    self.needsHighResUpgrade = false
                     return
                 }
 
                 if loadedURL != url {
-                    self.phase = .empty
+                    if let previewHit = ImageCacheManager.shared.cachedPreviewImage(for: url, maxPixelSize: maxPixelSize) {
+                        self.phase = .success(Image(uiImage: previewHit.image))
+                        self.loadedURL = url
+                        self.needsHighResUpgrade = !previewHit.isExactOrHigher
+                    } else {
+                        self.phase = .empty
+                        self.needsHighResUpgrade = false
+                    }
                 }
+
+                let wasShowingPreview: Bool = {
+                    if loadedURL == url, case .success = phase { return true }
+                    return false
+                }()
 
                 if let img = await ImageCacheManager.shared.loadImage(for: url, maxPixelSize: maxPixelSize) {
                     guard !Task.isCancelled else { return }
-                    withAnimation(ShopMotion.imageFade) {
+                    if wasShowingPreview {
                         self.phase = .success(Image(uiImage: img))
                         self.loadedURL = url
+                        self.needsHighResUpgrade = false
+                    } else {
+                        withAnimation(ShopMotion.imageFade) {
+                            self.phase = .success(Image(uiImage: img))
+                            self.loadedURL = url
+                            self.needsHighResUpgrade = false
+                        }
                     }
                 } else {
                     guard !Task.isCancelled else { return }
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        self.phase = .failure(URLError(.cannotDecodeContentData))
-                        self.loadedURL = url
+                    if !wasShowingPreview {
+                        withAnimation(.easeOut(duration: 0.16)) {
+                            self.phase = .failure(URLError(.cannotDecodeContentData))
+                            self.loadedURL = url
+                            self.needsHighResUpgrade = false
+                        }
+                    } else {
+                        self.needsHighResUpgrade = false
                     }
                 }
             }

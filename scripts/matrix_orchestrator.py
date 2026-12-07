@@ -186,7 +186,7 @@ def cmd_post_process(args: argparse.Namespace, db: Optional[Database] = None) ->
 
             logger.info("[PostProcess] Running PriceDropWatcher...")
             watcher = PriceDropWatcher()
-            watcher_stats = asyncio.run(watcher.run_check())
+            watcher_stats = asyncio.run(watcher.run_check(respect_quiet_hours=True))
         except Exception as exc:
             logger.warning(f"[PostProcess] PriceDropWatcher warning: {exc}")
             watcher_stats = {"status": "error", "error": str(exc)}
@@ -333,7 +333,7 @@ def cmd_price_refresh(args: argparse.Namespace, db: Optional[Database] = None) -
                 from fitmatch.price_drop_watcher import PriceDropWatcher
 
                 watcher = PriceDropWatcher()
-                watcher_stats = asyncio.run(watcher.run_check())
+                watcher_stats = asyncio.run(watcher.run_check(respect_quiet_hours=True))
             except Exception as w_err:
                 logger.warning(f"[PriceRefresh] PriceDropWatcher warning: {w_err}")
                 watcher_stats = {"status": "error", "error": str(w_err)}

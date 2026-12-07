@@ -16,9 +16,7 @@ final class TabBarVisibilityManager: ObservableObject {
         }
         let shouldHide = !activeReasons.isEmpty
         if isHidden != shouldHide {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                isHidden = shouldHide
-            }
+            isHidden = shouldHide
         }
     }
 
@@ -32,9 +30,7 @@ final class TabBarVisibilityManager: ObservableObject {
 
     func reset() {
         activeReasons.removeAll()
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-            isHidden = false
-        }
+        isHidden = false
     }
 }
 
@@ -84,6 +80,7 @@ final class TabCoordinator: ObservableObject {
     }
 
     func openVisualSearch(fromSource: String = "home") {
+        pendingFocusSearch = false
         pendingOpenVisualSearch = true
         selectTab(1, focusSearch: false, fromSource: fromSource)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
@@ -121,7 +118,6 @@ final class TabCoordinator: ObservableObject {
 
 struct MainTabView: View {
     @ObservedObject private var coordinator = TabCoordinator.shared
-    @ObservedObject private var tabVisibility = TabBarVisibilityManager.shared
     @ObservedObject private var notifManager = NotificationManager.shared
     @ObservedObject private var prefsManager = UserPreferencesManager.shared
 
@@ -191,13 +187,8 @@ struct MainTabView: View {
             }
 
             // Floating Island Dock (Hidden when entering Detail pages or when typing in search)
-            if !tabVisibility.isHidden {
-                ShopFloatingIslandDock(selectedTab: $coordinator.selectedTab)
-                    .padding(.bottom, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            ShopFloatingDockOverlay(selectedTab: $coordinator.selectedTab)
         }
-        .animation(.spring(response: 0.30, dampingFraction: 0.86), value: tabVisibility.isHidden)
         .sheet(item: $notifManager.deepLinkProduct) { prod in
             ProductDetailView(product: prod)
                 .shopSheetStyle()
@@ -209,6 +200,22 @@ struct MainTabView: View {
             .shopSheetStyle()
         }
         .ignoresSafeArea(.keyboard)
+    }
+}
+
+private struct ShopFloatingDockOverlay: View {
+    @Binding var selectedTab: Int
+    @ObservedObject private var tabVisibility = TabBarVisibilityManager.shared
+
+    var body: some View {
+        Group {
+            if !tabVisibility.isHidden {
+                ShopFloatingIslandDock(selectedTab: $selectedTab)
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: tabVisibility.isHidden)
     }
 }
 

@@ -1211,26 +1211,6 @@ def _execute_smart_search(
         ).strip()
         intent.explanation = intent.conversational_summary
 
-    # Live Multi-Store Federated Search:
-    # If indexed catalog returns 0 products for this smart query, launch background multi-store scrapers
-    # and return fast recommendations without freezing the HTTP response!
-    if not products:
-        brand_names = {"nike", "adidas", "puma", "asics", "brooks", "saucony", "hoka", "mizuno", "on", "new balance", "salomon", "garmin"}
-        candidate_kws = [k for k in (intent.target_keywords or []) if k.strip().lower() not in brand_names]
-        queries_to_crawl = candidate_kws[:2] if len(candidate_kws) >= 2 else ([candidate_kws[0]] if candidate_kws else [q])
-        logger.info(f"[search_smart] 0 local products for '{q}'. Triggering asynchronous background crawler for {queries_to_crawl}")
-
-        import threading
-        def _bg_crawl_worker():
-            for kw in queries_to_crawl:
-                eff_kw = f"{intent.brand} {kw}" if intent.brand and intent.brand.lower() not in kw.lower() else kw
-                try:
-                    service.search_and_compare(query=eff_kw, size=eff_size, limit_per_store=4, use_cache=True)
-                except Exception as e:
-                    logger.warning(f"[search_smart] Background crawler warning for '{eff_kw}': {e}")
-
-        threading.Thread(target=_bg_crawl_worker, daemon=True).start()
-
     # Helper to check if a section title/subtitle is locked to a specific brand
     SECTION_BRAND_NAMES = [
         "adidas", "nike", "puma", "asics", "hoka", "saucony", "brooks",
@@ -2524,12 +2504,16 @@ async def send_test_push(payload: dict):
     if not token:
         raise HTTPException(status_code=400, detail="device_token obbligatorio.")
     title = payload.get("title", "🔥 Test Push FitMatch")
+    subtitle = payload.get("subtitle")
     body = payload.get("body", "Le notifiche push in tempo reale sono configurate correttamente!")
+    environment = payload.get("environment")
     res = await push_service.send_push(
         device_token=token,
         title=title,
+        subtitle=subtitle,
         body=body,
-        custom_data={"type": "test"}
+        custom_data={"type": "test"},
+        environment=environment,
     )
     return {"status": "ok", "push_result": res}
 

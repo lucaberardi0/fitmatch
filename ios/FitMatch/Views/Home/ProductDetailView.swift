@@ -119,6 +119,283 @@ private struct TitlePassedKey: PreferenceKey {
     }
 }
 
+// MARK: - Precomputed Derived State for Zero-Lag Rendering
+
+private struct ProductDetailVariantOption: Identifiable {
+    let id: String
+    let label: String?
+    let previewImage: String?
+    let bestOfferIndex: Int
+    let minPrice: Double
+    let offerIndices: [Int]
+}
+
+private struct ProductDetailDerivedState {
+    let cleanTitle: String
+    let displayedImages: [String]
+    let currentOffer: Offer?
+    let distinctStoreCount: Int
+    let allSizes: [String]
+    let availableVariantOptions: [ProductDetailVariantOption]
+    let hasMultipleDistinctOfferImages: Bool
+    let sortedOffers: [(index: Int, offer: Offer, hasSize: Bool)]
+    let bestMarketOffer: Offer?
+    let hasVerifiedPriceHistoryChart: Bool
+    let wishlistProductSnapshot: MatchedProduct
+
+    static func build(
+        product: MatchedProduct,
+        selectedOfferIndex: Int,
+        selectedSize: String?,
+        priceHistory: PriceHistoryResponse?
+    ) -> ProductDetailDerivedState {
+        let cleanTitle = product.cleanTitle
+
+        let currentOffer: Offer? = {
+            if product.offers.indices.contains(selectedOfferIndex) {
+                return product.offers[selectedOfferIndex]
+            }
+            if let sz = selectedSize, let bestForSize = product.bestOffer(for: sz) {
+                return bestForSize
+            }
+            return product.bestOffer
+        }()
+
+        let displayedImages: [String] = {
+            if let offer = currentOffer {
+                let offerImgs = offer.allImages
+                if !offerImgs.isEmpty {
+                    return offerImgs
+                }
+            }
+            if let primary = product.image_url?.trimmingCharacters(in: .whitespacesAndNewlines), !primary.isEmpty {
+                return [primary]
+            }
+            return product.allImages
+        }()
+
+        let wishlistProductSnapshot: MatchedProduct = {
+            guard let active = currentOffer else { return product }
+            let activeImg = active.allImages.first ?? product.image_url
+            var reorderedOffers = product.offers
+            if let idx = reorderedOffers.firstIndex(where: { $0.id == active.id }), idx != 0 {
+                let chosen = reorderedOffers.remove(at: idx)
+                reorderedOffers.insert(chosen, at: 0)
+            }
+            return MatchedProduct(
+                id_val: product.id_val,
+                canonical_name: product.canonical_name,
+                brand: product.brand,
+                category: product.category,
+                image_url: activeImg,
+                gallery_images: active.allImages.isEmpty ? product.gallery_images : active.allImages,
+                gender: product.gender,
+                offers: reorderedOffers,
+                best_price: active.price,
+                highest_price: product.highest_price,
+                cross_store_savings: product.cross_store_savings
+            )
+        }()
+
+        let distinctStoreCount = max(1, Set(product.offers.map { $0.store_id.lowercased() }).count)
+
+        let allSizes: [String] = {
+            if !product.allAvailableSizes.isEmpty {
+                return product.allAvailableSizes
+            }
+            if let offerSizes = currentOffer?.available_sizes, !offerSizes.isEmpty {
+                return currentOffer?.normalizedSizes() ?? offerSizes
+            }
+            return []
+        }()
+
+        let distinctOfferImages = Set(
+            product.offers.compactMap { $0.image_url?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        let hasMultipleDistinctOfferImages = distinctOfferImages.count > 1
+
+        let availableVariantOptions: [ProductDetailVariantOption] = {
+            let hasAnyTextVariant = product.offers.contains {
+                ($0.displayVariant?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            }
+            guard hasAnyTextVariant || hasMultipleDistinctOfferImages else { return [] }
+
+            var order: [String] = []
+            var grouped: [String: (label: String?, previewImage: String?, indices: [Int])] = [:]
+
+            for (idx, off) in product.offers.enumerated() {
+                let textVar = off.displayVariant?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let imgKey = off.image_url?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                let groupKey: String
+                let label: String?
+                if let v = textVar, !v.isEmpty {
+                    groupKey = "v:\(v.lowercased())"
+                    label = v
+                } else if hasMultipleDistinctOfferImages, let img = imgKey, !img.isEmpty {
+                    groupKey = "img:\(img)"
+                    label = nil
+                } else {
+                    continue
+                }
+
+                if grouped[groupKey] == nil {
+                    order.append(groupKey)
+                    grouped[groupKey] = (label: label, previewImage: imgKey, indices: [idx])
+                } else {
+                    grouped[groupKey]?.indices.append(idx)
+                    if grouped[groupKey]?.previewImage == nil, let img = imgKey, !img.isEmpty {
+                        grouped[groupKey]?.previewImage = img
+                    }
+                }
+            }
+
+            let options: [ProductDetailVariantOption] = order.compactMap { key in
+                guard let entry = grouped[key] else { return nil }
+                let bestIdx: Int = {
+                    if let sz = selectedSize {
+                        let matchingSize = entry.indices.filter { product.offers[$0].hasSize(sz) }
+                        if let cheapestWithSize = matchingSize.min(by: { product.offers[$0].calculatedTotalPrice < product.offers[$1].calculatedTotalPrice }) {
+                            return cheapestWithSize
+                        }
+                    }
+                    return entry.indices.min(by: { product.offers[$0].calculatedTotalPrice < product.offers[$1].calculatedTotalPrice }) ?? entry.indices[0]
+                }()
+                let previewImg = product.offers[bestIdx].image_url
+                    ?? entry.previewImage
+                    ?? entry.indices.compactMap({ product.offers[$0].image_url }).first
+                let minP = entry.indices.map { product.offers[$0].price }.min() ?? product.offers[bestIdx].price
+                return ProductDetailVariantOption(
+                    id: key,
+                    label: entry.label,
+                    previewImage: previewImg,
+                    bestOfferIndex: bestIdx,
+                    minPrice: minP,
+                    offerIndices: entry.indices
+                )
+            }
+
+            if options.count == 1 && options[0].label == nil {
+                return []
+            }
+            return options
+        }()
+
+        let sortedOffers: [(index: Int, offer: Offer, hasSize: Bool)] = {
+            var list: [(index: Int, offer: Offer, hasSize: Bool)] = []
+            list.reserveCapacity(product.offers.count)
+            for (idx, off) in product.offers.enumerated() {
+                let has = off.hasSize(selectedSize)
+                list.append((index: idx, offer: off, hasSize: has))
+            }
+            if selectedSize != nil {
+                return list.sorted {
+                    let s0 = $0.offer.sizeMatchStatus(selectedSize)
+                    let s1 = $1.offer.sizeMatchStatus(selectedSize)
+                    if s0 != s1 {
+                        return s0 > s1
+                    }
+                    if abs($0.offer.calculatedTotalPrice - $1.offer.calculatedTotalPrice) > 0.01 {
+                        return $0.offer.calculatedTotalPrice < $1.offer.calculatedTotalPrice
+                    }
+                    return $0.offer.price < $1.offer.price
+                }
+            }
+            return list.sorted {
+                if abs($0.offer.calculatedTotalPrice - $1.offer.calculatedTotalPrice) > 0.01 {
+                    return $0.offer.calculatedTotalPrice < $1.offer.calculatedTotalPrice
+                }
+                return $0.offer.price < $1.offer.price
+            }
+        }()
+
+        let bestMarketOffer: Offer? = {
+            if selectedSize != nil {
+                if let firstWithSize = sortedOffers.first(where: { $0.hasSize })?.offer {
+                    return firstWithSize
+                }
+            }
+            return sortedOffers.first?.offer
+        }()
+
+        let hasVerifiedPriceHistoryChart: Bool = {
+            guard let h = priceHistory else { return false }
+            var days = Set<String>()
+            for pt in h.history_points {
+                days.insert(FastDateFormatters.utcDayKey(for: pt.parsedDate))
+                if days.count >= 2 { return true }
+            }
+            return false
+        }()
+
+        return ProductDetailDerivedState(
+            cleanTitle: cleanTitle,
+            displayedImages: displayedImages,
+            currentOffer: currentOffer,
+            distinctStoreCount: distinctStoreCount,
+            allSizes: allSizes,
+            availableVariantOptions: availableVariantOptions,
+            hasMultipleDistinctOfferImages: hasMultipleDistinctOfferImages,
+            sortedOffers: sortedOffers,
+            bestMarketOffer: bestMarketOffer,
+            hasVerifiedPriceHistoryChart: hasVerifiedPriceHistoryChart,
+            wishlistProductSnapshot: wishlistProductSnapshot
+        )
+    }
+}
+
+// MARK: - Isolated Menu Leaf (prevents WishlistManager updates from re-rendering ProductDetailView)
+
+private struct ProductDetailMoreMenu: View {
+    let storeName: String
+    let canonicalName: String
+    let onVisitStore: () -> Void
+    let onPriceAlert: () -> Void
+    let onMoveToCollection: () -> Void
+    let onShare: () -> Void
+    let onReturnPolicy: () -> Void
+    let onShippingInfo: () -> Void
+
+    @ObservedObject private var wishlist = WishlistManager.shared
+
+    var body: some View {
+        Menu {
+            Button(action: onVisitStore) {
+                Label("Visita \(storeName)", systemImage: "arrow.up.right.square")
+            }
+
+            Button(action: onPriceAlert) {
+                Label("Avvisami quando il prezzo scende", systemImage: "bell.badge")
+            }
+
+            if wishlist.getItem(canonicalName) != nil {
+                Button(action: onMoveToCollection) {
+                    Label("Organizza in collezione", systemImage: "folder")
+                }
+            }
+
+            Button(action: onShare) {
+                Label("Condividi prodotto", systemImage: "square.and.arrow.up")
+            }
+
+            Button(action: onReturnPolicy) {
+                Label("Politica di reso", systemImage: "arrow.uturn.backward")
+            }
+
+            Button(action: onShippingInfo) {
+                Label("Informativa spedizioni", systemImage: "box.truck")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundColor(.shopDark)
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+    }
+}
+
 // MARK: - Main Product Detail View
 
 struct ProductDetailView: View {
@@ -132,8 +409,6 @@ struct ProductDetailView: View {
     @State private var selectedOfferIndex: Int = 0
     @State private var isHydratingOffers: Bool = false
     @State private var hasHydratedOffers: Bool = false
-    @State private var isLiveRefreshingPrices: Bool = false
-    @State private var hasLiveRefreshed: Bool = false
     @State private var selectedSize: String? = nil
     @State private var selectedVariant: String? = nil
     @State private var selectedImageIndex: Int = 0
@@ -165,11 +440,14 @@ struct ProductDetailView: View {
     @State private var relatedProducts: [MatchedProduct] = []
     @State private var isLoadingRelated: Bool = false
 
+    // Precomputed Derived View State
+    @State private var derived: ProductDetailDerivedState
+    @State private var tabBarVisibilityToken: String = "product_detail_\(UUID().uuidString)"
+
     // In-App Toast
     @State private var showCartToast: Bool = false
     @State private var cartToastMessage: String = ""
 
-    @ObservedObject private var wishlist = WishlistManager.shared
     @Environment(\.dismiss) private var dismiss
 
     init(product: MatchedProduct, initialSize: String? = nil, openedFromSearch: Bool = false) {
@@ -187,8 +465,9 @@ struct ProductDetailView: View {
         self.userPreferredSize = normPref.isEmpty ? nil : normPref
 
         var initialIdx = 0
+        let resolvedInitialSize: String?
         if let explicit = initialSize, !explicit.isEmpty {
-            self._selectedSize = State(initialValue: explicit)
+            resolvedInitialSize = explicit
             if firstOffer?.hasSize(explicit) != true,
                let bestForExplicit = product.bestOffer(for: explicit),
                bestForExplicit.hasSize(explicit),
@@ -198,84 +477,36 @@ struct ProductDetailView: View {
         } else if !normPref.isEmpty, firstOffer?.hasSize(normPref) == true {
             // Only auto-select preferred size if the tapped/initial offer itself has it,
             // so opening a card never hijacks the user to a different store or colorway.
-            self._selectedSize = State(initialValue: normPref)
+            resolvedInitialSize = normPref
         } else {
-            self._selectedSize = State(initialValue: nil)
+            resolvedInitialSize = nil
         }
+        self._selectedSize = State(initialValue: resolvedInitialSize)
         self._selectedOfferIndex = State(initialValue: initialIdx)
+        self._derived = State(initialValue: ProductDetailDerivedState.build(
+            product: product,
+            selectedOfferIndex: initialIdx,
+            selectedSize: resolvedInitialSize,
+            priceHistory: nil
+        ))
     }
 
-    // MARK: - Computed Properties
-
-    /// Always bind the hero gallery strictly to `currentOffer` so the displayed photo
-    /// always matches the exact product/colorway opened by the outbound store link.
-    private var displayedImages: [String] {
-        if let offer = currentOffer {
-            let offerImgs = offer.allImages
-            if !offerImgs.isEmpty {
-                return offerImgs
-            }
-        }
-        if let primary = product.image_url?.trimmingCharacters(in: .whitespacesAndNewlines), !primary.isEmpty {
-            return [primary]
-        }
-        return product.allImages
-    }
-
-    var currentOffer: Offer? {
-        if product.offers.indices.contains(selectedOfferIndex) {
-            return product.offers[selectedOfferIndex]
-        }
-        if let sz = selectedSize, let bestForSize = product.bestOffer(for: sz) {
-            return bestForSize
-        }
-        return product.bestOffer
-    }
-
-    private var wishlistProductSnapshot: MatchedProduct {
-        guard let active = currentOffer else { return product }
-        let activeImg = active.allImages.first ?? product.image_url
-        var reorderedOffers = product.offers
-        if let idx = reorderedOffers.firstIndex(where: { $0.id == active.id }), idx != 0 {
-            let chosen = reorderedOffers.remove(at: idx)
-            reorderedOffers.insert(chosen, at: 0)
-        }
-        return MatchedProduct(
-            id_val: product.id_val,
-            canonical_name: product.canonical_name,
-            brand: product.brand,
-            category: product.category,
-            image_url: activeImg,
-            gallery_images: active.allImages.isEmpty ? product.gallery_images : active.allImages,
-            gender: product.gender,
-            offers: reorderedOffers,
-            best_price: active.price,
-            highest_price: product.highest_price,
-            cross_store_savings: product.cross_store_savings
+    private func refreshDerivedState() {
+        derived = ProductDetailDerivedState.build(
+            product: product,
+            selectedOfferIndex: selectedOfferIndex,
+            selectedSize: selectedSize,
+            priceHistory: priceHistory
         )
     }
 
-    private var wishlistItem: WishlistItem? {
-        wishlist.getItem(product.canonical_name)
-    }
+    // MARK: - Cached Derived Accessors
 
-    private var isWishlisted: Bool {
-        wishlist.isFavorite(product.canonical_name)
-    }
-
-    private var distinctStoreCount: Int {
-        max(1, Set(product.offers.map { $0.store_id.lowercased() }).count)
-    }
-
-    private var allSizes: [String] {
-        if !product.allAvailableSizes.isEmpty {
-            return product.allAvailableSizes
-        }
-        if let offerSizes = currentOffer?.available_sizes, !offerSizes.isEmpty {
-            return currentOffer?.normalizedSizes() ?? offerSizes
-        }
-        return []
-    }
+    private var displayedImages: [String] { derived.displayedImages }
+    var currentOffer: Offer? { derived.currentOffer }
+    private var wishlistProductSnapshot: MatchedProduct { derived.wishlistProductSnapshot }
+    private var distinctStoreCount: Int { derived.distinctStoreCount }
+    private var allSizes: [String] { derived.allSizes }
 
     private var visibleSizes: [String] {
         if isExpandedSizes || allSizes.count <= 6 {
@@ -292,135 +523,10 @@ struct ProductDetailView: View {
         return slice
     }
 
-    private struct VariantOption: Identifiable {
-        let id: String
-        let label: String?
-        let previewImage: String?
-        let bestOfferIndex: Int
-        let minPrice: Double
-        let offerIndices: [Int]
-    }
-
-    /// Builds variant swatches from either parsed colorway names (`displayVariant`) or distinct offer images
-    /// so multi-colorway products always expose a visual switcher even when store titles omit color suffixes.
-    private var availableVariantOptions: [VariantOption] {
-        var order: [String] = []
-        var grouped: [String: (label: String?, previewImage: String?, indices: [Int])] = [:]
-
-        let hasAnyTextVariant = product.offers.contains {
-            ($0.displayVariant?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-        }
-        let distinctImageCount = Set(
-            product.offers.compactMap { $0.image_url?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-        ).count
-
-        // Need either named variants or >=2 distinct colorway photos
-        guard hasAnyTextVariant || distinctImageCount > 1 else { return [] }
-
-        for (idx, off) in product.offers.enumerated() {
-            let textVar = off.displayVariant?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let imgKey = off.image_url?.trimmingCharacters(in: .whitespacesAndNewlines)
-
-            let groupKey: String
-            let label: String?
-            if let v = textVar, !v.isEmpty {
-                groupKey = "v:\(v.lowercased())"
-                label = v
-            } else if distinctImageCount > 1, let img = imgKey, !img.isEmpty {
-                groupKey = "img:\(img)"
-                label = nil
-            } else {
-                continue
-            }
-
-            if grouped[groupKey] == nil {
-                order.append(groupKey)
-                grouped[groupKey] = (label: label, previewImage: imgKey, indices: [idx])
-            } else {
-                grouped[groupKey]?.indices.append(idx)
-                if grouped[groupKey]?.previewImage == nil, let img = imgKey, !img.isEmpty {
-                    grouped[groupKey]?.previewImage = img
-                }
-            }
-        }
-
-        let options: [VariantOption] = order.compactMap { key in
-            guard let entry = grouped[key] else { return nil }
-            let bestIdx: Int = {
-                if let sz = selectedSize {
-                    let matchingSize = entry.indices.filter { product.offers[$0].hasSize(sz) }
-                    if let cheapestWithSize = matchingSize.min(by: { product.offers[$0].calculatedTotalPrice < product.offers[$1].calculatedTotalPrice }) {
-                        return cheapestWithSize
-                    }
-                }
-                return entry.indices.min(by: { product.offers[$0].calculatedTotalPrice < product.offers[$1].calculatedTotalPrice }) ?? entry.indices[0]
-            }()
-            let previewImg = product.offers[bestIdx].image_url
-                ?? entry.previewImage
-                ?? entry.indices.compactMap({ product.offers[$0].image_url }).first
-            let minP = entry.indices.map { product.offers[$0].price }.min() ?? product.offers[bestIdx].price
-            return VariantOption(
-                id: key,
-                label: entry.label,
-                previewImage: previewImg,
-                bestOfferIndex: bestIdx,
-                minPrice: minP,
-                offerIndices: entry.indices
-            )
-        }
-
-        // Only hide a single unlabeled image swatch; keep named color or >=2 visual swatches
-        if options.count == 1 && options[0].label == nil {
-            return []
-        }
-        return options
-    }
-
-    private var hasMultipleDistinctOfferImages: Bool {
-        let distinct = Set(
-            product.offers.compactMap { $0.image_url?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-        )
-        return distinct.count > 1
-    }
-
-    private var sortedOffers: [(index: Int, offer: Offer, hasSize: Bool)] {
-        var list: [(index: Int, offer: Offer, hasSize: Bool)] = []
-        for (idx, off) in product.offers.enumerated() {
-            let has = off.hasSize(selectedSize)
-            list.append((index: idx, offer: off, hasSize: has))
-        }
-        if selectedSize != nil {
-            return list.sorted {
-                let s0 = $0.offer.sizeMatchStatus(selectedSize)
-                let s1 = $1.offer.sizeMatchStatus(selectedSize)
-                if s0 != s1 {
-                    return s0 > s1
-                }
-                if abs($0.offer.calculatedTotalPrice - $1.offer.calculatedTotalPrice) > 0.01 {
-                    return $0.offer.calculatedTotalPrice < $1.offer.calculatedTotalPrice
-                }
-                return $0.offer.price < $1.offer.price
-            }
-        }
-        return list.sorted {
-            if abs($0.offer.calculatedTotalPrice - $1.offer.calculatedTotalPrice) > 0.01 {
-                return $0.offer.calculatedTotalPrice < $1.offer.calculatedTotalPrice
-            }
-            return $0.offer.price < $1.offer.price
-        }
-    }
-
-    /// True lowest total-price offer (honoring selected size when active) — never confused with `currentOffer`.
-    private var bestMarketOffer: Offer? {
-        if selectedSize != nil {
-            if let firstWithSize = sortedOffers.first(where: { $0.hasSize })?.offer {
-                return firstWithSize
-            }
-        }
-        return sortedOffers.first?.offer
-    }
+    private var availableVariantOptions: [ProductDetailVariantOption] { derived.availableVariantOptions }
+    private var hasMultipleDistinctOfferImages: Bool { derived.hasMultipleDistinctOfferImages }
+    private var sortedOffers: [(index: Int, offer: Offer, hasSize: Bool)] { derived.sortedOffers }
+    private var bestMarketOffer: Offer? { derived.bestMarketOffer }
 
     private var visibleSortedOffers: [(index: Int, offer: Offer, hasSize: Bool)] {
         let all = sortedOffers
@@ -437,17 +543,7 @@ struct ProductDetailView: View {
         return top
     }
 
-    private var hasVerifiedPriceHistoryChart: Bool {
-        guard let h = priceHistory else { return false }
-        var days = Set<String>()
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        df.timeZone = TimeZone(secondsFromGMT: 0)
-        for pt in h.history_points {
-            days.insert(df.string(from: pt.parsedDate))
-        }
-        return days.count >= 2
-    }
+    private var hasVerifiedPriceHistoryChart: Bool { derived.hasVerifiedPriceHistoryChart }
 
     private var shareAffiliateURL: URL {
         if let offer = currentOffer {
@@ -562,23 +658,25 @@ struct ProductDetailView: View {
                                 .background(Color.shopBorder)
                                 .padding(.horizontal, ShopLayout.screenPadding)
 
-                            // 9. Core Value First: Andamento Prezzi e Offerte Partner
-                            partnerOffersSection
-                                .id("partner_offers_section")
-                                .padding(.horizontal, ShopLayout.screenPadding)
+                            // 9. Core Value First: Andamento Prezzi e Offerte Partner (Lazy below-the-fold)
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                partnerOffersSection
+                                    .id("partner_offers_section")
+                                    .padding(.horizontal, ShopLayout.screenPadding)
 
-                            // 10. Accordion: Consegna e resi (collapsed by default, real store policies)
-                            deliveryAccordion
-                                .padding(.horizontal, ShopLayout.screenPadding)
+                                // 10. Accordion: Consegna e resi (collapsed by default, real store policies)
+                                deliveryAccordion
+                                    .padding(.horizontal, ShopLayout.screenPadding)
 
-                            // 11. Accordion: Dettagli prodotto (collapsed by default)
-                            descriptionAccordion
-                                .padding(.horizontal, ShopLayout.screenPadding)
+                                // 11. Accordion: Dettagli prodotto (collapsed by default)
+                                descriptionAccordion
+                                    .padding(.horizontal, ShopLayout.screenPadding)
 
-                            // 12. Section: Potrebbe piacerti anche (category + gender + price aligned)
-                            recommendationsSection
-                                .padding(.top, ShopLayout.sectionSpacing)
-                                .padding(.bottom, ShopLayout.bottomDetailClearance + 28)
+                                // 12. Section: Potrebbe piacerti anche (category + gender + price aligned)
+                                recommendationsSection
+                                    .padding(.top, ShopLayout.sectionSpacing)
+                                    .padding(.bottom, ShopLayout.bottomDetailClearance + 28)
+                            }
                         }
                     }
                     .coordinateSpace(name: "productDetailScroll")
@@ -645,7 +743,7 @@ struct ProductDetailView: View {
                 .shopSheetStyle()
         }
         .sheet(isPresented: $showingMoveToCollection) {
-            if let item = wishlistItem {
+            if let item = WishlistManager.shared.getItem(product.canonical_name) {
                 MoveToCollectionSheet(item: item)
                     .shopSheetStyle()
             }
@@ -654,7 +752,7 @@ struct ProductDetailView: View {
             let shareUrl = shareAffiliateURL
             let priceText = currentOffer?.formattedPrice ?? product.formattedBestPrice
             ShareSheet(items: [
-                "Guarda \(product.cleanTitle) su FitMatch a \(priceText):",
+                "Guarda \(derived.cleanTitle) su FitMatch a \(priceText):",
                 shareUrl
             ])
             .shopSheetStyle()
@@ -678,15 +776,15 @@ struct ProductDetailView: View {
             FullScreenProductGalleryView(
                 images: displayedImages,
                 selectedIndex: $selectedImageIndex,
-                productTitle: product.cleanTitle
+                productTitle: derived.cleanTitle
             )
             .presentationBackground(.clear)
         }
         .onAppear {
-            TabBarVisibilityManager.shared.hide(for: "product_detail")
+            TabBarVisibilityManager.shared.hide(for: tabBarVisibilityToken)
         }
         .onDisappear {
-            TabBarVisibilityManager.shared.show(for: "product_detail")
+            TabBarVisibilityManager.shared.show(for: tabBarVisibilityToken)
         }
         .onChange(of: currentOffer?.id) { _, _ in
             selectedImageIndex = 0
@@ -697,18 +795,65 @@ struct ProductDetailView: View {
             ImageCacheManager.shared.prefetch(urls: urls, maxPixelSize: 1200)
         }
         .task {
-            let galleryUrls = displayedImages.compactMap { URL(string: $0) }
-            ImageCacheManager.shared.prefetch(urls: galleryUrls, maxPixelSize: 1200)
-            async let historyTask: Void = loadPriceHistory()
-            async let recentTask: Void = {
-                try? await Task.sleep(for: .milliseconds(380))
+            let transitionDeadline = ContinuousClock.now + .milliseconds(380)
+            let needsHydration = shouldHydrateOffers()
+
+            // Kick off network fetches immediately (off MainActor) without mutating @State during push/zoom transition
+            async let hydratedTask: MatchedProduct? = needsHydration ? fetchHydratedProductOffMain() : nil
+            async let historyTask: PriceHistoryResponse? = fetchPriceHistoryOffMain()
+
+            // Only show spinners if loading continues past the transition window
+            let spinnerTask = Task {
+                try? await Task.sleep(until: transitionDeadline, clock: .continuous)
                 guard !Task.isCancelled else { return }
-                RecentActivityManager.shared.recordProductView(wishlistProductSnapshot)
+                await MainActor.run {
+                    if !self.hasHydratedOffers && needsHydration {
+                        self.isHydratingOffers = true
+                    }
+                    if self.priceHistory == nil {
+                        self.isLoadingPriceHistory = true
+                    }
+                }
+            }
+
+            let hydrated = await hydratedTask
+            await waitForTransitionSettle(until: transitionDeadline)
+            spinnerTask.cancel()
+
+            guard !Task.isCancelled else { return }
+            applyHydratedProductResult(hydrated)
+
+            // Defer off-screen gallery & partner thumbnail prefetching until after transition settles
+            let offscreenGallery = displayedImages.dropFirst().compactMap { URL(string: $0) }
+            if !offscreenGallery.isEmpty {
+                ImageCacheManager.shared.prefetch(urls: offscreenGallery, maxPixelSize: 1200)
+            }
+            let partnerThumbs = product.offers.prefix(15).compactMap { $0.image_url.flatMap(URL.init) }
+            if !partnerThumbs.isEmpty {
+                ImageCacheManager.shared.prefetch(urls: partnerThumbs, maxPixelSize: 400)
+            }
+
+            if let historyRes = await historyTask, !Task.isCancelled {
+                await MainActor.run {
+                    self.priceHistory = historyRes
+                    self.isLoadingPriceHistory = false
+                    self.refreshDerivedState()
+                }
+            } else if !Task.isCancelled {
+                await MainActor.run {
+                    self.isLoadingPriceHistory = false
+                }
+            }
+
+            async let recentTask: Void = {
+                try? await Task.sleep(for: .milliseconds(370))
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    RecentActivityManager.shared.recordProductView(self.derived.wishlistProductSnapshot)
+                }
             }()
-            await hydrateMultiStoreOffersIfNeeded()
-            async let liveRefreshTask: Void = liveRefreshStaleOffersIfNeeded()
             await loadRelatedProducts()
-            _ = await (historyTask, recentTask, liveRefreshTask)
+            _ = await recentTask
         }
     }
 
@@ -738,7 +883,7 @@ struct ProductDetailView: View {
             if showCompactHeaderTitle {
                 Button(action: onScrollToTop) {
                     VStack(spacing: 1) {
-                        Text(product.cleanTitle)
+                        Text(derived.cleanTitle)
                             .font(.system(size: 13.5, weight: .bold, design: .rounded))
                             .foregroundColor(.shopDark)
                             .lineLimit(1)
@@ -847,18 +992,7 @@ struct ProductDetailView: View {
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundColor(.secondary)
 
-                            if isLiveRefreshingPrices {
-                                Text("·")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(.secondary)
-                                ProgressView()
-                                    .scaleEffect(0.62)
-                                    .frame(width: 12, height: 12)
-                                Text("Verifica live…")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundColor(.shopPurple)
-                                    .lineLimit(1)
-                            } else if let freshness = currentOffer?.freshnessLabel {
+                            if let freshness = currentOffer?.freshnessLabel {
                                 Text("·")
                                     .font(.system(size: 11, weight: .bold))
                                     .foregroundColor(.secondary)
@@ -876,39 +1010,16 @@ struct ProductDetailView: View {
             Spacer()
 
             // More Options Menu Button (...)
-            Menu {
-                Button(action: { navigateToStore = true }) {
-                    Label("Visita \(storeName)", systemImage: "arrow.up.right.square")
-                }
-
-                Button(action: { showingAlertSheet = true }) {
-                    Label("Avvisami quando il prezzo scende", systemImage: "bell.badge")
-                }
-
-                if let item = wishlistItem {
-                    Button(action: { showingMoveToCollection = true }) {
-                        Label("Organizza in collezione", systemImage: "folder")
-                    }
-                }
-
-                Button(action: { showingShareSheet = true }) {
-                    Label("Condividi prodotto", systemImage: "square.and.arrow.up")
-                }
-
-                Button(action: { showingReturnPolicySheet = true }) {
-                    Label("Politica di reso", systemImage: "arrow.uturn.backward")
-                }
-
-                Button(action: { showingShippingInfoSheet = true }) {
-                    Label("Informativa spedizioni", systemImage: "box.truck")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(.shopDark)
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
-            }
+            ProductDetailMoreMenu(
+                storeName: storeName,
+                canonicalName: product.canonical_name,
+                onVisitStore: { navigateToStore = true },
+                onPriceAlert: { showingAlertSheet = true },
+                onMoveToCollection: { showingMoveToCollection = true },
+                onShare: { showingShareSheet = true },
+                onReturnPolicy: { showingReturnPolicySheet = true },
+                onShippingInfo: { showingShippingInfoSheet = true }
+            )
         }
     }
 
@@ -918,7 +1029,7 @@ struct ProductDetailView: View {
         ZStack(alignment: .bottom) {
             Color(red: 244/255, green: 244/255, blue: 246/255) // #F4F4F6 Shop Canvas
 
-            if displayedImages.count > 1 {
+            if !displayedImages.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 0) {
                         ForEach(Array(displayedImages.enumerated()), id: \.offset) { index, imgUrl in
@@ -934,7 +1045,6 @@ struct ProductDetailView: View {
                                                 .padding(.vertical, 20)
                                                 .padding(.horizontal, 16)
                                                 .scaleEffect(index == selectedImageIndex ? inlineZoomScale : 1.0, anchor: inlineZoomAnchor)
-                                                .transition(.opacity)
                                         } else {
                                             ShopSkeletonBlock(cornerRadius: 24, height: 290)
                                                 .frame(maxWidth: .infinity)
@@ -959,7 +1069,7 @@ struct ProductDetailView: View {
                 .frame(height: 330)
                 .scrollTargetBehavior(.paging)
                 .scrollPosition(id: $scrolledImageIndex)
-                .scrollDisabled(inlineZoomScale > 1.02)
+                .scrollDisabled(displayedImages.count <= 1 || inlineZoomScale > 1.02)
                 .id(currentOffer?.id ?? product.id)
                 .onChange(of: scrolledImageIndex) { _, newValue in
                     if let idx = newValue, idx != selectedImageIndex {
@@ -976,26 +1086,28 @@ struct ProductDetailView: View {
                     }
                 }
 
-                // Bottom Overlay: Modern Pill Indicator Dots + Fullscreen Expand Button
+                // Bottom Overlay: Modern Pill Indicator Dots (when > 1 image) + Fullscreen Expand Button
                 ZStack {
-                    HStack(spacing: 5) {
-                        ForEach(0..<min(displayedImages.count, 7), id: \.self) { idx in
-                            Capsule()
-                                .fill(selectedImageIndex == idx ? Color.shopDark : Color.black.opacity(0.18))
-                                .frame(width: selectedImageIndex == idx ? 16 : 6, height: 6)
-                                .animation(ShopMotion.pillSlide, value: selectedImageIndex)
+                    if displayedImages.count > 1 {
+                        HStack(spacing: 5) {
+                            ForEach(0..<min(displayedImages.count, 7), id: \.self) { idx in
+                                Capsule()
+                                    .fill(selectedImageIndex == idx ? Color.shopDark : Color.black.opacity(0.18))
+                                    .frame(width: selectedImageIndex == idx ? 16 : 6, height: 6)
+                                    .animation(ShopMotion.pillSlide, value: selectedImageIndex)
+                            }
+                            if displayedImages.count > 7 {
+                                Text("+\(displayedImages.count - 7)")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundColor(.secondary)
+                            }
                         }
-                        if displayedImages.count > 7 {
-                            Text("+\(displayedImages.count - 7)")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundColor(.secondary)
-                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.88))
+                        .clipShape(Capsule())
+                        .shadow(color: Color.black.opacity(0.04), radius: 3, x: 0, y: 1)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.white.opacity(0.88))
-                    .clipShape(Capsule())
-                    .shadow(color: Color.black.opacity(0.04), radius: 3, x: 0, y: 1)
 
                     HStack {
                         Spacer()
@@ -1018,41 +1130,6 @@ struct ProductDetailView: View {
                 .padding(.bottom, 12)
                 .opacity(inlineZoomScale > 1.04 ? 0 : 1)
                 .animation(.easeOut(duration: 0.16), value: inlineZoomScale > 1.04)
-            } else if let firstImg = displayedImages.first ?? product.image_url, let url = URL(string: firstImg) {
-                ShopCachedAsyncImage(url: url, maxPixelSize: 1200) { phase in
-                    if let image = phase.image {
-                        image
-                            .resizable()
-                            .scaledToFit()
-                            .frame(height: 290)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 20)
-                            .padding(.horizontal, 16)
-                            .scaleEffect(inlineZoomScale, anchor: inlineZoomAnchor)
-                            .transition(.opacity)
-                    } else {
-                        ShopSkeletonBlock(cornerRadius: 24, height: 290)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-                .frame(height: 330)
-                .overlay(alignment: .bottomTrailing) {
-                    Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        showingFullScreenGallery = true
-                    }) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .foregroundColor(.shopDark)
-                            .frame(width: 30, height: 30)
-                            .background(Color.white.opacity(0.9))
-                            .clipShape(Circle())
-                            .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1)
-                    }
-                    .buttonStyle(ShopCardPressStyle(scale: 0.90))
-                    .padding(12)
-                    .opacity(inlineZoomScale > 1.04 ? 0 : 1)
-                }
             } else {
                 Rectangle()
                     .fill(Color(red: 244/255, green: 244/255, blue: 246/255))
@@ -1107,11 +1184,11 @@ struct ProductDetailView: View {
             showingFullScreenGallery = true
         }
         .contextMenu {
-            let isSaved = wishlist.isFavorite(product.canonical_name)
+            let isSaved = WishlistManager.shared.isFavorite(product.canonical_name)
             Button(action: {
                 let gen = UIImpactFeedbackGenerator(style: .medium)
                 gen.impactOccurred()
-                wishlist.toggleFavorite(product: wishlistProductSnapshot, selectedSize: selectedSize)
+                WishlistManager.shared.toggleFavorite(product: wishlistProductSnapshot, selectedSize: selectedSize)
             }) {
                 Label(
                     isSaved ? "Rimuovi dai preferiti" : "Salva nei preferiti",
@@ -1132,7 +1209,7 @@ struct ProductDetailView: View {
     private var galleryThumbnailStrip: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                LazyHStack(spacing: 8) {
                     ForEach(Array(displayedImages.enumerated()), id: \.offset) { idx, imgUrl in
                         let isSelected = selectedImageIndex == idx
                         Button(action: {
@@ -1197,7 +1274,7 @@ struct ProductDetailView: View {
     private var titleAndActionRow: some View {
         HStack(alignment: .top, spacing: 12) {
             // Product Title
-            Text(product.cleanTitle)
+            Text(derived.cleanTitle)
                 .font(.system(size: 24, weight: .bold, design: .rounded))
                 .foregroundColor(.shopDark)
                 .lineSpacing(2)
@@ -1462,6 +1539,7 @@ struct ProductDetailView: View {
                     selectedOfferIndex = idx
                 }
             }
+            refreshDerivedState()
         }
     }
 
@@ -1500,7 +1578,7 @@ struct ProductDetailView: View {
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                LazyHStack(spacing: 10) {
                     ForEach(options) { opt in
                         let isSel = (activeOption?.id == opt.id)
                         Button(action: {
@@ -1508,6 +1586,7 @@ struct ProductDetailView: View {
                             withAnimation(ShopMotion.pillSlide) {
                                 selectedVariant = opt.label
                                 selectedOfferIndex = opt.bestOfferIndex
+                                refreshDerivedState()
                             }
                         }) {
                             if let label = opt.label {
@@ -1632,6 +1711,7 @@ struct ProductDetailView: View {
                         if let idx = product.offers.firstIndex(where: { $0.id == altOffer.id }) {
                             withAnimation(ShopMotion.pillSlide) {
                                 selectedOfferIndex = idx
+                                refreshDerivedState()
                             }
                         }
                     }) {
@@ -1760,6 +1840,7 @@ struct ProductDetailView: View {
                     if let idx = product.offers.firstIndex(where: { $0.id == altOffer.id }) {
                         withAnimation(ShopMotion.pillSlide) {
                             selectedOfferIndex = idx
+                            refreshDerivedState()
                         }
                     }
                 }) {
@@ -1778,7 +1859,7 @@ struct ProductDetailView: View {
         .padding(.horizontal, ShopLayout.screenPadding)
         .padding(.top, 10)
         .padding(.bottom, 12)
-        .background(.ultraThinMaterial)
+        .background(Color.white.opacity(0.97))
         .overlay(alignment: .top) {
             Divider().background(Color.shopBorder)
         }
@@ -1866,7 +1947,7 @@ struct ProductDetailView: View {
                             }
                         }
 
-                        if !current.title.isEmpty && current.title.lowercased() != product.cleanTitle.lowercased() {
+                        if !current.title.isEmpty && current.title.lowercased() != derived.cleanTitle.lowercased() {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Titolo catalogo fornitore:")
                                     .font(.system(size: 13.5, weight: .bold))
@@ -2380,6 +2461,7 @@ struct ProductDetailView: View {
                     .onTapGesture {
                         withAnimation(ShopMotion.pillSlide) {
                             selectedOfferIndex = index
+                            refreshDerivedState()
                         }
                         ShopHaptics.tick()
                     }
@@ -2478,241 +2560,105 @@ struct ProductDetailView: View {
 
     // MARK: - Data Fetching
 
-    private func hydrateMultiStoreOffersIfNeeded() async {
-        guard !hasHydratedOffers else { return }
-        // Hydrate sibling partner store offers whenever opened from a single-offer card (Deals / Home / StoreDetail / Wishlist)
+    private func waitForTransitionSettle(until deadline: ContinuousClock.Instant) async {
+        let now = ContinuousClock.now
+        if now < deadline {
+            try? await Task.sleep(until: deadline, clock: .continuous)
+        }
+    }
+
+    private func shouldHydrateOffers() -> Bool {
+        guard !hasHydratedOffers else { return false }
         let candidateProductId = product.offers.first?.product_id ?? product.id_val
         guard let pid = candidateProductId?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty else {
-            hasHydratedOffers = true
-            return
+            return false
         }
-        // Only skip when we already have multiple distinct stores, gallery, category, and freshness timestamps
         let currentDistinctStores = Set(product.offers.map { $0.store_id.lowercased() }).count
         let hasFreshness = product.offers.contains { ($0.last_checked_at ?? "").isEmpty == false }
-        if currentDistinctStores > 1 && !(product.gallery_images ?? []).isEmpty && product.category != nil && hasFreshness {
-            hasHydratedOffers = true
-            return
-        }
+        return !(currentDistinctStores > 1 && !(product.gallery_images ?? []).isEmpty && product.category != nil && hasFreshness)
+    }
 
-        await MainActor.run { isHydratingOffers = true }
-        defer {
-            Task { @MainActor in
-                self.isHydratingOffers = false
-                self.hasHydratedOffers = true
-            }
+    private func fetchHydratedProductOffMain() async -> MatchedProduct? {
+        let candidateProductId = product.offers.first?.product_id ?? product.id_val
+        guard let pid = candidateProductId?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty else {
+            return nil
         }
-
-        guard let hydrated = await SupabaseManager.shared.fetchHydratedProductDirect(
+        return await SupabaseManager.shared.fetchHydratedProductDirect(
             productId: pid,
             preferredOfferUrl: initialTappedOfferURL
-        ) else {
-            return
-        }
-
-        await MainActor.run {
-            // Ensure the exact offer tapped by the user is NEVER dropped (even if the cluster has >80 offers)
-            var mergedOffers = hydrated.offers
-            if let tapped = initialTappedOffer,
-               !tapped.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               !mergedOffers.contains(where: { $0.url == tapped.url }) {
-                mergedOffers.append(tapped)
-                mergedOffers.sort { $0.price < $1.price }
-            }
-
-            // Preserve the user's tapped store/offer index so the hero image, price, and link never swap unexpectedly
-            var targetIdx = 0
-            if let tappedURL = initialTappedOfferURL,
-               let exactIdx = mergedOffers.firstIndex(where: { $0.url == tappedURL }) {
-                targetIdx = exactIdx
-            } else if let tappedStore = initialTappedStoreId?.lowercased(),
-                      let storeIdx = mergedOffers.firstIndex(where: { $0.store_id.lowercased() == tappedStore }) {
-                targetIdx = storeIdx
-            }
-
-            let targetOffer = mergedOffers.indices.contains(targetIdx) ? mergedOffers[targetIdx] : mergedOffers.first
-            let minPrice = mergedOffers.map(\.price).min() ?? hydrated.best_price
-            let maxPrice = mergedOffers.map(\.price).max() ?? hydrated.highest_price
-            let distinctStoreCount = Set(mergedOffers.map { $0.store_id.lowercased() }).count
-            let crossSavings: Double? = {
-                if let mn = minPrice, let mx = maxPrice, distinctStoreCount > 1, mx - mn > 1.0 {
-                    return mx - mn
-                }
-                return hydrated.cross_store_savings
-            }()
-
-            let finalProduct = MatchedProduct(
-                id_val: hydrated.id_val,
-                canonical_name: hydrated.canonical_name,
-                brand: hydrated.brand,
-                category: hydrated.category ?? product.category,
-                image_url: targetOffer?.allImages.first ?? hydrated.image_url,
-                gallery_images: hydrated.gallery_images,
-                gender: hydrated.gender,
-                offers: mergedOffers,
-                best_price: minPrice,
-                highest_price: maxPrice,
-                cross_store_savings: crossSavings
-            )
-
-            withAnimation(.easeInOut(duration: 0.22)) {
-                self.product = finalProduct
-                self.selectedOfferIndex = targetIdx
-                self.selectedVariant = targetOffer?.displayVariant
-                // Only auto-select preferred size if the user's tapped offer actually has it,
-                // preventing hydration from jumping away from the clicked product/colorway.
-                if self.selectedSize == nil, let pref = self.userPreferredSize,
-                   targetOffer?.hasSize(pref) == true {
-                    self.selectedSize = pref
-                }
-            }
-
-            let activeUrls = (targetOffer?.allImages ?? []).compactMap { URL(string: $0) }
-            ImageCacheManager.shared.prefetch(urls: activeUrls, maxPixelSize: 1200)
-            let partnerThumbs = mergedOffers.prefix(15).compactMap { $0.image_url.flatMap(URL.init) }
-            ImageCacheManager.shared.prefetch(urls: partnerThumbs, maxPixelSize: 400)
-        }
+        )
     }
 
-    private func liveRefreshStaleOffersIfNeeded() async {
-        guard !hasLiveRefreshed else { return }
-        let candidatePid = (product.offers.first?.product_id ?? product.id_val)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let pid = candidatePid, !pid.isEmpty else {
-            await MainActor.run { hasLiveRefreshed = true }
+    @MainActor
+    private func applyHydratedProductResult(_ hydrated: MatchedProduct?) {
+        guard let hydrated else {
+            self.isHydratingOffers = false
+            self.hasHydratedOffers = true
             return
         }
 
-        // Only trigger on-demand refresh if the selected offer or any of the top 5 offers is older than 12h
-        let offersToInspect: [Offer] = {
-            var list: [Offer] = []
-            if let active = currentOffer {
-                list.append(active)
+        // Ensure the exact offer tapped by the user is NEVER dropped (even if the cluster has >80 offers)
+        var mergedOffers = hydrated.offers
+        if let tapped = initialTappedOffer,
+           !tapped.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !mergedOffers.contains(where: { $0.url == tapped.url }) {
+            mergedOffers.append(tapped)
+            mergedOffers.sort { $0.price < $1.price }
+        }
+
+        // Preserve the user's tapped store/offer index so the hero image, price, and link never swap unexpectedly
+        var targetIdx = 0
+        if let tappedURL = initialTappedOfferURL,
+           let exactIdx = mergedOffers.firstIndex(where: { $0.url == tappedURL }) {
+            targetIdx = exactIdx
+        } else if let tappedStore = initialTappedStoreId?.lowercased(),
+                  let storeIdx = mergedOffers.firstIndex(where: { $0.store_id.lowercased() == tappedStore }) {
+            targetIdx = storeIdx
+        }
+
+        let targetOffer = mergedOffers.indices.contains(targetIdx) ? mergedOffers[targetIdx] : mergedOffers.first
+        let minPrice = mergedOffers.map(\.price).min() ?? hydrated.best_price
+        let maxPrice = mergedOffers.map(\.price).max() ?? hydrated.highest_price
+        let distinctStoreCount = Set(mergedOffers.map { $0.store_id.lowercased() }).count
+        let crossSavings: Double? = {
+            if let mn = minPrice, let mx = maxPrice, distinctStoreCount > 1, mx - mn > 1.0 {
+                return mx - mn
             }
-            for o in product.offers.prefix(5) {
-                if !list.contains(where: { $0.url == o.url }) {
-                    list.append(o)
-                }
-            }
-            return list
+            return hydrated.cross_store_savings
         }()
 
-        let needsRefresh = offersToInspect.contains { $0.needsLiveRefresh(maxAgeHours: 12.0) }
-        guard needsRefresh else {
-            await MainActor.run { hasLiveRefreshed = true }
-            return
+        let finalProduct = MatchedProduct(
+            id_val: hydrated.id_val,
+            canonical_name: hydrated.canonical_name,
+            brand: hydrated.brand,
+            category: hydrated.category ?? product.category,
+            image_url: targetOffer?.allImages.first ?? hydrated.image_url,
+            gallery_images: hydrated.gallery_images,
+            gender: hydrated.gender,
+            offers: mergedOffers,
+            best_price: minPrice,
+            highest_price: maxPrice,
+            cross_store_savings: crossSavings
+        )
+
+        self.product = finalProduct
+        self.selectedOfferIndex = targetIdx
+        self.selectedVariant = targetOffer?.displayVariant
+        if self.selectedSize == nil, let pref = self.userPreferredSize,
+           targetOffer?.hasSize(pref) == true {
+            self.selectedSize = pref
         }
-
-        let preferredUrl = currentOffer?.url ?? initialTappedOfferURL
-        await MainActor.run { isLiveRefreshingPrices = true }
-        defer {
-            Task { @MainActor in
-                self.isLiveRefreshingPrices = false
-                self.hasLiveRefreshed = true
-            }
-        }
-
-        guard let response = await APIService.shared.liveRefreshProduct(
-            productId: pid,
-            preferredOfferUrl: preferredUrl,
-            maxAgeHours: 12.0,
-            maxOffers: 8
-        ) else {
-            return
-        }
-        guard !Task.isCancelled, !response.offers.isEmpty, response.refreshed_count > 0 else {
-            return
-        }
-
-        await MainActor.run {
-            let currentlySelectedURL = self.currentOffer?.url ?? self.initialTappedOfferURL
-            let currentlySelectedStore = self.currentOffer?.store_id.lowercased() ?? self.initialTappedStoreId?.lowercased()
-
-            let liveActiveOffers = response.offers.filter { $0.in_stock != false }
-            let explicitlyOOSUrls = Set(response.offers.filter { $0.in_stock == false }.map(\.url))
-
-            // Start from live active offers (fallback to all returned if every offer became OOS)
-            var mergedOffers = liveActiveOffers.isEmpty ? response.offers : liveActiveOffers
-
-            // Keep any existing local offer that wasn't part of the live response and wasn't explicitly marked OOS
-            let returnedUrls = Set(response.offers.map(\.url))
-            for existing in self.product.offers {
-                if !returnedUrls.contains(existing.url) && !explicitlyOOSUrls.contains(existing.url) {
-                    mergedOffers.append(existing)
-                }
-            }
-            mergedOffers.sort {
-                let aStock = $0.in_stock != false
-                let bStock = $1.in_stock != false
-                if aStock != bStock { return aStock }
-                return $0.price < $1.price
-            }
-
-            // Preserve user's selected store/colorway cleanly
-            var targetIdx = 0
-            if let selURL = currentlySelectedURL,
-               let exactIdx = mergedOffers.firstIndex(where: { $0.url == selURL }) {
-                targetIdx = exactIdx
-            } else if let selStore = currentlySelectedStore,
-                      let storeIdx = mergedOffers.firstIndex(where: { $0.store_id.lowercased() == selStore }) {
-                targetIdx = storeIdx
-            }
-
-            let targetOffer = mergedOffers.indices.contains(targetIdx) ? mergedOffers[targetIdx] : mergedOffers.first
-            let activePrices = mergedOffers.filter { $0.in_stock != false }.map(\.price)
-            let minPrice = activePrices.min() ?? mergedOffers.map(\.price).min() ?? self.product.best_price
-            let maxPrice = activePrices.max() ?? mergedOffers.map(\.price).max() ?? self.product.highest_price
-            let distinctStores = Set(mergedOffers.filter { $0.in_stock != false }.map { $0.store_id.lowercased() }).count
-            let crossSavings: Double? = {
-                if let mn = minPrice, let mx = maxPrice, distinctStores > 1, mx - mn > 1.0 {
-                    return mx - mn
-                }
-                return response.cross_store_savings
-            }()
-
-            let updatedProduct = MatchedProduct(
-                id_val: self.product.id_val,
-                canonical_name: self.product.canonical_name,
-                brand: self.product.brand,
-                category: self.product.category,
-                image_url: targetOffer?.allImages.first ?? self.product.image_url,
-                gallery_images: self.product.gallery_images,
-                gender: self.product.gender,
-                offers: mergedOffers,
-                best_price: minPrice,
-                highest_price: maxPrice,
-                cross_store_savings: crossSavings
-            )
-
-            withAnimation(.easeInOut(duration: 0.25)) {
-                self.product = updatedProduct
-                self.selectedOfferIndex = targetIdx
-                self.selectedVariant = targetOffer?.displayVariant
-            }
-        }
-
-        if response.price_changes > 0 {
-            await loadPriceHistory(force: true)
-        }
+        self.isHydratingOffers = false
+        self.hasHydratedOffers = true
+        self.refreshDerivedState()
     }
 
-    private func loadPriceHistory(force: Bool = false) async {
-        guard force || priceHistory == nil else { return }
-        isLoadingPriceHistory = true
+    private func fetchPriceHistoryOffMain() async -> PriceHistoryResponse? {
         let resolvedPid = product.offers.first?.product_id ?? product.id_val
-        do {
-            let res = try await APIService.shared.fetchPriceHistory(
-                canonicalName: product.canonical_name,
-                productId: resolvedPid
-            )
-            await MainActor.run {
-                self.priceHistory = res
-                self.isLoadingPriceHistory = false
-            }
-        } catch {
-            await MainActor.run {
-                self.isLoadingPriceHistory = false
-            }
-        }
+        return try? await APIService.shared.fetchPriceHistory(
+            canonicalName: product.canonical_name,
+            productId: resolvedPid
+        )
     }
 
     private func loadRelatedProducts() async {
@@ -2751,10 +2697,8 @@ struct ProductDetailView: View {
         let prefetchUrls = limited.compactMap { URL(string: $0.image_url ?? "") }
         ImageCacheManager.shared.prefetch(urls: prefetchUrls, maxPixelSize: 400)
         await MainActor.run {
-            withAnimation(ShopMotion.gridReflow) {
-                self.relatedProducts = limited
-                self.isLoadingRelated = false
-            }
+            self.relatedProducts = limited
+            self.isLoadingRelated = false
         }
     }
 }
@@ -2764,73 +2708,30 @@ struct ProductDetailView: View {
 struct ShopRelatedProductCard: View {
     let product: MatchedProduct
 
-    private var discountPct: Double? {
-        product.bestOffer?.discount_pct
+    private var badge: ShopProductCardBadge? {
+        guard (product.bestOffer?.discount_pct ?? 0) >= 5,
+              let badgeText = product.bestOffer?.discountBadge else {
+            return nil
+        }
+        return .discount(badgeText)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Rounded Image Card with Heart in bottom-right (Screenshot 4)
-            ZStack(alignment: .bottomTrailing) {
-                ZStack {
-                    Color(red: 244/255, green: 244/255, blue: 246/255)
-
-                    if let img = product.image_url, let url = URL(string: img) {
-                        ShopCachedAsyncImage(url: url, maxPixelSize: 500) { phase in
-                            if let image = phase.image {
-                                image
-                                    .resizable()
-                                    .scaledToFit()
-                                    .padding(12)
-                            } else {
-                                ShopSkeletonBlock(cornerRadius: 18, height: 165)
-                            }
-                        }
-                    } else {
-                        Rectangle()
-                            .fill(Color(red: 244/255, green: 244/255, blue: 246/255))
-                    }
-                }
-                .frame(height: 165)
-                .frame(maxWidth: .infinity)
-                .cornerRadius(18)
-
-                // Isolated Heart Button on bottom-right of image
+        ShopProductCardShell(
+            imageUrl: product.image_url,
+            maxPixelSize: 500,
+            imageHeight: 164,
+            surface: .shopSurface,
+            badge: badge,
+            subtitle: product.bestOffer?.store_name,
+            title: product.cleanTitle,
+            titleLines: 2,
+            currentPrice: product.best_price ?? product.bestOffer?.price ?? 0,
+            originalPrice: product.bestOffer?.original_price,
+            trailingImageAction: {
                 ShopWishlistHeartButton(product: product, style: .whiteRing)
-                    .padding(10)
             }
-
-            // Info rows
-            VStack(alignment: .leading, spacing: 3) {
-                // Discount Badge (Screenshot 4)
-                if let disc = discountPct, disc >= 15 {
-                    Text("\(Int(disc))% di sconto")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundColor(Color(red: 220/255, green: 38/255, blue: 38/255))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(Color(red: 254/255, green: 242/255, blue: 242/255))
-                        .clipShape(Capsule())
-                }
-
-                // Store Name (Screenshot 4)
-                Text(product.bestOffer?.store_name ?? "Partner Store")
-                    .font(.system(size: 12.5, weight: .regular))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-
-                // Product Title (Screenshot 4)
-                Text(product.cleanTitle)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(.shopDark)
-                    .lineLimit(1)
-
-                // Price (Screenshot 4)
-                Text(product.formattedBestPrice)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundColor(.shopDark)
-            }
-        }
+        )
     }
 }
 
@@ -2839,6 +2740,11 @@ struct ShopRelatedProductCard: View {
 struct PriceHistorySectionView: View {
     let history: PriceHistoryResponse
     var onRequestPriceAlert: (() -> Void)? = nil
+
+    let realDailyTrendPoints: [PriceHistoryPoint]
+    private let hasRealChartData: Bool
+    private let chartMinPrice: Double
+    private let chartMaxPrice: Double
 
     @State private var selectedChartDate: Date? = nil
 
@@ -2849,15 +2755,13 @@ struct PriceHistorySectionView: View {
         return f
     }()
 
-    /// Real distinct-day observations only (never fabricates a synthetic "Listino" drop point).
-    var realDailyTrendPoints: [PriceHistoryPoint] {
-        var byDay: [String: PriceHistoryPoint] = [:]
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        df.timeZone = TimeZone(secondsFromGMT: 0)
+    init(history: PriceHistoryResponse, onRequestPriceAlert: (() -> Void)? = nil) {
+        self.history = history
+        self.onRequestPriceAlert = onRequestPriceAlert
 
+        var byDay: [String: PriceHistoryPoint] = [:]
         for pt in history.history_points {
-            let dayKey = df.string(from: pt.parsedDate)
+            let dayKey = FastDateFormatters.utcDayKey(for: pt.parsedDate)
             if let existing = byDay[dayKey] {
                 if pt.price < existing.price {
                     byDay[dayKey] = pt
@@ -2866,8 +2770,16 @@ struct PriceHistorySectionView: View {
                 byDay[dayKey] = pt
             }
         }
+        let sortedPoints = byDay.values.sorted(by: { $0.parsedDate < $1.parsedDate })
+        self.realDailyTrendPoints = sortedPoints
+        self.hasRealChartData = sortedPoints.count >= 2
 
-        return byDay.values.sorted(by: { $0.parsedDate < $1.parsedDate })
+        let prices = sortedPoints.map(\.price)
+        let minP = prices.min() ?? history.lowest_price
+        let maxP = prices.max() ?? history.highest_price
+        let cMin = max(0, minP * 0.92)
+        self.chartMinPrice = cMin
+        self.chartMaxPrice = max(maxP * 1.06, cMin + 1.0)
     }
 
     private var activeScrubPoint: PriceHistoryPoint? {
@@ -2879,22 +2791,6 @@ struct PriceHistorySectionView: View {
 
     private func formattedScrubDate(_ date: Date) -> String {
         Self.scrubDateFormatter.string(from: date)
-    }
-
-    private var hasRealChartData: Bool {
-        realDailyTrendPoints.count >= 2
-    }
-
-    private var chartMinPrice: Double {
-        let prices = realDailyTrendPoints.map(\.price)
-        let minP = prices.min() ?? history.lowest_price
-        return max(0, minP * 0.92)
-    }
-
-    private var chartMaxPrice: Double {
-        let prices = realDailyTrendPoints.map(\.price)
-        let maxP = prices.max() ?? history.highest_price
-        return max(maxP * 1.06, chartMinPrice + 1.0)
     }
 
     var body: some View {

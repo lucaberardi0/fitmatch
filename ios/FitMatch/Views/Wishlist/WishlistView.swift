@@ -1316,18 +1316,34 @@ struct ShopSavedProductCard: View {
     var onManageCollections: (() -> Void)? = nil
     var onRemoveFromCurrentCollection: (() -> Void)? = nil
 
-    private var eyebrowText: String {
-        let brandPart = item.effectiveBrand.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        let storePart = item.bestStore?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !brandPart.isEmpty && !storePart.isEmpty {
-            if brandPart.caseInsensitiveCompare(storePart) == .orderedSame {
-                return "\(brandPart) · Store ufficiale"
-            }
-            return "\(brandPart) · \(storePart)"
+    private var cardBadge: ShopProductCardBadge? {
+        if !item.isInStock { return .outOfStock }
+        if item.isTargetReachedEffective { return .targetReached }
+        if let drop = item.formattedPriceDropSinceSaved {
+            return .priceDrop("↓ \(drop.replacingOccurrences(of: "-", with: ""))")
         }
-        if !storePart.isEmpty { return storePart }
-        if !brandPart.isEmpty { return brandPart }
-        return "NEGOZIO PARTNER"
+        if item.isAllTimeLow { return .allTimeLow }
+        if let disc = item.discountBadgeText { return .discount(disc) }
+        return nil
+    }
+
+    private var subtitleText: String? {
+        let brand = item.effectiveBrand.trimmingCharacters(in: .whitespacesAndNewlines)
+        let store = item.bestStore?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if item.effectiveStoreCount > 1 && item.isInStock {
+            return brand.isEmpty ? "\(item.effectiveStoreCount) negozi" : "\(brand) · \(item.effectiveStoreCount) negozi"
+        }
+        if !store.isEmpty { return store }
+        return brand.isEmpty ? nil : brand
+    }
+
+    private var displayTitle: String {
+        let brand = item.effectiveBrand.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = DealTitleSanitizer.clean(item.canonical_name, brand: brand)
+        if !brand.isEmpty, let sub = subtitleText, sub.hasPrefix(brand) {
+            return DealTitleSanitizer.stripLeadingBrand(cleaned, brand: brand)
+        }
+        return cleaned
     }
 
     private var alertChipLabel: String {
@@ -1337,257 +1353,87 @@ struct ShopSavedProductCard: View {
         if item.isAlertEnabled, let target = item.targetAlertPrice {
             return "≤ \(Int(target.rounded())) €"
         }
-        return item.isAlertEnabled ? "Alert" : "Off"
+        return "Avviso"
     }
 
     private var cardContent: some View {
-        VStack(alignment: .leading, spacing: 5.5) {
-            // 1. Product Image Container
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
-                    .fill(Color.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 170)
+        ShopProductCardShell(
+            imageUrl: item.image_url,
+            maxPixelSize: 520,
+            imageHeight: 168,
+            surface: .white,
+            isOutOfStock: !item.isInStock,
+            badge: cardBadge,
+            subtitle: subtitleText,
+            title: displayTitle,
+            titleLines: 2,
+            currentPrice: item.currentBestPrice,
+            originalPrice: item.originalPriceForDisplay,
+            zoomId: "wishlist_\(item.id)",
+            zoomNamespace: zoomNamespace,
+            trailingImageAction: {
+                Button(action: {
+                    ShopHaptics.impact(.medium)
+                    onRemove()
+                }) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.white.opacity(0.96))
+                            .frame(width: 30, height: 30)
+                            .overlay(Circle().stroke(Color.black.opacity(0.07), lineWidth: 0.8))
+                            .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1)
 
-                if let imgUrl = item.image_url, let url = URL(string: imgUrl), !imgUrl.isEmpty {
-                    ShopCachedAsyncImage(url: url, maxPixelSize: 520) { phase in
-                        switch phase {
-                        case .success(let image):
-                            image
-                                .resizable()
-                                .scaledToFit()
-                                .padding(10)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 170)
-                                .opacity(item.isInStock ? 1.0 : 0.48)
-                                .transition(.opacity)
-                        case .failure:
-                            Image(systemName: "photo")
-                                .font(.system(size: 26))
-                                .foregroundColor(.shopTextMuted.opacity(0.4))
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 170)
-                        case .empty:
-                            ShopSkeletonBlock(cornerRadius: ShopLayout.mediumRadius, height: 170)
-                                .frame(maxWidth: .infinity)
-                        @unknown default:
-                            EmptyView()
-                        }
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 12.5, weight: .bold))
+                            .foregroundColor(.shopRed)
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous))
-                } else {
-                    Image(systemName: "shoe.fill")
-                        .font(.system(size: 26))
-                        .foregroundColor(.shopTextMuted.opacity(0.4))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 170)
                 }
-
-                // Crisp border
-                RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
-                    .stroke(Color.shopBorder, lineWidth: 1)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 170)
-
-                // Top Row Badges: Primary Status (Left) + All-Time Low (Right)
-                HStack(alignment: .top, spacing: 4) {
-                    if !item.isInStock {
-                        Text("Esaurito")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.shopDark.opacity(0.75))
-                            .clipShape(Capsule())
-                    } else if item.isTargetReachedEffective {
-                        HStack(spacing: 3) {
-                            Image(systemName: "target")
-                                .font(.system(size: 9, weight: .bold))
-                            Text("Soglia")
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                        }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.shopGreen)
-                        .clipShape(Capsule())
-                    } else if let dropText = item.formattedPriceDropSinceSaved {
-                        HStack(spacing: 2.5) {
-                            Image(systemName: "arrow.down")
-                                .font(.system(size: 8.5, weight: .black))
-                            Text(dropText)
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                        }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.shopGreen)
-                        .clipShape(Capsule())
-                    } else if let discText = item.discountBadgeText {
-                        Text(discText)
-                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(Color.shopRed)
-                            .clipShape(Capsule())
+                .buttonStyle(.plain)
+                .accessibilityLabel("Rimuovi \(item.canonical_name) dai salvati")
+            },
+            footer: {
+                HStack(spacing: 6) {
+                    if let sz = item.monitoredSize, !sz.isEmpty {
+                        let isAvail = item.isMonitoredSizeAvailable
+                        Text(isAvail == false ? "Tg. \(sz) esaurita" : "✓ Tg. \(sz)")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(isAvail == false ? .shopTextMuted : .shopPurple)
+                            .lineLimit(1)
                     }
 
                     Spacer(minLength: 2)
 
-                    if item.isAllTimeLow && item.isInStock {
-                        Text("Minimo")
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                            .foregroundColor(.shopGreen)
-                            .padding(.horizontal, 6.5)
-                            .padding(.vertical, 3)
-                            .background(Color.shopGreenLight)
-                            .clipShape(Capsule())
-                    }
-                }
-                .padding(8)
-
-                // Bottom Row Inside Image Box: Multi-Store / Collection Pill (Left) + Heart or Compare Badge (Right)
-                VStack {
-                    Spacer()
-                    HStack(alignment: .bottom, spacing: 4) {
-                        if item.effectiveStoreCount > 1 && item.isInStock {
-                            Text("\(item.effectiveStoreCount) negozi")
-                                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                                .foregroundColor(.shopDark)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.white.opacity(0.94))
-                                .clipShape(Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .stroke(Color.black.opacity(0.06), lineWidth: 0.8)
-                                )
-                        } else if activeCollectionFilter == "Tutti", let firstCol = item.collectionNames.first {
-                            Button(action: {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                onManageCollections?()
-                            }) {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "folder.fill")
-                                        .font(.system(size: 8))
-                                    Text(item.collectionNames.count > 1 ? "\(firstCol) +\(item.collectionNames.count - 1)" : firstCol)
-                                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                        .lineLimit(1)
-                                }
-                                .foregroundColor(.shopPurple)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.white.opacity(0.95))
-                                .clipShape(Capsule())
-                                .shadow(color: Color.black.opacity(0.06), radius: 2, x: 0, y: 1)
-                            }
-                            .buttonStyle(.plain)
+                    Button(action: {
+                        ShopHaptics.impact(.light)
+                        onOpenPriceAlert()
+                    }) {
+                        HStack(spacing: 3) {
+                            Image(systemName: item.isTargetReachedEffective ? "checkmark.circle.fill" : (item.isAlertEnabled ? "bell.fill" : "bell.slash"))
+                                .font(.system(size: 9, weight: .bold))
+                            Text(alertChipLabel)
+                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .lineLimit(1)
                         }
-
-                        Spacer(minLength: 4)
-
-                        Button(action: {
-                            ShopHaptics.impact(.medium)
-                            onRemove()
-                        }) {
-                            ZStack {
-                                Circle()
-                                    .fill(Color.white.opacity(0.94))
-                                    .frame(width: 30, height: 30)
-                                    .shadow(color: Color.black.opacity(0.08), radius: 4, x: 0, y: 1)
-
-                                Image(systemName: "heart.fill")
-                                    .font(.system(size: 12.5, weight: .bold))
-                                    .foregroundColor(.shopRed)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Rimuovi \(item.canonical_name) dai salvati")
+                        .foregroundColor(
+                            item.isTargetReachedEffective
+                            ? .shopGreen
+                            : (item.isAlertEnabled && item.targetAlertPrice != nil ? .shopPurple : .shopTextMuted)
+                        )
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            item.isTargetReachedEffective
+                            ? Color.shopGreenLight
+                            : (item.isAlertEnabled && item.targetAlertPrice != nil ? Color.shopPurpleLight : Color.shopSurfaceElevated)
+                        )
+                        .clipShape(Capsule())
                     }
-                    .padding(8)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Imposta alert prezzo per \(item.canonical_name)")
                 }
-                .frame(height: 170)
+                .padding(.top, 2)
             }
-            .frame(height: 170)
-
-            // 2. Eyebrow: BRAND · Store
-            Text(eyebrowText)
-                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                .foregroundColor(.shopTextMuted)
-                .lineLimit(1)
-                .padding(.top, 1)
-
-            // 3. Title (up to 2 crisp lines without excess whitespace on 1-line titles)
-            Text(item.canonical_name)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundColor(.shopDark)
-                .lineLimit(2)
-                .lineSpacing(1.5)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-
-            // 4. Price Row
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(item.formattedCurrentPrice)
-                    .font(.system(size: 15.5, weight: .heavy, design: .rounded))
-                    .foregroundColor(item.isInStock ? .shopDark : .shopTextMuted)
-
-                if let orig = item.formattedInitialPrice {
-                    Text(orig)
-                        .font(.system(size: 11.5, weight: .regular))
-                        .foregroundColor(.shopTextMuted)
-                        .strikethrough()
-                        .lineLimit(1)
-                }
-            }
-
-            // 5. Compact Tracker Footer: Size Availability + 1-Tap Price Alert Pill
-            HStack(spacing: 5) {
-                if let sz = item.monitoredSize, !sz.isEmpty {
-                    let isAvail = item.isMonitoredSizeAvailable
-                    HStack(spacing: 3) {
-                        Image(systemName: isAvail == false ? "xmark.circle.fill" : "checkmark.circle.fill")
-                            .font(.system(size: 9))
-                        Text("Tg. \(sz)")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .lineLimit(1)
-                    }
-                    .foregroundColor(isAvail == false ? .shopTextMuted : .shopPurple)
-                }
-
-                Spacer(minLength: 2)
-
-                Button(action: {
-                    ShopHaptics.impact(.light)
-                    onOpenPriceAlert()
-                }) {
-                    HStack(spacing: 3) {
-                        Image(systemName: item.isAlertEnabled ? (item.isTargetReachedEffective ? "bell.badge.fill" : "bell.fill") : "bell.slash")
-                            .font(.system(size: 9, weight: .bold))
-                        Text(alertChipLabel)
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
-                            .lineLimit(1)
-                    }
-                    .foregroundColor(
-                        item.isTargetReachedEffective
-                        ? .shopGreen
-                        : (item.isAlertEnabled && item.targetAlertPrice != nil ? .shopPurple : .shopTextMuted)
-                    )
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3.5)
-                    .background(
-                        item.isTargetReachedEffective
-                        ? Color.shopGreenLight
-                        : (item.isAlertEnabled && item.targetAlertPrice != nil ? Color.shopPurpleLight : Color.shopSurfaceElevated)
-                    )
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Imposta alert prezzo per \(item.canonical_name)")
-            }
-            .padding(.top, 1)
-        }
+        )
     }
 
     var body: some View {
@@ -1598,7 +1444,6 @@ struct ShopSavedProductCard: View {
                 .shopZoomNavigationTransition(sourceID: zoomId, in: zoomNamespace)
         ) {
             cardContent
-                .shopMatchedTransitionSource(id: zoomId, in: zoomNamespace)
         }
         .buttonStyle(ShopCardPressStyle.card)
         .contextMenu {

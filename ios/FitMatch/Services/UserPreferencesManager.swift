@@ -374,6 +374,9 @@ class UserPreferencesManager: ObservableObject {
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled, self != nil else { return }
             _ = try? await SupabaseManager.shared.saveUserPreferences(snapshot)
+            if let token = NotificationManager.shared.deviceToken, !token.isEmpty {
+                NotificationManager.shared.registerDeviceToken(token)
+            }
         }
     }
 

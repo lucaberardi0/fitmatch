@@ -362,7 +362,7 @@ struct ShopStoreLogo: View {
                     )
 
                 if let logoURL = remoteLogoURL {
-                    ShopCachedAsyncImage(url: logoURL) { phase in
+                    ShopCachedAsyncImage(url: logoURL, maxPixelSize: max(120, size * 3)) { phase in
                         if let img = phase.image {
                             img
                                 .resizable()

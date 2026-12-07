@@ -5,7 +5,7 @@ import AVFoundation
 struct SearchView: View {
     private let api = APIService.shared
     @StateObject private var keyboardObserver = KeyboardObserver.shared
-    @ObservedObject private var tabVisibility = TabBarVisibilityManager.shared
+    private let tabVisibility = TabBarVisibilityManager.shared
     @ObservedObject private var tabCoordinator = TabCoordinator.shared
     @State private var searchText: String = ""
     @FocusState private var isSearchFieldFocused: Bool
@@ -354,9 +354,9 @@ struct SearchView: View {
             .navigationBarHidden(true)
             .onAppear {
                 consumePendingCoordinatorIntents()
-                if tabCoordinator.selectedTab == 1 && !hasAutoFocused && !hasSearched {
+                if tabCoordinator.selectedTab == 1 && !hasAutoFocused && !hasSearched && !showVisualSearch && !tabCoordinator.pendingOpenVisualSearch {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                        if !hasSearched && tabCoordinator.selectedTab == 1 {
+                        if !hasSearched && tabCoordinator.selectedTab == 1 && !showVisualSearch && !tabCoordinator.pendingOpenVisualSearch {
                             isSearchFieldFocused = true
                             hasAutoFocused = true
                         }
@@ -398,14 +398,19 @@ struct SearchView: View {
                 updateTabBarVisibility()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("FitMatchFocusSearch"))) { _ in
+                guard !showVisualSearch && !tabCoordinator.pendingOpenVisualSearch else { return }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    guard !showVisualSearch && !tabCoordinator.pendingOpenVisualSearch else { return }
                     isSearchFieldFocused = true
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("FitMatchOpenVisualSearch"))) { _ in
+                hasAutoFocused = true
                 hideAllKeyboards()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
-                    showVisualSearch = true
+                if !showVisualSearch {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                        showVisualSearch = true
+                    }
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("FitMatchRunQuickSearch"))) { notif in
@@ -446,6 +451,7 @@ struct SearchView: View {
            !quickQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             tabCoordinator.pendingQuickSearchQuery = nil
             tabCoordinator.pendingFocusSearch = false
+            hasAutoFocused = true
             hideAllKeyboards()
             searchText = quickQuery
             executeSearch(isFollowUp: false, ignorePriorContext: true)
@@ -454,6 +460,7 @@ struct SearchView: View {
         if tabCoordinator.pendingOpenVisualSearch {
             tabCoordinator.pendingOpenVisualSearch = false
             tabCoordinator.pendingFocusSearch = false
+            hasAutoFocused = true
             hideAllKeyboards()
             showVisualSearch = true
             return
@@ -3964,130 +3971,50 @@ struct ShopThemedCarouselCard: View {
         return nil
     }
 
-    var discountBadge: String? {
+    private var conciseBadge: ShopProductCardBadge? {
         if let best = bestOffer {
             if let disc = best.discount_pct, disc >= 5 {
-                return "\(Int(round(disc)))% di sconto"
+                return .discount("-\(Int(round(disc)))%")
             }
             if let orig = best.original_price, orig > best.price + 1 {
                 let pct = Int(round((orig - best.price) / orig * 100))
                 if pct >= 5 {
-                    return "\(pct)% di sconto"
+                    return .discount("-\(pct)%")
                 }
             }
         }
         if let sav = product.cross_store_savings, sav >= 10 {
-            return "Risparmia \(Int(round(sav))) €"
+            return .savings("-\(Int(round(sav))) €")
         }
         return nil
     }
 
+    private var subtitleText: String? {
+        guard let best = bestOffer else { return nil }
+        if product.offers.count > 1 {
+            return "\(best.store_name) · +\(product.offers.count - 1)"
+        }
+        return best.store_name
+    }
+
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 5) {
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color(red: 246/255, green: 246/255, blue: 248/255))
-                        .frame(width: 156, height: 156)
-
-                    if let imgUrl = product.image_url, let url = URL(string: imgUrl) {
-                        ShopCachedAsyncImage(url: url, maxPixelSize: 420) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image.resizable()
-                                    .aspectRatio(contentMode: .fit)
-                                    .frame(width: 156, height: 156)
-                                    .blendMode(.multiply)
-                                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            case .empty:
-                                ShopSkeletonBlock(cornerRadius: 18, width: 156, height: 156)
-                            default:
-                                Image(systemName: "photo")
-                                    .foregroundColor(.gray.opacity(0.35))
-                                    .frame(width: 156, height: 156)
-                            }
-                        }
-                    }
-
-                    if let badge = discountBadge {
-                        Text(badge)
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color(red: 217/255, green: 45/255, blue: 32/255))
-                            .clipShape(Capsule())
-                            .padding(9)
-                    }
-
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            ShopTranslucentHeartButton(product: product)
-                                .padding(8)
-                        }
-                    }
-                    .frame(width: 156, height: 156)
+            ShopProductCardShell(
+                imageUrl: product.image_url,
+                maxPixelSize: 420,
+                imageHeight: 154,
+                cardWidth: 156,
+                surface: .shopSurface,
+                badge: conciseBadge,
+                subtitle: subtitleText,
+                title: product.displayTitle,
+                titleLines: 1,
+                currentPrice: bestOffer?.price ?? product.best_price ?? 0,
+                originalPrice: referenceOriginalPrice,
+                trailingImageAction: {
+                    ShopWishlistHeartButton(product: product, style: .whiteRing)
                 }
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(Color.black.opacity(0.04), lineWidth: 1)
-                )
-                .padding(.bottom, 2)
-
-                if let best = bestOffer {
-                    HStack(spacing: 4) {
-                        Text(best.store_name)
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundColor(Color(red: 98/255, green: 98/255, blue: 110/255))
-                            .lineLimit(1)
-                        if product.offers.count > 1 {
-                            Text("· +\(product.offers.count - 1)")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(.shopPurple)
-                        }
-                    }
-                }
-
-                Text(product.displayTitle)
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundColor(.shopDark)
-                    .lineLimit(1)
-
-                if let meta = storeMeta, let rating = meta.rating, rating >= 3.5 {
-                    let fullStars = min(5, max(1, Int(round(rating))))
-                    HStack(spacing: 2) {
-                        ForEach(0..<fullStars, id: \.self) { _ in
-                            Image(systemName: "star.fill")
-                                .font(.system(size: 8.5))
-                                .foregroundColor(.shopDark)
-                        }
-                        if let revLabel = meta.formatted_review_count, !revLabel.isEmpty {
-                            Text("(\(revLabel))")
-                                .font(.system(size: 11, weight: .regular))
-                                .foregroundColor(Color(red: 115/255, green: 115/255, blue: 125/255))
-                                .padding(.leading, 2)
-                        }
-                    }
-                }
-
-                HStack(spacing: 5) {
-                    if let best = bestOffer {
-                        Text(String(format: "€ %.2f", best.price))
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundColor(.shopDark)
-
-                        if let orig = referenceOriginalPrice {
-                            Text(String(format: "€ %.2f", orig))
-                                .font(.system(size: 12))
-                                .strikethrough()
-                                .foregroundColor(Color(red: 145/255, green: 145/255, blue: 155/255))
-                        }
-                    }
-                }
-            }
-            .frame(width: 156)
+            )
         }
         .buttonStyle(ShopCardPressStyle(scale: 0.98))
     }
@@ -4746,12 +4673,22 @@ struct ShopOfficialProductCard: View {
         return ship <= 0.01
     }
 
+    private var listBadge: ShopProductCardBadge? {
+        if savingsAmount > 1.0 {
+            return .savings("-\(Int(savingsAmount.rounded())) €")
+        }
+        if let disc = bestOffer?.discountBadge {
+            return .discount(disc)
+        }
+        return nil
+    }
+
     var body: some View {
         NavigationLink(destination: ShopLazyView(ProductDetailView(product: product, openedFromSearch: true))) {
             HStack(alignment: .top, spacing: 14) {
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(Color(red: 243/255, green: 243/255, blue: 245/255))
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.shopSurface)
 
                     if let imgUrl = product.image_url, let url = URL(string: imgUrl) {
                         ShopCachedAsyncImage(url: url, maxPixelSize: 350) { phase in
@@ -4759,100 +4696,84 @@ struct ShopOfficialProductCard: View {
                             case .success(let image):
                                 image.resizable()
                                     .aspectRatio(contentMode: .fit)
-                                    .padding(6)
-                                    .frame(width: 124, height: 124)
+                                    .padding(8)
+                                    .frame(width: 120, height: 120)
                             case .empty:
-                                ShopSkeletonBlock(cornerRadius: 18, width: 124, height: 124)
+                                ShopSkeletonBlock(cornerRadius: 16, width: 120, height: 120)
                             default:
-                                Image(systemName: "photo")
-                                    .foregroundColor(.gray.opacity(0.35))
-                                    .frame(width: 124, height: 124)
+                                Image(systemName: "bag")
+                                    .font(.system(size: 22, weight: .light))
+                                    .foregroundColor(.shopTextMuted.opacity(0.32))
+                                    .frame(width: 120, height: 120)
                             }
                         }
-                        .frame(width: 124, height: 124)
+                        .frame(width: 120, height: 120)
                     } else {
-                        Image(systemName: "photo")
-                            .foregroundColor(.gray.opacity(0.35))
-                            .frame(width: 124, height: 124)
+                        Image(systemName: "bag")
+                            .font(.system(size: 22, weight: .light))
+                            .foregroundColor(.shopTextMuted.opacity(0.32))
+                            .frame(width: 120, height: 120)
                     }
-
-                    if savingsAmount > 1.0 {
-                        Text("-\(String(format: "%.0f", savingsAmount)) €")
-                            .font(.system(size: 10, weight: .heavy))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3.5)
-                            .background(Color(red: 0/255, green: 170/255, blue: 100/255))
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .padding(8)
-                    }
-
-                    VStack {
-                        Spacer()
-                        HStack {
-                            Spacer()
-                            ShopTranslucentHeartButton(product: product)
-                                .padding(8)
-                        }
-                    }
-                    .frame(width: 124, height: 124)
                 }
-                .frame(width: 124, height: 124)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .frame(width: 120, height: 120)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color.black.opacity(0.04), lineWidth: 1)
+                )
+                .overlay(alignment: .topLeading) {
+                    if let badge = listBadge {
+                        ShopProductCardBadgeView(badge: badge)
+                            .padding(7)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    ShopWishlistHeartButton(product: product, style: .whiteRing)
+                        .padding(7)
+                }
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text(product.displayTitle)
-                        .font(.system(size: 14.5, weight: .bold))
+                        .font(.system(size: 14.5, weight: .semibold))
                         .foregroundColor(.shopDark)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    HStack(spacing: 5) {
-                        if let meta = storeMeta, let rating = meta.rating, rating >= 3.5 {
-                            HStack(spacing: 2.5) {
-                                Image(systemName: "star.fill")
-                                    .font(.system(size: 9.5))
-                                    .foregroundColor(.shopDark)
-                                Text(String(format: "%.1f", rating))
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundColor(.shopDark)
-                            }
-                            Text("·")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(Color(red: 165/255, green: 165/255, blue: 175/255))
-                        }
-
+                    if let best = bestOffer {
                         Text(
                             product.offers.count > 1
-                            ? "\(product.offers.count) negozi a confronto"
-                            : "1 offerta verificata"
+                            ? "\(best.store_name) · \(product.offers.count) negozi"
+                            : best.store_name
                         )
-                        .font(.system(size: 11, weight: product.offers.count > 1 ? .semibold : .medium))
-                        .foregroundColor(product.offers.count > 1 ? .shopPurple : Color(red: 120/255, green: 120/255, blue: 130/255))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.shopTextMuted)
                         .lineLimit(1)
                     }
-                    .padding(.top, 1)
 
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         if let best = bestOffer {
-                            Text(String(format: "%.2f €", best.price).replacingOccurrences(of: ".", with: ","))
-                                .font(.system(size: 16, weight: .heavy))
+                            Text(ShopPriceFormat.format(best.price))
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
                                 .foregroundColor(.shopDark)
                                 .lineLimit(1)
 
                             if let max = maxOffer, max.price > best.price + 0.5 {
-                                Text(String(format: "%.2f €", max.price).replacingOccurrences(of: ".", with: ","))
+                                Text(ShopPriceFormat.formatCompact(max.price))
                                     .font(.system(size: 12))
                                     .strikethrough()
-                                    .foregroundColor(Color(red: 140/255, green: 140/255, blue: 150/255))
+                                    .foregroundColor(.shopTextMuted)
+                                    .lineLimit(1)
+                            } else if let orig = best.original_price, orig > best.price + 0.5 {
+                                Text(ShopPriceFormat.formatCompact(orig))
+                                    .font(.system(size: 12))
+                                    .strikethrough()
+                                    .foregroundColor(.shopTextMuted)
                                     .lineLimit(1)
                             }
                         }
                     }
                     .padding(.top, 2)
-
-                    Spacer(minLength: 4)
 
                     let targetSize = product.isComparable ? UserPreferencesManager.shared.preferences.preferredShoeSize : UserPreferencesManager.shared.preferences.preferredApparelSize
                     let hasPref = !targetSize.isEmpty && product.allAvailableSizes.contains(where: {
@@ -4862,43 +4783,21 @@ struct ShopOfficialProductCard: View {
                     if hasPref || hasFreeShipping {
                         HStack(spacing: 6) {
                             if hasPref {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 9))
-                                        .foregroundColor(.shopPurple)
-                                    Text("Tg. \(targetSize)")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundColor(.shopPurple)
-                                }
-                                .lineLimit(1)
+                                Text("✓ Tg. \(targetSize)")
+                                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                    .foregroundColor(.shopPurple)
+                                    .lineLimit(1)
                             }
                             if hasFreeShipping {
-                                Text("Sped. gratis")
-                                    .font(.system(size: 9.5, weight: .bold))
-                                    .foregroundColor(Color(red: 0/255, green: 140/255, blue: 82/255))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color(red: 0/255, green: 170/255, blue: 100/255).opacity(0.12))
-                                    .clipShape(Capsule())
+                                Text(hasPref ? "· Sped. gratis" : "Sped. gratis")
+                                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                                    .foregroundColor(.shopGreen)
                                     .lineLimit(1)
                             }
                         }
                     }
-
-                    if let best = bestOffer {
-                        HStack(spacing: 6) {
-                            ShopStoreLogo(storeName: best.store_name, showVerified: false, showLabel: false, size: 18)
-
-                            Text(best.store_name)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.shopDark)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                        }
-                        .padding(.top, 1)
-                    }
                 }
-                .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())

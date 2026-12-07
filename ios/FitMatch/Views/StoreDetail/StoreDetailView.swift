@@ -762,106 +762,29 @@ struct StoreDetailView: View {
     }
 
     private func productCardView(item: StoreShowcaseProduct, matched: MatchedProduct, zoomId: String) -> some View {
-        let brandLabel = item.effectiveBrand
+        let brandLabel = item.effectiveBrand.trimmingCharacters(in: .whitespacesAndNewlines)
         let showBrandCaption = isMultiBrandStore
             && !brandLabel.isEmpty
             && brandLabel.caseInsensitiveCompare(storeDisplayName) != .orderedSame
         let displayTitle = showBrandCaption ? item.titleWithoutLeadingBrand : item.cleanDisplayTitle
 
-        return VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color.shopSurface)
-                    .frame(height: 182)
-                    .overlay(
-                        Group {
-                            if let urlStr = item.image_url, let url = URL(string: urlStr) {
-                                ShopCachedAsyncImage(url: url, maxPixelSize: 420) { phase in
-                                    switch phase {
-                                    case .success(let image):
-                                        image
-                                            .resizable()
-                                            .scaledToFit()
-                                            .padding(14)
-                                            .transition(.opacity)
-                                    case .failure:
-                                        Image(systemName: "bag")
-                                            .font(.system(size: 28, weight: .light))
-                                            .foregroundColor(.shopTextMuted.opacity(0.35))
-                                    case .empty:
-                                        ShopSkeletonBlock(cornerRadius: 14)
-                                    @unknown default:
-                                        EmptyView()
-                                    }
-                                }
-                            } else {
-                                Image(systemName: "bag")
-                                    .font(.system(size: 28, weight: .light))
-                                    .foregroundColor(.shopTextMuted.opacity(0.35))
-                            }
-                        }
-                    )
-
-                // Top-left discount badge
-                if let badge = item.discountBadge {
-                    VStack {
-                        HStack {
-                            Text(badge)
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(Color.shopDark)
-                                .clipShape(Capsule())
-                            Spacer()
-                        }
-                        Spacer()
-                    }
-                    .padding(10)
-                }
-
-                // Bottom-right favorite button (isolated leaf observer)
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        ShopWishlistHeartButton(product: matched, style: .cardFloating)
-                    }
-                }
-                .padding(10)
+        return ShopProductCardShell(
+            imageUrl: item.image_url,
+            maxPixelSize: 420,
+            imageHeight: 170,
+            surface: .shopSurface,
+            badge: item.discountBadge.map { .discount($0) },
+            subtitle: showBrandCaption ? brandLabel : nil,
+            title: displayTitle,
+            titleLines: 2,
+            currentPrice: item.current_price,
+            originalPrice: item.original_price,
+            zoomId: zoomId,
+            zoomNamespace: storeZoomNamespace,
+            trailingImageAction: {
+                ShopWishlistHeartButton(product: matched, style: .whiteRing)
             }
-            .shopMatchedTransitionSource(id: zoomId, in: storeZoomNamespace)
-
-            VStack(alignment: .leading, spacing: 3) {
-                if showBrandCaption {
-                    Text(brandLabel)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(.shopTextMuted)
-                        .lineLimit(1)
-                }
-
-                Text(displayTitle)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.shopDark)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .frame(height: 34, alignment: .topLeading)
-
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(item.formattedPrice)
-                        .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                        .foregroundColor(.shopDark)
-
-                    if let orig = item.formattedOriginalPrice {
-                        Text(orig)
-                            .font(.system(size: 12))
-                            .foregroundColor(.shopTextMuted)
-                            .strikethrough()
-                    }
-                }
-            }
-            .padding(.horizontal, 2)
-        }
+        )
     }
 
     // MARK: - Error State

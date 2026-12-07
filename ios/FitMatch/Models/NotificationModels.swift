@@ -3,12 +3,14 @@ import SwiftUI
 
 enum NotificationType: String, Codable, CaseIterable {
     case priceDrop = "price_drop"
+    case backInStock = "back_in_stock"
     case storeDrop = "store_drop"
     case promo = "promo"
 
     var title: String {
         switch self {
         case .priceDrop: return "Calo Prezzo"
+        case .backInStock: return "Taglia Disponibile"
         case .storeDrop: return "Nuovo Drop"
         case .promo: return "Offerta Speciale"
         }
@@ -17,6 +19,7 @@ enum NotificationType: String, Codable, CaseIterable {
     var iconName: String {
         switch self {
         case .priceDrop: return "flame.fill"
+        case .backInStock: return "checkmark.seal.fill"
         case .storeDrop: return "sparkles"
         case .promo: return "tag.fill"
         }
@@ -25,6 +28,7 @@ enum NotificationType: String, Codable, CaseIterable {
     var badgeColor: Color {
         switch self {
         case .priceDrop: return Color(red: 228/255, green: 42/255, blue: 38/255)
+        case .backInStock: return Color(red: 16/255, green: 185/255, blue: 129/255)
         case .storeDrop: return Color(red: 99/255, green: 59/255, blue: 238/255)
         case .promo: return Color(red: 245/255, green: 158/255, blue: 11/255)
         }
@@ -42,6 +46,7 @@ struct AppNotification: Identifiable, Codable, Hashable {
 
     // Rich Product / Store Metadata
     var productCanonicalName: String?
+    var productId: String?
     var storeId: String?
     var storeName: String?
     var imageUrl: String?
@@ -71,6 +76,7 @@ struct AppNotification: Identifiable, Codable, Hashable {
         timestamp: Date = Date(),
         isRead: Bool = false,
         productCanonicalName: String? = nil,
+        productId: String? = nil,
         storeId: String? = nil,
         storeName: String? = nil,
         imageUrl: String? = nil,
@@ -87,6 +93,7 @@ struct AppNotification: Identifiable, Codable, Hashable {
         self.timestamp = timestamp
         self.isRead = isRead
         self.productCanonicalName = productCanonicalName
+        self.productId = productId
         self.storeId = storeId
         self.storeName = storeName
         self.imageUrl = imageUrl
@@ -113,7 +120,7 @@ struct AppNotification: Identifiable, Codable, Hashable {
         let offer = Offer(
             store_id: sId,
             store_name: sName,
-            product_id: nil,
+            product_id: productId,
             title: name,
             brand: brandCandidate,
             price: price,
@@ -134,7 +141,7 @@ struct AppNotification: Identifiable, Codable, Hashable {
         )
 
         return MatchedProduct(
-            id_val: id,
+            id_val: productId ?? id,
             canonical_name: name,
             brand: brandCandidate,
             image_url: imageUrl,

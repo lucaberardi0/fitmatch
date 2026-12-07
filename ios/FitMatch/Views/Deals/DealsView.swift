@@ -943,8 +943,14 @@ struct ShopDealGridCard: View {
     @ObservedObject private var prefs = UserPreferencesManager.shared
     @Environment(\.shopZoomNamespace) private var zoomNamespace
 
-    private var discountBadgeText: String? {
-        product.discountBadge
+    private var cardBadge: ShopProductCardBadge? {
+        if let disc = product.discountBadge {
+            return .discount(disc)
+        }
+        if product.isVerifiedAllTimeLow {
+            return .allTimeLow
+        }
+        return nil
     }
 
     private var matchedPreferredSize: String? {
@@ -964,13 +970,19 @@ struct ShopDealGridCard: View {
         return nil
     }
 
-    private var eyebrowText: String {
-        let b = product.effectiveBrand.trimmingCharacters(in: .whitespacesAndNewlines)
-        let brandPart = b.isEmpty ? "SPORT" : b.uppercased()
-        if showStorePill, let sName = product.store_name, !sName.isEmpty {
-            return "\(brandPart) · \(sName)"
+    private var subtitleText: String? {
+        let brand = product.effectiveBrand.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let stores = product.multi_store_count, stores > 1 {
+            return brand.isEmpty ? "\(stores) negozi" : "\(brand) · \(stores) negozi"
         }
-        return brandPart
+        if showStorePill, let store = product.store_name?.trimmingCharacters(in: .whitespacesAndNewlines), !store.isEmpty {
+            if !brand.isEmpty && brand.caseInsensitiveCompare(store) != .orderedSame {
+                return "\(brand) · \(store)"
+            }
+            return store
+        }
+        if !brand.isEmpty { return brand }
+        return product.store_name
     }
 
     var body: some View {
@@ -980,147 +992,41 @@ struct ShopDealGridCard: View {
             ShopLazyView(ProductDetailView(product: matchedProduct))
                 .shopZoomNavigationTransition(sourceID: zoomId, in: zoomNamespace)
         ) {
-            VStack(alignment: .leading, spacing: 5.5) {
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
-                        .fill(imageBackground)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 170)
-
-                    if let imgUrl = product.image_url, let url = URL(string: imgUrl), !imgUrl.isEmpty {
-                        ShopCachedAsyncImage(url: url, maxPixelSize: 520) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 170)
-                                    .padding(10)
-                                    .transition(.opacity)
-                            case .failure:
-                                Image(systemName: "photo")
-                                    .font(.system(size: 26))
-                                    .foregroundColor(Color(red: 210/255, green: 210/255, blue: 215/255))
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 170)
-                            case .empty:
-                                ShopSkeletonBlock(cornerRadius: ShopLayout.mediumRadius, height: 170)
-                                    .frame(maxWidth: .infinity)
-                            @unknown default:
-                                EmptyView()
-                            }
-                        }
-                    } else {
-                        Image(systemName: "tag")
-                            .font(.system(size: 26))
-                            .foregroundColor(Color(red: 215/255, green: 215/255, blue: 222/255))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 170)
-                    }
-
-                    RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
-                        .stroke(Color.shopBorder, lineWidth: 1)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 170)
-
-                    HStack(alignment: .top, spacing: 4) {
-                        if let disc = discountBadgeText {
-                            Text(disc)
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.shopRed)
-                                .clipShape(Capsule())
-                        }
-
-                        Spacer(minLength: 2)
-
-                        if product.isVerifiedAllTimeLow {
-                            Text("Minimo")
-                                .font(.system(size: 9.5, weight: .bold, design: .rounded))
+            ShopProductCardShell(
+                imageUrl: product.image_url,
+                maxPixelSize: 520,
+                imageHeight: 168,
+                surface: imageBackground,
+                badge: cardBadge,
+                subtitle: subtitleText,
+                title: product.titleWithoutLeadingBrand,
+                titleLines: 2,
+                currentPrice: product.current_price,
+                originalPrice: product.original_price,
+                zoomId: zoomId,
+                zoomNamespace: zoomNamespace,
+                trailingImageAction: {
+                    ShopWishlistHeartButton(product: matchedProduct, style: .whiteRing)
+                },
+                footer: {
+                    Group {
+                        if let matchedSize = matchedPreferredSize {
+                            Text("✓ Tg. \(matchedSize)")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundColor(.shopPurple)
+                                .lineLimit(1)
+                        } else if product.effectiveFreeShipping {
+                            Text("Sped. gratis")
+                                .font(.system(size: 11, weight: .medium, design: .rounded))
                                 .foregroundColor(.shopGreen)
-                                .padding(.horizontal, 6.5)
-                                .padding(.vertical, 3)
-                                .background(Color.shopGreenLight)
-                                .clipShape(Capsule())
+                                .lineLimit(1)
+                        } else {
+                            Color.clear
                         }
                     }
-                    .padding(8)
-
-                    VStack {
-                        Spacer()
-                        HStack(alignment: .bottom) {
-                            if let stores = product.multi_store_count, stores > 1 {
-                                Text("\(stores) negozi")
-                                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                                    .foregroundColor(.shopDark)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(Color.white.opacity(0.92))
-                                    .clipShape(Capsule())
-                                    .overlay(Capsule().stroke(Color.shopBorder, lineWidth: 0.7))
-                            }
-
-                            Spacer()
-
-                            ShopWishlistHeartButton(product: matchedProduct, style: .whiteRing)
-                        }
-                        .padding(8)
-                    }
-                    .frame(height: 170)
+                    .frame(height: 15, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 170)
-                .shopMatchedTransitionSource(id: zoomId, in: zoomNamespace)
-
-                Text(eyebrowText)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundColor(.shopTextMuted)
-                    .lineLimit(1)
-                    .padding(.top, 2)
-
-                Text(product.titleWithoutLeadingBrand)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.shopDark)
-                    .lineLimit(2)
-                    .lineSpacing(1.1)
-                    .frame(height: 33, alignment: .topLeading)
-
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(String(format: "%.2f €", product.current_price).replacingOccurrences(of: ".", with: ","))
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundColor(.shopDark)
-
-                    if let orig = product.original_price, orig > product.current_price {
-                        Text(String(format: "%.2f €", orig).replacingOccurrences(of: ".", with: ","))
-                            .font(.system(size: 11.5, weight: .regular))
-                            .foregroundColor(.shopTextMuted)
-                            .strikethrough()
-                            .lineLimit(1)
-                    }
-                }
-
-                HStack(spacing: 6) {
-                    if let matchedSize = matchedPreferredSize {
-                        Text("✓ Tg. \(matchedSize)")
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                            .foregroundColor(.shopPurple)
-                            .lineLimit(1)
-                    }
-
-                    if product.effectiveFreeShipping {
-                        Text(matchedPreferredSize == nil ? "Sped. gratis" : "· Gratis")
-                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                            .foregroundColor(.shopGreen)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 0)
-                }
-                .frame(height: 14)
-            }
+            )
         }
         .buttonStyle(ShopCardPressStyle.card)
         .contextMenu {

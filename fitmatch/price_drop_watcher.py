@@ -2,12 +2,18 @@ import logging
 import os
 import urllib.parse
 import uuid
-from datetime import datetime, timezone
-from typing import Dict, Any, List, Optional
-from fitmatch.supabase_client import SupabaseClient
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
+
 from fitmatch.push_service import APNsPushService
+from fitmatch.supabase_client import SupabaseClient
 
 logger = logging.getLogger("fitmatch.price_watcher")
+
+_GENERIC_SIZE_TOKENS = ("standard", "tutte", "tutte le taglie", "all", "none", "", "default")
+_FOOTWEAR_KEYWORDS = ("shoe", "scarpe", "running", "trail", "sneaker", "[shoes]")
+_APPAREL_KEYWORDS = ("top", "bottom", "jacket", "apparel", "maglia", "short", "pantalon", "[top]", "[bottom]", "[jacket]")
 
 
 def _normalize_size_token(raw: str) -> str:
@@ -47,13 +53,72 @@ def _offer_matches_size(available_sizes: Optional[List[Any]], required_size: str
     return False
 
 
+def _is_quiet_hours(
+    now_utc: Optional[datetime] = None,
+    tz_name: str = "Europe/Rome",
+    start_hour: int = 22,
+    end_hour: int = 8,
+    end_minute: int = 30,
+) -> bool:
+    """Return True during overnight quiet hours (default 22:00-08:30 Europe/Rome)."""
+    base_utc = now_utc or datetime.now(timezone.utc)
+    if base_utc.tzinfo is None:
+        base_utc = base_utc.replace(tzinfo=timezone.utc)
+    try:
+        local_dt = base_utc.astimezone(ZoneInfo(tz_name))
+    except Exception:
+        local_dt = base_utc.astimezone(timezone(timedelta(hours=1)))
+
+    minutes = local_dt.hour * 60 + local_dt.minute
+    return minutes >= (start_hour * 60) or minutes < (end_hour * 60 + end_minute)
+
+
+def _effective_offer_price(offer: Dict[str, Any]) -> float:
+    """Return item price plus shipping cost unless free shipping threshold is met."""
+    base = float(offer.get("price") or offer.get("current_price") or 0.0)
+    if base <= 0:
+        return 0.0
+    raw_ship = offer.get("shipping_cost")
+    ship = float(raw_ship) if raw_ship is not None else 0.0
+    raw_thresh = offer.get("free_shipping_threshold")
+    thresh = float(raw_thresh) if raw_thresh is not None else None
+    if ship > 0 and not (thresh is not None and thresh > 0 and base >= thresh):
+        return round(base + ship, 2)
+    return round(base, 2)
+
+
+def _resolve_fallback_profile_size(item: Dict[str, Any], pref: Optional[Dict[str, Any]]) -> str:
+    """Infer user's preferred size from profile when wishlist item has no explicit size."""
+    if not pref:
+        return ""
+    descriptor = f"{item.get('category') or ''} {item.get('product_id') or ''}".lower()
+    if any(kw in descriptor for kw in _FOOTWEAR_KEYWORDS):
+        return (pref.get("preferred_shoe_size") or "").strip()
+    if any(kw in descriptor for kw in _APPAREL_KEYWORDS):
+        return (pref.get("preferred_apparel_size") or "").strip()
+    return ""
+
+
+def _is_permanent_apns_token_error(push_res: Any) -> bool:
+    """Identify APNs responses indicating a dead/unregistered device token."""
+    if not isinstance(push_res, dict):
+        return False
+    code = push_res.get("status_code")
+    if code == 410:
+        return True
+    if code == 400:
+        reason = str(push_res.get("reason") or "")
+        return any(k in reason for k in ("BadDeviceToken", "Unregistered", "DeviceTokenNotForTopic"))
+    return False
+
+
 class PriceDropWatcher:
     """Automated server-side monitor for price drops on user saved items (Wishlist).
 
-    Resolves live offers directly via `store_offers.product_id` (preventing fuzzy
-    cross-product mismatches), validates size availability and user target thresholds,
-    inserts in-app notifications, dispatches APNs pushes, and keeps wishlist snapshot
-    fields (`current_price`, `store_id`, `store_name`, `product_url`, `discount_pct`)
+    Resolves live offers directly via `store_offers.product_id`, ranks offers by
+    shipping-inclusive price, checks quiet hours, 24h anti-oscillation cooldown,
+    profile size fallbacks, and historical lows (`price_history`), inserts in-app
+    notifications, dispatches grouped APNs pushes, and keeps wishlist snapshots
     in sync.
     """
 
@@ -129,6 +194,121 @@ class PriceDropWatcher:
         )
         return resp.get("status") in (200, 204)
 
+    def _fetch_recent_notifications(self, since_hours: int = 24) -> List[Dict[str, Any]]:
+        try:
+            if self.pipeline_secret:
+                resp = self.supabase._request(
+                    "rpc/pipeline_get_recent_notifications",
+                    method="POST",
+                    data={"p_secret": self.pipeline_secret, "p_since_hours": since_hours},
+                )
+                if resp.get("status") in (200, 201) and isinstance(resp.get("data"), list):
+                    return resp["data"]
+            cutoff = (datetime.now(timezone.utc) - timedelta(hours=since_hours)).isoformat()
+            q_cut = urllib.parse.quote(cutoff, safe="")
+            resp = self.supabase._request(
+                f"notifications?created_at=gte.{q_cut}"
+                f"&select=device_id,user_id,product_canonical_name,product_id,new_price,type,created_at&limit=500"
+            )
+            if resp.get("status") in (200, 201) and isinstance(resp.get("data"), list):
+                return resp["data"]
+        except Exception as e:
+            logger.debug(f"[Watcher] Could not fetch recent notifications: {e}")
+        return []
+
+    def _fetch_user_preferences(self) -> Dict[str, Dict[str, Any]]:
+        prefs_map: Dict[str, Dict[str, Any]] = {}
+        try:
+            rows: List[Dict[str, Any]] = []
+            if self.pipeline_secret:
+                resp = self.supabase._request(
+                    "rpc/pipeline_get_user_preferences_for_watcher",
+                    method="POST",
+                    data={"p_secret": self.pipeline_secret},
+                )
+                if resp.get("status") in (200, 201) and isinstance(resp.get("data"), list):
+                    rows = resp["data"]
+            if not rows:
+                resp = self.supabase._request(
+                    "user_preferences?select=user_id,device_id,preferred_shoe_size,preferred_apparel_size,"
+                    "notifications_enabled,min_discount_threshold&limit=2000"
+                )
+                if resp.get("status") in (200, 201) and isinstance(resp.get("data"), list):
+                    rows = resp["data"]
+            for row in rows:
+                if row.get("user_id"):
+                    prefs_map[f"u:{row['user_id']}"] = row
+                if row.get("device_id"):
+                    prefs_map[f"d:{row['device_id']}"] = row
+        except Exception as e:
+            logger.debug(f"[Watcher] Could not fetch user preferences: {e}")
+        return prefs_map
+
+    def _fetch_unread_counts(self) -> Dict[str, int]:
+        counts: Dict[str, int] = {}
+        if not self.pipeline_secret:
+            return counts
+        try:
+            resp = self.supabase._request(
+                "rpc/pipeline_get_unread_notification_counts",
+                method="POST",
+                data={"p_secret": self.pipeline_secret},
+            )
+            if resp.get("status") in (200, 201) and isinstance(resp.get("data"), list):
+                for row in resp["data"]:
+                    cnt = int(row.get("unread_count") or 0)
+                    if row.get("user_id"):
+                        k = f"u:{row['user_id']}"
+                        counts[k] = counts.get(k, 0) + cnt
+                    if row.get("device_id"):
+                        k = f"d:{row['device_id']}"
+                        counts[k] = counts.get(k, 0) + cnt
+        except Exception as e:
+            logger.debug(f"[Watcher] Could not fetch unread counts: {e}")
+        return counts
+
+    def _deactivate_device_token(self, device_token: str, reason: str = "") -> bool:
+        clean_token = (device_token or "").strip()
+        if not clean_token:
+            return False
+        try:
+            if self.pipeline_secret:
+                resp = self.supabase._request(
+                    "rpc/pipeline_deactivate_device_token",
+                    method="POST",
+                    data={"p_secret": self.pipeline_secret, "p_device_token": clean_token, "p_reason": reason},
+                )
+                if resp.get("status") in (200, 201) and resp.get("data") is True:
+                    return True
+            q_tok = urllib.parse.quote(clean_token, safe="")
+            resp = self.supabase._request(
+                f"device_tokens?device_token=eq.{q_tok}",
+                method="PATCH",
+                data={"is_active": False, "updated_at": datetime.now(timezone.utc).isoformat()},
+            )
+            return resp.get("status") in (200, 204)
+        except Exception as e:
+            logger.warning(f"[Watcher] Could not deactivate device token {clean_token[:10]}...: {e}")
+            return False
+
+    def _fetch_historical_min_price(self, offer_ids: List[str]) -> Optional[float]:
+        clean_ids = [str(oid).strip() for oid in offer_ids if oid]
+        if not clean_ids:
+            return None
+        try:
+            quoted = ",".join(f'"{urllib.parse.quote(oid, safe="")}"' for oid in clean_ids[:40])
+            resp = self.supabase._request(
+                f"price_history?offer_id=in.({quoted})&select=price&order=price.asc&limit=5"
+            )
+            rows = resp.get("data") or []
+            if not isinstance(rows, list) or len(rows) < 2:
+                return None
+            prices = [float(r["price"]) for r in rows if r.get("price") is not None and float(r["price"]) > 0]
+            return min(prices) if len(prices) >= 2 else None
+        except Exception as e:
+            logger.debug(f"[Watcher] Could not fetch price_history min: {e}")
+            return None
+
     def _fetch_live_offers_for_group(
         self,
         product_id: Optional[str],
@@ -141,7 +321,8 @@ class PriceDropWatcher:
                 f"store_offers?product_id=eq.{q_pid}"
                 f"&in_stock=neq.false&current_price=gt.0"
                 f"&order=current_price.asc&limit=60"
-                f"&select=id,product_id,store_id,store_name,current_price,original_price,discount_pct,product_url,image_url,available_sizes"
+                f"&select=id,product_id,store_id,store_name,current_price,original_price,discount_pct,"
+                f"product_url,image_url,available_sizes,shipping_cost,free_shipping_threshold"
             )
             rows = resp.get("data") or []
             if rows:
@@ -157,6 +338,8 @@ class PriceDropWatcher:
                         "url": r.get("product_url"),
                         "image_url": r.get("image_url"),
                         "available_sizes": r.get("available_sizes") or [],
+                        "shipping_cost": r.get("shipping_cost"),
+                        "free_shipping_threshold": r.get("free_shipping_threshold"),
                     }
                     for r in rows
                     if float(r.get("current_price") or 0.0) > 0
@@ -169,16 +352,33 @@ class PriceDropWatcher:
         top_product = live_matches[0]
         return top_product.get("offers") or []
 
-    async def run_check(self, min_drop_amount: float = 1.0) -> Dict[str, Any]:
+    async def run_check(
+        self,
+        min_drop_amount: float = 1.0,
+        respect_quiet_hours: bool = False,
+        now_utc: Optional[datetime] = None,
+    ) -> Dict[str, Any]:
         """Runs a complete price drop scan across all user wishlists and alerts."""
         logger.info("[Watcher] Starting server-side price drop check...")
         stats = {
             "wishlist_items_scanned": 0,
             "drops_detected": 0,
+            "restocks_detected": 0,
             "notifications_dispatched": 0,
             "devices_notified": 0,
-            "items_updated": []
+            "push_failures": 0,
+            "push_skipped": 0,
+            "drops_deduplicated": 0,
+            "tokens_deactivated": 0,
+            "deferred_quiet_hours": False,
+            "grouped_pushes": 0,
+            "items_updated": [],
         }
+
+        if respect_quiet_hours and _is_quiet_hours(now_utc):
+            stats["deferred_quiet_hours"] = True
+            logger.info("[Watcher] Quiet hours active (22:00-08:30 Europe/Rome); deferring scan to morning run.")
+            return stats
 
         # 1. Fetch active wishlist items from Supabase (both guest and authenticated via secure RPC)
         try:
@@ -192,6 +392,36 @@ class PriceDropWatcher:
             logger.info("[Watcher] No wishlist items currently registered.")
             return stats
 
+        recent_notifs = self._fetch_recent_notifications(since_hours=24)
+        prefs_map = self._fetch_user_preferences()
+        unread_map = self._fetch_unread_counts()
+
+        recent_price_index: Dict[tuple, float] = {}
+        recent_restock_keys: set = set()
+        for rn in recent_notifs:
+            rec_keys = []
+            if rn.get("user_id"):
+                rec_keys.append(f"u:{rn['user_id']}")
+            if rn.get("device_id"):
+                rec_keys.append(f"d:{rn['device_id']}")
+            prod_keys = []
+            if rn.get("product_id"):
+                prod_keys.append(f"pid:{str(rn['product_id']).strip().lower()}")
+            if rn.get("product_canonical_name"):
+                prod_keys.append(f"name:{str(rn['product_canonical_name']).strip().lower()}")
+            if (rn.get("type") or "").lower() == "back_in_stock":
+                for rk in rec_keys:
+                    for pk in prod_keys:
+                        recent_restock_keys.add((rk, pk))
+            if rn.get("new_price") is None:
+                continue
+            r_price = float(rn["new_price"])
+            for rk in rec_keys:
+                for pk in prod_keys:
+                    prev = recent_price_index.get((rk, pk))
+                    if prev is None or r_price < prev:
+                        recent_price_index[(rk, pk)] = r_price
+
         # Group by (product_id or lower(canonical_name)) to minimize DB queries
         grouped: Dict[str, Dict[str, Any]] = {}
         for row in wishlist_rows:
@@ -203,7 +433,10 @@ class PriceDropWatcher:
             bucket = grouped.setdefault(key, {"product_id": pid, "canonical_name": c_name, "items": []})
             bucket["items"].append(row)
 
-        for _, group in grouped.items():
+        hist_min_cache: Dict[str, Optional[float]] = {}
+        pending_pushes: Dict[str, Dict[str, Any]] = {}
+
+        for group_key, group in grouped.items():
             pid = group["product_id"]
             c_name = group["canonical_name"]
             user_items = group["items"]
@@ -217,6 +450,8 @@ class PriceDropWatcher:
             if not offers:
                 continue
 
+            has_size_data = any(bool(o.get("available_sizes")) for o in offers)
+
             for item in user_items:
                 device_id = item.get("device_id")
                 user_id = item.get("user_id")
@@ -226,16 +461,27 @@ class PriceDropWatcher:
                 if item.get("is_alert_enabled") is False:
                     continue
 
+                pref = (
+                    prefs_map.get(f"u:{user_id}") if user_id else None
+                ) or (
+                    prefs_map.get(f"d:{device_id}") if device_id else None
+                )
+                if pref and pref.get("notifications_enabled") is False:
+                    stats["push_skipped"] += 1
+                    continue
+
                 old_price = float(item.get("current_price") or 0.0)
                 if old_price <= 0:
                     continue
 
                 req_size = (item.get("selected_size") or "").strip()
-                is_specific_size = bool(
-                    req_size and req_size.lower() not in (
-                        "standard", "tutte", "tutte le taglie", "all", "none", "", "default"
-                    )
-                )
+                is_specific_size = bool(req_size and req_size.lower() not in _GENERIC_SIZE_TOKENS)
+                if not is_specific_size and has_size_data:
+                    fallback_size = _resolve_fallback_profile_size(item, pref)
+                    if fallback_size and fallback_size.lower() not in _GENERIC_SIZE_TOKENS:
+                        req_size = fallback_size
+                        is_specific_size = True
+
                 target_price = float(item["target_alert_price"]) if item.get("target_alert_price") is not None else None
 
                 valid_offers = []
@@ -250,39 +496,142 @@ class PriceDropWatcher:
                         continue
                     valid_offers.append(o)
 
+                prev_size_in_stock = item.get("last_size_in_stock")
+
                 if not valid_offers:
+                    if is_specific_size and has_size_data and prev_size_in_stock is not False and item.get("id"):
+                        try:
+                            self._update_wishlist_snapshot(
+                                str(item["id"]),
+                                {"last_size_in_stock": False, "updated_at": datetime.now(timezone.utc).isoformat()},
+                            )
+                        except Exception as e:
+                            logger.debug(f"[Watcher] Failed setting last_size_in_stock=False for {item.get('id')}: {e}")
                     continue
 
-                best_offer = min(valid_offers, key=lambda x: float(x.get("price") or x.get("current_price") or 0.0))
+                best_offer = min(valid_offers, key=_effective_offer_price)
                 best_price = float(best_offer.get("price") or best_offer.get("current_price") or 0.0)
+                best_effective_price = _effective_offer_price(best_offer)
 
-                is_target_reached = bool(target_price is not None and best_price <= target_price + 0.01)
-                if target_price is not None and not is_target_reached:
-                    continue
-
-                if best_price >= (old_price - min_drop_amount):
-                    continue
-
-                savings = old_price - best_price
+                is_target_reached = bool(target_price is not None and best_effective_price <= target_price + 0.01)
+                savings = old_price - best_effective_price
                 disc_pct = round((savings / old_price) * 100.0, 1) if old_price > 0 else 0.0
+
+                is_price_drop_alert = bool(
+                    (target_price is None or is_target_reached)
+                    and best_effective_price < (old_price - min_drop_amount)
+                    and (is_target_reached or savings >= max(min_drop_amount, 5.0) or disc_pct >= 5.0)
+                )
+
+                rec_keys = ([f"u:{user_id}"] if user_id else []) + ([f"d:{device_id}"] if device_id else [])
+                prod_keys = ([f"pid:{pid.lower()}"] if pid else []) + ([f"name:{c_name.lower()}"] if c_name else [])
+
+                is_restock_alert = bool(is_specific_size and prev_size_in_stock is False)
+                if is_restock_alert and any((rk, pk) in recent_restock_keys for rk in rec_keys for pk in prod_keys):
+                    is_restock_alert = False
+                    stats["drops_deduplicated"] += 1
+
+                if not is_price_drop_alert and not is_restock_alert:
+                    if is_specific_size and prev_size_in_stock is None and item.get("id"):
+                        try:
+                            self._update_wishlist_snapshot(
+                                str(item["id"]),
+                                {"last_size_in_stock": True, "updated_at": datetime.now(timezone.utc).isoformat()},
+                            )
+                        except Exception as e:
+                            logger.debug(f"[Watcher] Failed setting baseline last_size_in_stock=True for {item.get('id')}: {e}")
+                    continue
+
+                # Server-side 24h anti-oscillation deduplication for price drops
+                if is_price_drop_alert:
+                    prev_notified_price: Optional[float] = None
+                    for rk in rec_keys:
+                        for pk in prod_keys:
+                            cand = recent_price_index.get((rk, pk))
+                            if cand is not None and (prev_notified_price is None or cand < prev_notified_price):
+                                prev_notified_price = cand
+
+                    if prev_notified_price is not None:
+                        is_dup_price = (best_effective_price >= (prev_notified_price - 0.50)) or (
+                            not is_target_reached
+                            and prev_notified_price > 0
+                            and ((prev_notified_price - best_effective_price) / prev_notified_price) < 0.10
+                        )
+                        if is_dup_price:
+                            stats["drops_deduplicated"] += 1
+                            if not is_restock_alert:
+                                continue
+                            is_price_drop_alert = False
+
+                if group_key not in hist_min_cache:
+                    offer_ids = [str(o.get("id")) for o in offers if o.get("id")]
+                    hist_min_cache[group_key] = self._fetch_historical_min_price(offer_ids)
+                hist_min = hist_min_cache[group_key]
+                is_all_time_low = bool(
+                    is_price_drop_alert and hist_min is not None and best_price <= (hist_min + 0.01) and best_price < old_price
+                )
+
+                orig_price = float(item.get("original_price") or best_offer.get("original_price") or 0.0)
+                saved_ref = float(item.get("saved_price") or 0.0)
+                drop_from_saved_pct = (
+                    round(((saved_ref - best_price) / saved_ref) * 100.0, 1)
+                    if saved_ref > best_price > 0
+                    else 0.0
+                )
+                total_discount_pct = (
+                    round(((orig_price - best_price) / orig_price) * 100.0, 1)
+                    if orig_price > best_price > 0
+                    else float(best_offer.get("discount_pct") or 0.0)
+                )
+                effective_discount_pct = max(disc_pct, drop_from_saved_pct, total_discount_pct)
+
                 store_id = best_offer.get("store_id") or item.get("store_id")
                 store_name = best_offer.get("store_name") or item.get("store_name") or "Negozio Partner"
                 offer_url = best_offer.get("url") or best_offer.get("product_url") or item.get("product_url")
                 img_url = best_offer.get("image_url") or item.get("image_url")
+                resolved_pid = best_offer.get("product_id") or pid
 
-                notif_type = "target_reached" if is_target_reached else "price_drop"
+                ship_note = f" (€{best_effective_price:.2f} sped. incl.)" if best_effective_price > best_price else ""
 
-                if is_target_reached:
+                if is_restock_alert and is_price_drop_alert:
+                    notif_type = "back_in_stock"
+                    title = f"✅ Taglia {req_size} Tornata + Ribasso!"
+                    subtitle = f"{c_name} disponibile in taglia {req_size} a €{best_price:.2f} (-{disc_pct:.0f}%)"
+                    body = f"Tornata su {store_name} a €{best_price:.2f}{ship_note} (era €{old_price:.2f}). Affrettati!"
+                elif is_restock_alert:
+                    notif_type = "back_in_stock"
+                    title = f"✅ Taglia {req_size} Tornata Disponibile!"
+                    subtitle = f"{c_name} è di nuovo disponibile in taglia {req_size}"
+                    body = f"Disponibile su {store_name} a €{best_price:.2f}{ship_note}. Tocca per vedere l'offerta."
+                elif is_target_reached and is_all_time_low:
+                    notif_type = "target_reached"
+                    title = "🏆 Minimo Storico e Soglia Raggiunta!"
+                    subtitle = f"{c_name} è sceso sotto €{target_price:.2f} al minimo storico!"
+                    body = f"Nuovo prezzo: €{best_price:.2f}{ship_note} su {store_name} (era €{old_price:.2f})."
+                elif is_target_reached:
+                    notif_type = "target_reached"
                     title = "🎯 Soglia Raggiunta FitMatch!"
                     subtitle = f"{c_name} è sceso sotto €{target_price:.2f}!"
-                    body = f"Nuovo prezzo: €{best_price:.2f} su {store_name} (era €{old_price:.2f}). Approfittane subito!"
+                    body = f"Nuovo prezzo: €{best_price:.2f}{ship_note} su {store_name} (era €{old_price:.2f}). Approfittane subito!"
+                elif is_all_time_low:
+                    notif_type = "price_drop"
+                    title = "🏆 Minimo Storico FitMatch!"
+                    subtitle = f"{c_name} al prezzo più basso di sempre (-{disc_pct:.0f}%)"
+                    body = f"Nuovo minimo: €{best_price:.2f}{ship_note} su {store_name} (era €{old_price:.2f})."
                 else:
+                    notif_type = "price_drop"
                     title = "🔥 Calo Prezzo FitMatch!"
                     subtitle = f"{c_name} è calato di €{savings:.2f} (-{disc_pct:.0f}%)"
-                    body = f"Nuovo miglior prezzo: €{best_price:.2f} su {store_name} (era €{old_price:.2f})."
+                    body = f"Nuovo miglior prezzo: €{best_price:.2f}{ship_note} su {store_name} (era €{old_price:.2f})."
 
-                stats["drops_detected"] += 1
-                logger.info(f"[Watcher] Price drop detected for '{c_name}': €{old_price:.2f} -> €{best_price:.2f} on {store_name}")
+                if is_price_drop_alert:
+                    stats["drops_detected"] += 1
+                if is_restock_alert:
+                    stats["restocks_detected"] += 1
+                logger.info(
+                    f"[Watcher] Alert for '{c_name}': €{old_price:.2f} -> €{best_price:.2f} "
+                    f"(eff €{best_effective_price:.2f}, drop={is_price_drop_alert}, restock={is_restock_alert}, atl={is_all_time_low}) on {store_name}"
+                )
 
                 # 1. Insert in-app notification in Supabase
                 notif_id = str(uuid.uuid4())
@@ -295,14 +644,15 @@ class PriceDropWatcher:
                     "subtitle": subtitle,
                     "body": body,
                     "product_canonical_name": c_name,
+                    "product_id": resolved_pid,
                     "store_id": store_id,
                     "store_name": store_name,
-                    "old_price": old_price,
+                    "old_price": old_price if is_price_drop_alert else (orig_price if orig_price > best_price else None),
                     "new_price": best_price,
-                    "discount_pct": disc_pct,
+                    "discount_pct": disc_pct if is_price_drop_alert else (total_discount_pct if total_discount_pct > 0 else None),
                     "action_url": offer_url,
                     "image_url": img_url,
-                    "is_read": False
+                    "is_read": False,
                 }
                 try:
                     if self._insert_notification(notif_payload):
@@ -310,65 +660,89 @@ class PriceDropWatcher:
                 except Exception as e:
                     logger.error(f"[Watcher] Error recording notification in Supabase: {e}")
 
-                # 2. Find device tokens (by device_id or user_id) and dispatch APNs push
+                for rk in rec_keys:
+                    for pk in prod_keys:
+                        if is_price_drop_alert:
+                            recent_price_index[(rk, pk)] = best_effective_price
+                        if is_restock_alert:
+                            recent_restock_keys.add((rk, pk))
+
+                # 2. Queue APNs push payloads per active device token (sent grouped after scan)
                 if device_id or user_id:
                     try:
                         tokens = self._fetch_device_tokens(device_id, user_id)
                         for t_rec in tokens:
                             token = t_rec.get("device_token")
+                            if not token or t_rec.get("notify_price_drop") is False:
+                                stats["push_skipped"] += 1
+                                continue
                             env = t_rec.get("environment", "production")
                             min_pct = float(t_rec.get("min_discount_pct") or 0.0)
 
-                            if not is_target_reached and disc_pct < min_pct:
+                            if (
+                                not is_target_reached
+                                and not is_all_time_low
+                                and not is_restock_alert
+                                and effective_discount_pct < min_pct
+                            ):
+                                stats["push_skipped"] += 1
+                                logger.info(
+                                    f"[Watcher] Skipping APNs push for '{c_name}': effective discount {effective_discount_pct:.1f}% < min {min_pct:.1f}%"
+                                )
                                 continue
 
-                            custom_data = {
-                                "notification_id": notif_id,
-                                "product": c_name,
-                                "type": notif_type,
-                                "url": offer_url,
-                                "price": best_price,
-                                "old_price": old_price,
-                                "store_name": store_name,
-                                "store_id": store_id,
-                                "image_url": img_url
-                            }
-                            await self.push_service.send_push(
-                                device_token=token,
-                                title=title,
-                                subtitle=subtitle,
-                                body=body,
-                                sound="default",
-                                custom_data=custom_data,
-                                environment=env
+                            bundle = pending_pushes.setdefault(
+                                token,
+                                {
+                                    "environment": env,
+                                    "user_id": user_id,
+                                    "device_id": device_id,
+                                    "alerts": [],
+                                },
                             )
-                            stats["devices_notified"] += 1
+                            bundle["alerts"].append(
+                                {
+                                    "notification_id": notif_id,
+                                    "product": c_name,
+                                    "product_id": resolved_pid,
+                                    "type": notif_type,
+                                    "title": title,
+                                    "subtitle": subtitle,
+                                    "body": body,
+                                    "url": offer_url,
+                                    "price": best_price,
+                                    "old_price": old_price,
+                                    "disc_pct": disc_pct,
+                                    "store_name": store_name,
+                                    "store_id": store_id,
+                                    "image_url": img_url,
+                                    "is_target_reached": is_target_reached,
+                                    "is_all_time_low": is_all_time_low,
+                                    "is_restock": is_restock_alert,
+                                    "size": req_size if is_specific_size else None,
+                                }
+                            )
                     except Exception as e:
-                        logger.error(f"[Watcher] Error dispatching push to device {device_id}: {e}")
+                        logger.error(f"[Watcher] Error collecting push tokens for device {device_id}: {e}")
 
                 # 3. Sync full best-offer snapshot on wishlist row (keeping saved_price untouched!)
                 try:
                     w_id = item.get("id")
                     if w_id:
-                        orig_price = float(item.get("original_price") or best_offer.get("original_price") or 0.0)
-                        updated_disc = (
-                            round(((orig_price - best_price) / orig_price) * 100.0, 1)
-                            if orig_price > best_price
-                            else float(best_offer.get("discount_pct") or 0.0)
-                        )
                         patch_payload: Dict[str, Any] = {
                             "current_price": best_price,
                             "store_name": store_name,
-                            "discount_pct": updated_disc,
+                            "discount_pct": total_discount_pct,
                             "updated_at": datetime.now(timezone.utc).isoformat(),
                         }
+                        if is_specific_size:
+                            patch_payload["last_size_in_stock"] = True
                         if store_id:
                             patch_payload["store_id"] = store_id
                         if offer_url:
                             patch_payload["product_url"] = offer_url
                         if img_url:
                             patch_payload["image_url"] = img_url
-                        resolved_pid = best_offer.get("product_id") or pid
                         if resolved_pid and not item.get("product_id"):
                             patch_payload["product_id"] = resolved_pid
 
@@ -376,6 +750,102 @@ class PriceDropWatcher:
                         stats["items_updated"].append({"id": w_id, "name": c_name, "new_price": best_price})
                 except Exception as e:
                     logger.error(f"[Watcher] Error updating wishlist item price: {e}")
+
+        # 4. Dispatch at most 1 grouped push per device token, with real unread badge and dead-token cleanup
+        for token, bundle in pending_pushes.items():
+            alerts = bundle["alerts"]
+            if not alerts:
+                continue
+
+            uid = bundle.get("user_id")
+            did = bundle.get("device_id")
+            unread_base = (
+                unread_map.get(f"u:{uid}", 0) if uid else unread_map.get(f"d:{did}", 0)
+            )
+            badge = max(1, unread_base + len(alerts))
+
+            if len(alerts) == 1:
+                alert = alerts[0]
+                push_title = alert["title"]
+                push_subtitle = alert["subtitle"]
+                push_body = alert["body"]
+                custom_data = {
+                    "notification_id": alert["notification_id"],
+                    "product": alert["product"],
+                    "product_id": alert["product_id"],
+                    "type": alert["type"],
+                    "url": alert["url"],
+                    "price": alert["price"],
+                    "old_price": alert["old_price"],
+                    "store_name": alert["store_name"],
+                    "store_id": alert["store_id"],
+                    "image_url": alert["image_url"],
+                    "is_all_time_low": alert["is_all_time_low"],
+                }
+                if alert.get("size"):
+                    custom_data["size"] = alert["size"]
+            else:
+                alerts_sorted = sorted(
+                    alerts,
+                    key=lambda a: (
+                        bool(a["is_target_reached"]),
+                        bool(a.get("is_restock")),
+                        bool(a["is_all_time_low"]),
+                        float(a["disc_pct"]),
+                    ),
+                    reverse=True,
+                )
+                top = alerts_sorted[0]
+                if all(a.get("is_restock") for a in alerts_sorted):
+                    push_title = f"✅ {len(alerts_sorted)} taglie tornate disponibili!"
+                elif any(a.get("is_restock") for a in alerts_sorted):
+                    push_title = f"🔥 {len(alerts_sorted)} aggiornamenti nella tua Wishlist!"
+                else:
+                    push_title = f"🔥 {len(alerts_sorted)} ribassi nella tua Wishlist!"
+                push_subtitle = f"{top['product']} a €{top['price']:.2f} e altri {len(alerts_sorted) - 1}"
+                push_body = " • ".join(f"{a['product']} (€{a['price']:.2f})" for a in alerts_sorted[:3])
+                custom_data = {
+                    "type": "price_drop_digest",
+                    "count": len(alerts_sorted),
+                    "notification_id": top["notification_id"],
+                    "product": top["product"],
+                    "product_id": top["product_id"],
+                    "url": top["url"],
+                    "image_url": top["image_url"],
+                }
+                if top.get("size"):
+                    custom_data["size"] = top["size"]
+                stats["grouped_pushes"] += 1
+
+            try:
+                push_res = await self.push_service.send_push(
+                    device_token=token,
+                    title=push_title,
+                    subtitle=push_subtitle,
+                    body=push_body,
+                    badge=badge,
+                    sound="default",
+                    custom_data=custom_data,
+                    environment=bundle["environment"],
+                )
+                push_ok = (
+                    push_res is True
+                    or (
+                        isinstance(push_res, dict)
+                        and (push_res.get("status") == "sent" or push_res.get("ok") is True)
+                    )
+                )
+                if push_ok:
+                    stats["devices_notified"] += 1
+                else:
+                    stats["push_failures"] += 1
+                    logger.warning(f"[Watcher] APNs push not delivered to {str(token)[:10]}...: {push_res}")
+                    if _is_permanent_apns_token_error(push_res):
+                        if self._deactivate_device_token(token, str(push_res.get("reason") or "")):
+                            stats["tokens_deactivated"] += 1
+            except Exception as e:
+                stats["push_failures"] += 1
+                logger.error(f"[Watcher] Error dispatching APNs push to {str(token)[:10]}...: {e}")
 
         logger.info(f"[Watcher] Price drop check complete: {stats}")
         return stats

@@ -3362,171 +3362,183 @@ class SupabaseManager: ObservableObject {
         let trimmed = productId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        struct ProductMetaRow: Codable {
-            let id: String
-            let canonical_name: String
-            let brand: String?
-            let category: String?
-            let gender: String?
-            let image_url: String?
-            let gallery_images: [String]?
-        }
-        struct SiblingOfferRow: Codable {
-            let id: String
-            let product_id: String?
-            let store_id: String
-            let store_name: String
-            let raw_title: String
-            let current_price: Double
-            let original_price: Double?
-            let discount_pct: Double?
-            let product_url: String
-            let image_url: String?
-            let gallery_images: [String]?
-            let available_sizes: [String]?
-            let in_stock: Bool?
-            let shipping_cost: Double?
-            let free_shipping_threshold: Double?
-            let courier: String?
-            let last_checked_at: String?
-        }
-
-        var allowed = CharacterSet.urlQueryAllowed
-        allowed.remove(charactersIn: "&=+#")
-        guard let encPid = trimmed.addingPercentEncoding(withAllowedCharacters: allowed),
-              let offersUrl = URL(string: "\(restURL)/store_offers?product_id=eq.\(encPid)&in_stock=neq.false&current_price=gt.0&order=current_price.asc&limit=80&select=id,product_id,store_id,store_name,raw_title,current_price,original_price,discount_pct,product_url,image_url,gallery_images,available_sizes,in_stock,shipping_cost,free_shipping_threshold,courier,last_checked_at"),
-              let prodUrl = URL(string: "\(restURL)/products?id=eq.\(encPid)&select=id,canonical_name,brand,category,gender,image_url,gallery_images&limit=1") else {
-            return nil
-        }
-
+        let restBase = self.restURL
         let headers = makeHeaders(isPublic: true)
-        var offersReq = URLRequest(url: offersUrl)
-        var prodReq = URLRequest(url: prodUrl)
-        for (k, v) in headers {
-            offersReq.setValue(v, forHTTPHeaderField: k)
-            prodReq.setValue(v, forHTTPHeaderField: k)
-        }
+        let urlSession = self.session
 
-        async let offersFetch = session.data(for: offersReq)
-        async let prodFetch = session.data(for: prodReq)
+        return await Task.detached(priority: .userInitiated) { () -> MatchedProduct? in
+            struct ProductMetaRow: Codable {
+                let id: String
+                let canonical_name: String
+                let brand: String?
+                let category: String?
+                let gender: String?
+                let image_url: String?
+                let gallery_images: [String]?
+            }
+            struct SiblingOfferRow: Codable {
+                let id: String
+                let product_id: String?
+                let store_id: String
+                let store_name: String
+                let raw_title: String
+                let current_price: Double
+                let original_price: Double?
+                let discount_pct: Double?
+                let product_url: String
+                let image_url: String?
+                let gallery_images: [String]?
+                let available_sizes: [String]?
+                let in_stock: Bool?
+                let shipping_cost: Double?
+                let free_shipping_threshold: Double?
+                let courier: String?
+                let last_checked_at: String?
+            }
 
-        guard let (offersData, offersResp) = try? await offersFetch,
-              let offersHttp = offersResp as? HTTPURLResponse, offersHttp.statusCode == 200,
-              let siblingRows = try? JSONDecoder().decode([SiblingOfferRow].self, from: offersData),
-              !siblingRows.isEmpty else {
-            return nil
-        }
-
-        var prodMeta: ProductMetaRow? = nil
-        if let (prodData, prodResp) = try? await prodFetch,
-           let prodHttp = prodResp as? HTTPURLResponse, prodHttp.statusCode == 200,
-           let decoded = try? JSONDecoder().decode([ProductMetaRow].self, from: prodData) {
-            prodMeta = decoded.first
-        }
-
-        var seenOfferIds = Set<String>()
-        var mappedOffers: [Offer] = []
-        for row in siblingRows {
-            let dedupKey = "\(row.store_id.lowercased())_\(row.product_url)"
-            guard !seenOfferIds.contains(dedupKey) else { continue }
-            seenOfferIds.insert(dedupKey)
-
-            let effBrand = prodMeta?.brand ?? ProductBrandHelper.extractBrand(from: row.raw_title, fallback: row.store_name)
-            let cleanTitle = DealTitleSanitizer.clean(row.raw_title, brand: effBrand, canonicalName: prodMeta?.canonical_name)
-            let effShip: Double? = {
-                if let t = row.free_shipping_threshold, t > 0, row.current_price >= t { return 0.0 }
-                if let s = row.shipping_cost { return s }
-                if let rule = DynamicCatalogRegistry.shared.shippingRule(for: row.store_id) {
-                    if let t = row.free_shipping_threshold ?? rule.threshold, row.current_price >= t { return 0.0 }
-                    return rule.standard
-                }
+            var allowed = CharacterSet.urlQueryAllowed
+            allowed.remove(charactersIn: "&=+#")
+            guard let encPid = trimmed.addingPercentEncoding(withAllowedCharacters: allowed),
+                  let offersUrl = URL(string: "\(restBase)/store_offers?product_id=eq.\(encPid)&in_stock=neq.false&current_price=gt.0&order=current_price.asc&limit=80&select=id,product_id,store_id,store_name,raw_title,current_price,original_price,discount_pct,product_url,image_url,gallery_images,available_sizes,in_stock,shipping_cost,free_shipping_threshold,courier,last_checked_at"),
+                  let prodUrl = URL(string: "\(restBase)/products?id=eq.\(encPid)&select=id,canonical_name,brand,category,gender,image_url,gallery_images&limit=1") else {
                 return nil
+            }
+
+            let offersReq: URLRequest = {
+                var req = URLRequest(url: offersUrl)
+                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+                return req
             }()
-            let effDiscount: Double? = {
-                if let d = row.discount_pct, d > 0 { return d }
-                if let orig = row.original_price, orig > row.current_price {
-                    return ((orig - row.current_price) / orig) * 100.0
-                }
+            let prodReq: URLRequest = {
+                var req = URLRequest(url: prodUrl)
+                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+                return req
+            }()
+
+            async let offersFetch = urlSession.data(for: offersReq)
+            async let prodFetch = urlSession.data(for: prodReq)
+
+            guard let (offersData, offersResp) = try? await offersFetch,
+                  let offersHttp = offersResp as? HTTPURLResponse, offersHttp.statusCode == 200,
+                  let siblingRows = try? JSONDecoder().decode([SiblingOfferRow].self, from: offersData),
+                  !siblingRows.isEmpty else {
                 return nil
+            }
+
+            var prodMeta: ProductMetaRow? = nil
+            if let (prodData, prodResp) = try? await prodFetch,
+               let prodHttp = prodResp as? HTTPURLResponse, prodHttp.statusCode == 200,
+               let decoded = try? JSONDecoder().decode([ProductMetaRow].self, from: prodData) {
+                prodMeta = decoded.first
+            }
+
+            var seenOfferIds = Set<String>()
+            var mappedOffers: [Offer] = []
+            mappedOffers.reserveCapacity(siblingRows.count)
+            for row in siblingRows {
+                let dedupKey = "\(row.store_id.lowercased())_\(row.product_url)"
+                guard !seenOfferIds.contains(dedupKey) else { continue }
+                seenOfferIds.insert(dedupKey)
+
+                let effBrand = prodMeta?.brand ?? ProductBrandHelper.extractBrand(from: row.raw_title, fallback: row.store_name)
+                let cleanTitle = DealTitleSanitizer.clean(row.raw_title, brand: effBrand, canonicalName: prodMeta?.canonical_name)
+                let effShip: Double? = {
+                    if let t = row.free_shipping_threshold, t > 0, row.current_price >= t { return 0.0 }
+                    if let s = row.shipping_cost { return s }
+                    if let rule = DynamicCatalogRegistry.shared.shippingRule(for: row.store_id) {
+                        if let t = row.free_shipping_threshold ?? rule.threshold, row.current_price >= t { return 0.0 }
+                        return rule.standard
+                    }
+                    return nil
+                }()
+                let effDiscount: Double? = {
+                    if let d = row.discount_pct, d > 0 { return d }
+                    if let orig = row.original_price, orig > row.current_price {
+                        return ((orig - row.current_price) / orig) * 100.0
+                    }
+                    return nil
+                }()
+
+                mappedOffers.append(Offer(
+                    store_id: row.store_id,
+                    store_name: row.store_name,
+                    product_id: row.product_id ?? trimmed,
+                    title: cleanTitle,
+                    brand: effBrand,
+                    price: row.current_price,
+                    original_price: row.original_price,
+                    discount_pct: effDiscount,
+                    savings: (row.original_price ?? row.current_price) - row.current_price,
+                    url: row.product_url,
+                    image_url: row.image_url,
+                    gallery_images: row.gallery_images,
+                    available_sizes: row.available_sizes ?? [],
+                    in_stock: row.in_stock ?? true,
+                    shipping_cost: effShip,
+                    total_price: effShip.map { row.current_price + $0 },
+                    is_free_shipping: effShip.map { $0 <= 0.001 },
+                    shipping_label: effShip.map { $0 <= 0.001 ? "Sped. Gratis" : String(format: "+ €%.2f sped.", $0) },
+                    free_shipping_threshold: row.free_shipping_threshold,
+                    courier: row.courier,
+                    last_checked_at: row.last_checked_at
+                ))
+            }
+
+            guard !mappedOffers.isEmpty else { return nil }
+            mappedOffers.sort { $0.calculatedTotalPrice < $1.calculatedTotalPrice }
+
+            let minPrice = mappedOffers.map(\.price).min() ?? mappedOffers.first!.price
+            let maxPrice = mappedOffers.map(\.price).max() ?? mappedOffers.last!.price
+            let distinctStoreCount = Set(mappedOffers.map { $0.store_id.lowercased() }).count
+            let crossSavings: Double? = (distinctStoreCount > 1 && maxPrice - minPrice > 1.0) ? (maxPrice - minPrice) : nil
+
+            // Prioritize the tapped/preferred offer's own images first so the product hero never swaps to a mismatched colorway
+            let preferredOffer: Offer? = {
+                if let prefUrl = preferredOfferUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !prefUrl.isEmpty,
+                   let matched = mappedOffers.first(where: { $0.url.trimmingCharacters(in: .whitespacesAndNewlines) == prefUrl }) {
+                    return matched
+                }
+                return mappedOffers.first
             }()
 
-            mappedOffers.append(Offer(
-                store_id: row.store_id,
-                store_name: row.store_name,
-                product_id: row.product_id ?? trimmed,
-                title: cleanTitle,
-                brand: effBrand,
-                price: row.current_price,
-                original_price: row.original_price,
-                discount_pct: effDiscount,
-                savings: (row.original_price ?? row.current_price) - row.current_price,
-                url: row.product_url,
-                image_url: row.image_url,
-                gallery_images: row.gallery_images,
-                available_sizes: row.available_sizes ?? [],
-                in_stock: row.in_stock ?? true,
-                shipping_cost: effShip,
-                total_price: effShip.map { row.current_price + $0 },
-                is_free_shipping: effShip.map { $0 <= 0.001 },
-                shipping_label: effShip.map { $0 <= 0.001 ? "Sped. Gratis" : String(format: "+ €%.2f sped.", $0) },
-                free_shipping_threshold: row.free_shipping_threshold,
-                courier: row.courier,
-                last_checked_at: row.last_checked_at
-            ))
-        }
-
-        guard !mappedOffers.isEmpty else { return nil }
-        mappedOffers.sort { $0.calculatedTotalPrice < $1.calculatedTotalPrice }
-
-        let minPrice = mappedOffers.map(\.price).min() ?? mappedOffers.first!.price
-        let maxPrice = mappedOffers.map(\.price).max() ?? mappedOffers.last!.price
-        let distinctStoreCount = Set(mappedOffers.map { $0.store_id.lowercased() }).count
-        let crossSavings: Double? = (distinctStoreCount > 1 && maxPrice - minPrice > 1.0) ? (maxPrice - minPrice) : nil
-
-        // Prioritize the tapped/preferred offer's own images first so the product hero never swaps to a mismatched colorway
-        let preferredOffer: Offer? = {
-            if let prefUrl = preferredOfferUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !prefUrl.isEmpty,
-               let matched = mappedOffers.first(where: { $0.url.trimmingCharacters(in: .whitespacesAndNewlines) == prefUrl }) {
-                return matched
+            var allGallery: [String] = []
+            var seenGallery = Set<String>()
+            func appendGallery(_ img: String) {
+                if seenGallery.insert(img).inserted {
+                    allGallery.append(img)
+                }
             }
-            return mappedOffers.first
-        }()
-
-        var allGallery: [String] = []
-        if let pref = preferredOffer {
-            for img in pref.allImages where !allGallery.contains(img) {
-                allGallery.append(img)
+            if let pref = preferredOffer {
+                for img in pref.allImages { appendGallery(img) }
             }
-        }
-        for off in mappedOffers {
-            for img in off.allImages where !allGallery.contains(img) {
-                allGallery.append(img)
+            for off in mappedOffers {
+                for img in off.allImages { appendGallery(img) }
             }
-        }
-        if let pImg = prodMeta?.image_url, !pImg.isEmpty, !allGallery.contains(pImg) {
-            allGallery.append(pImg)
-        }
-        for g in prodMeta?.gallery_images ?? [] where !g.isEmpty && !allGallery.contains(g) {
-            allGallery.append(g)
-        }
+            if let pImg = prodMeta?.image_url, !pImg.isEmpty {
+                appendGallery(pImg)
+            }
+            for g in prodMeta?.gallery_images ?? [] where !g.isEmpty {
+                appendGallery(g)
+            }
 
-        let canonical = DealTitleSanitizer.clean(
-            prodMeta?.canonical_name ?? mappedOffers.first!.title,
-            brand: prodMeta?.brand
-        )
-        return MatchedProduct(
-            id_val: prodMeta?.id ?? trimmed,
-            canonical_name: canonical,
-            brand: prodMeta?.brand ?? mappedOffers.first?.effectiveBrand,
-            category: prodMeta?.category,
-            image_url: preferredOffer?.allImages.first ?? allGallery.first ?? prodMeta?.image_url,
-            gallery_images: allGallery.isEmpty ? nil : allGallery,
-            gender: prodMeta?.gender,
-            offers: mappedOffers,
-            best_price: minPrice,
-            highest_price: maxPrice,
-            cross_store_savings: crossSavings
-        )
+            let canonical = DealTitleSanitizer.clean(
+                prodMeta?.canonical_name ?? mappedOffers.first!.title,
+                brand: prodMeta?.brand
+            )
+            return MatchedProduct(
+                id_val: prodMeta?.id ?? trimmed,
+                canonical_name: canonical,
+                brand: prodMeta?.brand ?? mappedOffers.first?.effectiveBrand,
+                category: prodMeta?.category,
+                image_url: preferredOffer?.allImages.first ?? allGallery.first ?? prodMeta?.image_url,
+                gallery_images: allGallery.isEmpty ? nil : allGallery,
+                gender: prodMeta?.gender,
+                offers: mappedOffers,
+                best_price: minPrice,
+                highest_price: maxPrice,
+                cross_store_savings: crossSavings
+            )
+        }.value
     }
 
     /// Fetches category-, gender-, and price-aligned related products directly from Supabase
@@ -3579,40 +3591,43 @@ class SupabaseManager: ObservableObject {
             )
         }
 
-        let normExclName = excludingCanonicalName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filtered = candidates.filter { item in
-            if let pid = excludingProductId, !pid.isEmpty, item.id_val == pid { return false }
-            if item.canonical_name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normExclName { return false }
-            guard let img = item.image_url?.trimmingCharacters(in: .whitespacesAndNewlines), !img.isEmpty else { return false }
-            return (item.best_price ?? 0) > 0
-        }
-
-        // Rank by price proximity + balanced brand diversity (at most 3 from the same brand in the top 8)
-        let refP = max(referencePrice ?? 80.0, 15.0)
-        let scored = filtered.sorted { lhs, rhs in
-            let lp = lhs.best_price ?? refP
-            let rp = rhs.best_price ?? refP
-            let lDist = abs(lp - refP) / refP
-            let rDist = abs(rp - refP) / refP
-            let lMulti = lhs.offers.count > 1 ? -0.18 : 0.0
-            let rMulti = rhs.offers.count > 1 ? -0.18 : 0.0
-            let lDisc = (lhs.bestOffer?.discount_pct ?? 0) >= 15 ? -0.10 : 0.0
-            let rDisc = (rhs.bestOffer?.discount_pct ?? 0) >= 15 ? -0.10 : 0.0
-            return (lDist + lMulti + lDisc) < (rDist + rMulti + rDisc)
-        }
-
-        var selected: [MatchedProduct] = []
-        var brandCounts: [String: Int] = [:]
-        for item in scored {
-            let bKey = item.effectiveBrand.lowercased()
-            if !bKey.isEmpty && (brandCounts[bKey] ?? 0) >= 3 && scored.count > limit {
-                continue
+        let capturedCandidates = candidates
+        return await Task.detached(priority: .userInitiated) { () -> [MatchedProduct] in
+            let normExclName = excludingCanonicalName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let filtered = capturedCandidates.filter { item in
+                if let pid = excludingProductId, !pid.isEmpty, item.id_val == pid { return false }
+                if item.canonical_name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normExclName { return false }
+                guard let img = item.image_url?.trimmingCharacters(in: .whitespacesAndNewlines), !img.isEmpty else { return false }
+                return (item.best_price ?? 0) > 0
             }
-            selected.append(item)
-            if !bKey.isEmpty { brandCounts[bKey, default: 0] += 1 }
-            if selected.count >= limit { break }
-        }
-        return selected
+
+            // Rank by price proximity + balanced brand diversity (at most 3 from the same brand in the top 8)
+            let refP = max(referencePrice ?? 80.0, 15.0)
+            let scored = filtered.sorted { lhs, rhs in
+                let lp = lhs.best_price ?? refP
+                let rp = rhs.best_price ?? refP
+                let lDist = abs(lp - refP) / refP
+                let rDist = abs(rp - refP) / refP
+                let lMulti = lhs.offers.count > 1 ? -0.18 : 0.0
+                let rMulti = rhs.offers.count > 1 ? -0.18 : 0.0
+                let lDisc = (lhs.bestOffer?.discount_pct ?? 0) >= 15 ? -0.10 : 0.0
+                let rDisc = (rhs.bestOffer?.discount_pct ?? 0) >= 15 ? -0.10 : 0.0
+                return (lDist + lMulti + lDisc) < (rDist + rMulti + rDisc)
+            }
+
+            var selected: [MatchedProduct] = []
+            var brandCounts: [String: Int] = [:]
+            for item in scored {
+                let bKey = item.effectiveBrand.lowercased()
+                if !bKey.isEmpty && (brandCounts[bKey] ?? 0) >= 3 && scored.count > limit {
+                    continue
+                }
+                selected.append(item)
+                if !bKey.isEmpty { brandCounts[bKey, default: 0] += 1 }
+                if selected.count >= limit { break }
+            }
+            return selected
+        }.value
     }
 
     // MARK: - Health Check
@@ -3652,6 +3667,7 @@ class SupabaseManager: ObservableObject {
         let subtitle: String?
         let body: String
         let product_canonical_name: String?
+        let product_id: String?
         let store_id: String?
         let store_name: String?
         let old_price: Double?
@@ -3721,6 +3737,7 @@ class SupabaseManager: ObservableObject {
                 let nType: NotificationType
                 switch row.type.lowercased() {
                 case "price_drop", "target_reached": nType = .priceDrop
+                case "back_in_stock": nType = .backInStock
                 case "promo": nType = .promo
                 default: nType = .priceDrop
                 }
@@ -3736,6 +3753,7 @@ class SupabaseManager: ObservableObject {
                     timestamp: date,
                     isRead: row.is_read,
                     productCanonicalName: row.product_canonical_name,
+                    productId: row.product_id,
                     storeId: row.store_id,
                     storeName: row.store_name,
                     imageUrl: row.image_url,
@@ -3776,6 +3794,13 @@ class SupabaseManager: ObservableObject {
 
     // MARK: - Direct Smart Catalog Query (Intent-Aligned Supabase Cloud Enrichment)
 
+    nonisolated private static let femaleGenderRegex = try? NSRegularExpression(
+        pattern: #"(?:\b(?:donna|donne|wmns|woman|women|womens|femme|lady|ladies|damen|mujer)\b|/(?:donna|woman|women|womens|wmns|femme)/)"#
+    )
+    nonisolated private static let maleGenderRegex = try? NSRegularExpression(
+        pattern: #"(?:\b(?:uomo|uomini|men|mens|homme|herren|hombre)\b|/(?:uomo|men|mens|homme)/)"#
+    )
+
     func fetchSmartProductsDirect(
         category: String?,
         keywords: [String],
@@ -3786,221 +3811,225 @@ class SupabaseManager: ObservableObject {
         store: String? = nil,
         limit: Int = 35
     ) async -> [MatchedProduct] {
-        struct RawOfferRow: Codable {
-            let id: String?
-            let store_id: String
-            let store_name: String
-            let raw_title: String?
-            let current_price: Double
-            let original_price: Double?
-            let discount_pct: Double?
-            let product_url: String
-            let image_url: String?
-            let available_sizes: [String]?
-            let in_stock: Bool?
-        }
-
-        struct RawProductRow: Codable {
-            let id: String
-            let canonical_name: String
-            let brand: String?
-            let category: String?
-            let gender: String?
-            let image_url: String?
-            let store_offers: [RawOfferRow]?
-        }
-
-        let cleanKeywords = Array(keywords.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }.prefix(8))
-        let queryTerms = cleanKeywords.isEmpty ? [""] : cleanKeywords
         let headers = makeHeaders(isPublic: true)
         let restBase = self.restURL
         let urlSession = self.session
 
-        var rawProducts: [RawProductRow] = []
-        var seenIds: Set<String> = []
+        return await Task.detached(priority: .userInitiated) { () -> [MatchedProduct] in
+            struct RawOfferRow: Codable {
+                let id: String?
+                let store_id: String
+                let store_name: String
+                let raw_title: String?
+                let current_price: Double
+                let original_price: Double?
+                let discount_pct: Double?
+                let product_url: String
+                let image_url: String?
+                let available_sizes: [String]?
+                let in_stock: Bool?
+            }
 
-        for term in queryTerms {
-            var params: [String] = ["select=id,canonical_name,brand,category,gender,image_url,store_offers!inner(id,store_id,store_name,raw_title,current_price,original_price,discount_pct,product_url,image_url,available_sizes,in_stock)"]
-            if let cat = category?.lowercased(), !cat.isEmpty, cat != "all", cat != "tutti" {
-                switch cat {
-                case "gps_watch":
-                    params.append("category=eq.gps_watch")
-                case "sensor", "heart_rate_monitor":
-                    params.append("category=in.(sensor,strap,gear,gps_watch)")
-                case "running_shoes", "shoes":
-                    params.append("category=in.(running_shoes,shoes,fitness)")
-                case "trail_running":
-                    params.append("category=in.(trail_running,running_shoes,shoes)")
-                case "football_boots":
-                    params.append("category=in.(football_boots,shoes)")
-                case "top":
-                    params.append("category=in.(top,apparel)")
-                case "pants":
-                    params.append("category=in.(pants,apparel)")
-                case "jacket":
-                    params.append("category=in.(jacket,apparel,top)")
-                case "socks":
-                    params.append("category=in.(socks,apparel,gear)")
-                case "swim":
-                    params.append("category=in.(swim,gear)")
-                case "padel":
-                    params.append("category=in.(padel,racket)")
-                case "hydration":
-                    params.append("category=in.(hydration,pack,bag)")
-                default:
-                    if let encCat = cat.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-                        params.append("category=eq.\(encCat)")
-                    }
-                }
-            } else {
-                params.append("category=neq.non_sport")
+            struct RawProductRow: Codable {
+                let id: String
+                let canonical_name: String
+                let brand: String?
+                let category: String?
+                let gender: String?
+                let image_url: String?
+                let store_offers: [RawOfferRow]?
             }
-            var andClauses: [String] = []
-            let gLow = gender?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if gLow == "uomo" {
-                andClauses.append("or(gender.ilike.*Uomo*,gender.eq.Unisex,gender.is.null)")
-            } else if gLow == "donna" {
-                andClauses.append("or(gender.ilike.*Donna*,gender.eq.Unisex,gender.is.null)")
-            }
-            if !term.isEmpty {
-                let allWords = term.components(separatedBy: CharacterSet.alphanumerics.inverted)
-                    .filter { $0.count >= 2 || ($0.count == 1 && $0.first?.isNumber == true) }
-                let stopwords = Set(["scarpe", "scarpa", "running", "corsa", "per", "da", "di", "in", "con", "il", "la", "le", "i", "gli", "un", "una", "uno", "shoe", "shoes"])
-                let specificWords = allWords.filter { !stopwords.contains($0.lowercased()) }
-                let words = specificWords.isEmpty ? allWords : specificWords
 
-                for w in words.prefix(4) {
-                    if let wEnc = w.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-                        andClauses.append("or(canonical_name.ilike.*\(wEnc)*,brand.ilike.*\(wEnc)*)")
+            let cleanKeywords = Array(keywords.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty }.prefix(8))
+            let queryTerms = cleanKeywords.isEmpty ? [""] : cleanKeywords
+
+            var rawProducts: [RawProductRow] = []
+            var seenIds: Set<String> = []
+
+            for term in queryTerms {
+                var params: [String] = ["select=id,canonical_name,brand,category,gender,image_url,store_offers!inner(id,store_id,store_name,raw_title,current_price,original_price,discount_pct,product_url,image_url,available_sizes,in_stock)"]
+                if let cat = category?.lowercased(), !cat.isEmpty, cat != "all", cat != "tutti" {
+                    switch cat {
+                    case "gps_watch":
+                        params.append("category=eq.gps_watch")
+                    case "sensor", "heart_rate_monitor":
+                        params.append("category=in.(sensor,strap,gear,gps_watch)")
+                    case "running_shoes", "shoes":
+                        params.append("category=in.(running_shoes,shoes,fitness)")
+                    case "trail_running":
+                        params.append("category=in.(trail_running,running_shoes,shoes)")
+                    case "football_boots":
+                        params.append("category=in.(football_boots,shoes)")
+                    case "top":
+                        params.append("category=in.(top,apparel)")
+                    case "pants":
+                        params.append("category=in.(pants,apparel)")
+                    case "jacket":
+                        params.append("category=in.(jacket,apparel,top)")
+                    case "socks":
+                        params.append("category=in.(socks,apparel,gear)")
+                    case "swim":
+                        params.append("category=in.(swim,gear)")
+                    case "padel":
+                        params.append("category=in.(padel,racket)")
+                    case "hydration":
+                        params.append("category=in.(hydration,pack,bag)")
+                    default:
+                        if let encCat = cat.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                            params.append("category=eq.\(encCat)")
+                        }
                     }
-                }
-            }
-            if andClauses.count == 1, let single = andClauses.first {
-                if single.hasPrefix("or(") && single.hasSuffix(")") {
-                    params.append("or=(\(String(single.dropFirst(3).dropLast(1))))")
                 } else {
-                    params.append(single)
+                    params.append("category=neq.non_sport")
                 }
-            } else if andClauses.count > 1 {
-                params.append("and=(\(andClauses.joined(separator: ",")))")
-            }
-            params.append(gLow == "uomo" || gLow == "donna" ? "limit=50" : "limit=25")
+                var andClauses: [String] = []
+                let gLow = gender?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if gLow == "uomo" {
+                    andClauses.append("or(gender.ilike.*Uomo*,gender.eq.Unisex,gender.is.null)")
+                } else if gLow == "donna" {
+                    andClauses.append("or(gender.ilike.*Donna*,gender.eq.Unisex,gender.is.null)")
+                }
+                if !term.isEmpty {
+                    let allWords = term.components(separatedBy: CharacterSet.alphanumerics.inverted)
+                        .filter { $0.count >= 2 || ($0.count == 1 && $0.first?.isNumber == true) }
+                    let stopwords = Set(["scarpe", "scarpa", "running", "corsa", "per", "da", "di", "in", "con", "il", "la", "le", "i", "gli", "un", "una", "uno", "shoe", "shoes"])
+                    let specificWords = allWords.filter { !stopwords.contains($0.lowercased()) }
+                    let words = specificWords.isEmpty ? allWords : specificWords
 
-            guard let url = URL(string: "\(restBase)/products?\(params.joined(separator: "&"))") else { continue }
-            var req = URLRequest(url: url)
-            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+                    for w in words.prefix(4) {
+                        if let wEnc = w.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+                            andClauses.append("or(canonical_name.ilike.*\(wEnc)*,brand.ilike.*\(wEnc)*)")
+                        }
+                    }
+                }
+                if andClauses.count == 1, let single = andClauses.first {
+                    if single.hasPrefix("or(") && single.hasSuffix(")") {
+                        params.append("or=(\(String(single.dropFirst(3).dropLast(1))))")
+                    } else {
+                        params.append(single)
+                    }
+                } else if andClauses.count > 1 {
+                    params.append("and=(\(andClauses.joined(separator: ",")))")
+                }
+                params.append(gLow == "uomo" || gLow == "donna" ? "limit=50" : "limit=25")
 
-            if let (data, resp) = try? await urlSession.data(for: req),
-               let http = resp as? HTTPURLResponse, http.statusCode == 200,
-               let decoded = try? JSONDecoder().decode([RawProductRow].self, from: data) {
-                for row in decoded where !seenIds.contains(row.id) {
-                    seenIds.insert(row.id)
-                    rawProducts.append(row)
+                guard let url = URL(string: "\(restBase)/products?\(params.joined(separator: "&"))") else { continue }
+                var req = URLRequest(url: url)
+                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+
+                if let (data, resp) = try? await urlSession.data(for: req),
+                   let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                   let decoded = try? JSONDecoder().decode([RawProductRow].self, from: data) {
+                    for row in decoded where !seenIds.contains(row.id) {
+                        seenIds.insert(row.id)
+                        rawProducts.append(row)
+                    }
                 }
             }
-        }
 
-        let reqGender = gender?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let filterByGender = (reqGender == "uomo" || reqGender == "donna")
+            let reqGender = gender?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let filterByGender = (reqGender == "uomo" || reqGender == "donna")
 
-        var results: [MatchedProduct] = []
-        for p in rawProducts {
-            guard let rawOffers = p.store_offers, !rawOffers.isEmpty else { continue }
-            if let reqBrand = brand?.lowercased(), !reqBrand.isEmpty {
-                let pBrand = (p.brand ?? "").lowercased()
-                let pName = p.canonical_name.lowercased()
-                if !pBrand.contains(reqBrand) && !pName.contains(reqBrand) {
-                    continue
-                }
-            }
-            if filterByGender, let rg = reqGender {
-                let pg = (p.gender ?? "unisex").lowercased()
-                let isDual = pg.contains("uomo") && pg.contains("donna")
-                if pg != "unisex" && !pg.isEmpty && !isDual && !pg.contains(rg) && !rg.contains(pg) {
-                    continue
-                }
-                let offerMeta = rawOffers.prefix(4).map { "\($0.raw_title ?? "") \($0.product_url)" }.joined(separator: " ")
-                let probe = "\(p.canonical_name) \(offerMeta)".lowercased()
-                let hasF = probe.range(of: #"(?:\b(?:donna|donne|wmns|woman|women|womens|femme|lady|ladies|damen|mujer)\b|/(?:donna|woman|women|womens|wmns|femme)/)"#, options: .regularExpression) != nil
-                let hasM = probe.range(of: #"(?:\b(?:uomo|uomini|men|mens|homme|herren|hombre)\b|/(?:uomo|men|mens|homme)/)"#, options: .regularExpression) != nil
-                if rg == "uomo" && hasF && !hasM { continue }
-                if rg == "donna" && hasM && !hasF { continue }
-            }
-
-            var formattedOffers: [Offer] = []
-            for o in rawOffers.sorted(by: { $0.current_price < $1.current_price }) {
-                if let st = store?.lowercased(), !st.isEmpty, st != "tutti" {
-                    if !o.store_id.lowercased().contains(st) && !o.store_name.lowercased().contains(st) {
+            var results: [MatchedProduct] = []
+            for p in rawProducts {
+                guard let rawOffers = p.store_offers, !rawOffers.isEmpty else { continue }
+                if let reqBrand = brand?.lowercased(), !reqBrand.isEmpty {
+                    let pBrand = (p.brand ?? "").lowercased()
+                    let pName = p.canonical_name.lowercased()
+                    if !pBrand.contains(reqBrand) && !pName.contains(reqBrand) {
                         continue
                     }
                 }
-                if let mp = maxPrice, o.current_price > mp {
-                    continue
+                if filterByGender, let rg = reqGender {
+                    let pg = (p.gender ?? "unisex").lowercased()
+                    let isDual = pg.contains("uomo") && pg.contains("donna")
+                    if pg != "unisex" && !pg.isEmpty && !isDual && !pg.contains(rg) && !rg.contains(pg) {
+                        continue
+                    }
+                    let offerMeta = rawOffers.prefix(4).map { "\($0.raw_title ?? "") \($0.product_url)" }.joined(separator: " ")
+                    let probe = "\(p.canonical_name) \(offerMeta)".lowercased()
+                    let probeRange = NSRange(location: 0, length: probe.utf16.count)
+                    let hasF = Self.femaleGenderRegex?.firstMatch(in: probe, range: probeRange) != nil
+                    let hasM = Self.maleGenderRegex?.firstMatch(in: probe, range: probeRange) != nil
+                    if rg == "uomo" && hasF && !hasM { continue }
+                    if rg == "donna" && hasM && !hasF { continue }
                 }
-                let offerObj = Offer(
-                    store_id: o.store_id,
-                    store_name: o.store_name,
-                    product_id: p.id,
-                    title: o.raw_title ?? p.canonical_name,
+
+                var formattedOffers: [Offer] = []
+                for o in rawOffers.sorted(by: { $0.current_price < $1.current_price }) {
+                    if let st = store?.lowercased(), !st.isEmpty, st != "tutti" {
+                        if !o.store_id.lowercased().contains(st) && !o.store_name.lowercased().contains(st) {
+                            continue
+                        }
+                    }
+                    if let mp = maxPrice, o.current_price > mp {
+                        continue
+                    }
+                    let offerObj = Offer(
+                        store_id: o.store_id,
+                        store_name: o.store_name,
+                        product_id: p.id,
+                        title: o.raw_title ?? p.canonical_name,
+                        brand: p.brand,
+                        price: o.current_price,
+                        original_price: o.original_price,
+                        discount_pct: o.discount_pct,
+                        url: o.product_url,
+                        image_url: o.image_url ?? p.image_url,
+                        available_sizes: o.available_sizes,
+                        in_stock: o.in_stock ?? true
+                    )
+                    if let sz = size, !sz.isEmpty, sz != "Tutte", offerObj.hasKnownSizes && !offerObj.hasSize(sz) {
+                        continue
+                    }
+                    formattedOffers.append(offerObj)
+                }
+
+                guard !formattedOffers.isEmpty else { continue }
+                let prices = formattedOffers.map { $0.price }
+                let minP = prices.min() ?? 0.0
+                let maxP = prices.max() ?? minP
+                let savings = prices.count > 1 ? max(0.0, maxP - minP) : 0.0
+                let isValidImg: (String?) -> Bool = { raw in
+                    guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return false }
+                    let low = s.lowercased()
+                    return !low.contains("no-image") && !low.contains("no_image") && !low.contains("placeholder")
+                }
+                let primaryImg = formattedOffers.first(where: { isValidImg($0.image_url) })?.image_url
+                    ?? (isValidImg(p.image_url) ? p.image_url : nil)
+                    ?? formattedOffers.first?.image_url
+                    ?? p.image_url
+
+                results.append(MatchedProduct(
+                    id_val: p.id,
+                    canonical_name: p.canonical_name,
                     brand: p.brand,
-                    price: o.current_price,
-                    original_price: o.original_price,
-                    discount_pct: o.discount_pct,
-                    url: o.product_url,
-                    image_url: o.image_url ?? p.image_url,
-                    available_sizes: o.available_sizes,
-                    in_stock: o.in_stock ?? true
-                )
-                if let sz = size, !sz.isEmpty, sz != "Tutte", offerObj.hasKnownSizes && !offerObj.hasSize(sz) {
-                    continue
+                    category: p.category,
+                    image_url: primaryImg,
+                    gallery_images: primaryImg != nil ? [primaryImg!] : nil,
+                    gender: p.gender ?? "Unisex",
+                    offers: formattedOffers,
+                    best_price: minP,
+                    highest_price: maxP,
+                    cross_store_savings: savings
+                ))
+            }
+
+            if filterByGender, let rg = reqGender {
+                results.sort { lhs, rhs in
+                    let lg = (lhs.gender ?? "unisex").lowercased()
+                    let rgG = (rhs.gender ?? "unisex").lowercased()
+                    let lhsExact = lg.contains(rg) && !(lg.contains("uomo") && lg.contains("donna"))
+                    let rhsExact = rgG.contains(rg) && !(rgG.contains("uomo") && rgG.contains("donna"))
+                    if lhsExact != rhsExact {
+                        return lhsExact && !rhsExact
+                    }
+                    return (lhs.best_price ?? 0) < (rhs.best_price ?? 0)
                 }
-                formattedOffers.append(offerObj)
             }
 
-            guard !formattedOffers.isEmpty else { continue }
-            let prices = formattedOffers.map { $0.price }
-            let minP = prices.min() ?? 0.0
-            let maxP = prices.max() ?? minP
-            let savings = prices.count > 1 ? max(0.0, maxP - minP) : 0.0
-            let isValidImg: (String?) -> Bool = { raw in
-                guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return false }
-                let low = s.lowercased()
-                return !low.contains("no-image") && !low.contains("no_image") && !low.contains("placeholder")
-            }
-            let primaryImg = formattedOffers.first(where: { isValidImg($0.image_url) })?.image_url
-                ?? (isValidImg(p.image_url) ? p.image_url : nil)
-                ?? formattedOffers.first?.image_url
-                ?? p.image_url
-
-            results.append(MatchedProduct(
-                id_val: p.id,
-                canonical_name: p.canonical_name,
-                brand: p.brand,
-                category: p.category,
-                image_url: primaryImg,
-                gallery_images: primaryImg != nil ? [primaryImg!] : nil,
-                gender: p.gender ?? "Unisex",
-                offers: formattedOffers,
-                best_price: minP,
-                highest_price: maxP,
-                cross_store_savings: savings
-            ))
-        }
-
-        if filterByGender, let rg = reqGender {
-            results.sort { lhs, rhs in
-                let lg = (lhs.gender ?? "unisex").lowercased()
-                let rgG = (rhs.gender ?? "unisex").lowercased()
-                let lhsExact = lg.contains(rg) && !(lg.contains("uomo") && lg.contains("donna"))
-                let rhsExact = rgG.contains(rg) && !(rgG.contains("uomo") && rgG.contains("donna"))
-                if lhsExact != rhsExact {
-                    return lhsExact && !rhsExact
-                }
-                return (lhs.best_price ?? 0) < (rhs.best_price ?? 0)
-            }
-        }
-
-        return Array(results.prefix(limit))
+            return Array(results.prefix(limit))
+        }.value
     }
 
     // MARK: - Direct Persistent AI Chat Sessions & Messages
@@ -4640,186 +4669,191 @@ class SupabaseManager: ObservableObject {
         productId: String? = nil,
         days: Int = 90
     ) async throws -> PriceHistoryResponse {
-        struct ProductRow: Codable {
-            let id: String
-            let canonical_name: String
-        }
-        struct OfferRow: Codable {
-            let id: String
-            let store_name: String?
-            let current_price: Double?
-            let original_price: Double?
-        }
-        struct HistoryRow: Codable {
-            let offer_id: String
-            let price: Double
-            let recorded_at: String
-        }
-
         let headers = makeHeaders(isPublic: true)
-        var resolvedProductId = productId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        var resolvedCanonical = canonicalName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let restBase = self.restURL
+        let urlSession = self.session
 
-        if let pid = resolvedProductId, !pid.isEmpty,
-           let encPid = pid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-           let url = URL(string: "\(restURL)/products?id=eq.\(encPid)&select=id,canonical_name&limit=1") {
-            var req = URLRequest(url: url)
-            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-            if let (data, resp) = try? await session.data(for: req),
-               let http = resp as? HTTPURLResponse, http.statusCode == 200,
-               let rows = try? JSONDecoder().decode([ProductRow].self, from: data),
-               let first = rows.first {
-                resolvedProductId = first.id
-                resolvedCanonical = first.canonical_name
+        return await Task.detached(priority: .userInitiated) { () -> PriceHistoryResponse in
+            struct ProductRow: Codable {
+                let id: String
+                let canonical_name: String
             }
-        } else if !resolvedCanonical.isEmpty {
-            let cleaned = resolvedCanonical.replacingOccurrences(of: "*", with: "")
-            if let enc = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let url = URL(string: "\(restURL)/products?canonical_name=ilike.*\(enc)*&select=id,canonical_name&limit=1") {
+            struct OfferRow: Codable {
+                let id: String
+                let store_name: String?
+                let current_price: Double?
+                let original_price: Double?
+            }
+            struct HistoryRow: Codable {
+                let offer_id: String
+                let price: Double
+                let recorded_at: String
+            }
+
+            var resolvedProductId = productId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            var resolvedCanonical = canonicalName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if let pid = resolvedProductId, !pid.isEmpty,
+               let encPid = pid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+               let url = URL(string: "\(restBase)/products?id=eq.\(encPid)&select=id,canonical_name&limit=1") {
                 var req = URLRequest(url: url)
                 for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-                if let (data, resp) = try? await session.data(for: req),
+                if let (data, resp) = try? await urlSession.data(for: req),
                    let http = resp as? HTTPURLResponse, http.statusCode == 200,
                    let rows = try? JSONDecoder().decode([ProductRow].self, from: data),
                    let first = rows.first {
                     resolvedProductId = first.id
                     resolvedCanonical = first.canonical_name
                 }
+            } else if !resolvedCanonical.isEmpty {
+                let cleaned = resolvedCanonical.replacingOccurrences(of: "*", with: "")
+                if let enc = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                   let url = URL(string: "\(restBase)/products?canonical_name=ilike.*\(enc)*&select=id,canonical_name&limit=1") {
+                    var req = URLRequest(url: url)
+                    for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+                    if let (data, resp) = try? await urlSession.data(for: req),
+                       let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                       let rows = try? JSONDecoder().decode([ProductRow].self, from: data),
+                       let first = rows.first {
+                        resolvedProductId = first.id
+                        resolvedCanonical = first.canonical_name
+                    }
+                }
             }
-        }
 
-        var offers: [OfferRow] = []
-        if let pid = resolvedProductId, !pid.isEmpty,
-           let encPid = pid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-           let url = URL(string: "\(restURL)/store_offers?product_id=eq.\(encPid)&select=id,store_name,current_price,original_price") {
-            var req = URLRequest(url: url)
-            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-            if let (data, resp) = try? await session.data(for: req),
-               let http = resp as? HTTPURLResponse, http.statusCode == 200,
-               let rows = try? JSONDecoder().decode([OfferRow].self, from: data) {
-                offers = rows
-            }
-        }
-
-        if offers.isEmpty && !resolvedCanonical.isEmpty {
-            let cleaned = resolvedCanonical.replacingOccurrences(of: "*", with: "")
-            if let enc = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let url = URL(string: "\(restURL)/store_offers?raw_title=ilike.*\(enc)*&select=id,store_name,current_price,original_price&limit=15") {
+            var offers: [OfferRow] = []
+            if let pid = resolvedProductId, !pid.isEmpty,
+               let encPid = pid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+               let url = URL(string: "\(restBase)/store_offers?product_id=eq.\(encPid)&select=id,store_name,current_price,original_price") {
                 var req = URLRequest(url: url)
                 for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-                if let (data, resp) = try? await session.data(for: req),
+                if let (data, resp) = try? await urlSession.data(for: req),
                    let http = resp as? HTTPURLResponse, http.statusCode == 200,
                    let rows = try? JSONDecoder().decode([OfferRow].self, from: data) {
                     offers = rows
                 }
             }
-        }
 
-        var offerStoreMap: [String: String] = [:]
-        var offerCurrentMap: [String: Double] = [:]
-        var offerOrigMap: [String: Double] = [:]
-        for o in offers {
-            offerStoreMap[o.id] = o.store_name ?? "Store"
-            if let p = o.current_price { offerCurrentMap[o.id] = p }
-            if let op = o.original_price { offerOrigMap[o.id] = op }
-        }
-
-        let now = Date()
-        let iso = ISO8601DateFormatter()
-        let startIso = iso.string(from: now.addingTimeInterval(TimeInterval(-days * 86400)))
-        var rawPoints: [PriceHistoryPoint] = []
-
-        if !offers.isEmpty {
-            let ids = offers.prefix(30).map { "\"\($0.id)\"" }.joined(separator: ",")
-            if let encIn = ids.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let encStart = startIso.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let url = URL(string: "\(restURL)/price_history?offer_id=in.(\(encIn))&recorded_at=gte.\(encStart)&order=recorded_at.asc&limit=500") {
-                var req = URLRequest(url: url)
-                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-                if let (data, resp) = try? await session.data(for: req),
-                   let http = resp as? HTTPURLResponse, http.statusCode == 200,
-                   let rows = try? JSONDecoder().decode([HistoryRow].self, from: data) {
-                    for r in rows {
-                        rawPoints.append(PriceHistoryPoint(
-                            date: r.recorded_at,
-                            price: r.price,
-                            store_name: offerStoreMap[r.offer_id] ?? "Store",
-                            offer_id: r.offer_id
-                        ))
+            if offers.isEmpty && !resolvedCanonical.isEmpty {
+                let cleaned = resolvedCanonical.replacingOccurrences(of: "*", with: "")
+                if let enc = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                   let url = URL(string: "\(restBase)/store_offers?raw_title=ilike.*\(enc)*&select=id,store_name,current_price,original_price&limit=15") {
+                    var req = URLRequest(url: url)
+                    for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+                    if let (data, resp) = try? await urlSession.data(for: req),
+                       let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                       let rows = try? JSONDecoder().decode([OfferRow].self, from: data) {
+                        offers = rows
                     }
                 }
             }
-        }
 
-        let nowStr = iso.string(from: now)
-        for (oid, curP) in offerCurrentMap {
-            rawPoints.append(PriceHistoryPoint(
-                date: nowStr,
-                price: curP,
-                store_name: offerStoreMap[oid] ?? "Store",
-                offer_id: oid
-            ))
-        }
-
-        if rawPoints.count == offerCurrentMap.count, !offerCurrentMap.isEmpty,
-           let maxOrig = offerOrigMap.values.max(),
-           let minCur = offerCurrentMap.values.min(),
-           maxOrig > minCur {
-            let past30d = iso.string(from: now.addingTimeInterval(-30 * 86400))
-            rawPoints.insert(PriceHistoryPoint(
-                date: past30d,
-                price: (maxOrig * 100).rounded() / 100,
-                store_name: "Listino Ufficiale",
-                offer_id: nil
-            ), at: 0)
-        }
-
-        rawPoints.sort { $0.date < $1.date }
-
-        var filteredPoints: [PriceHistoryPoint] = []
-        var seenKeys = Set<String>()
-        for pt in rawPoints {
-            let dShort = String(pt.date.prefix(10))
-            let roundedP = (pt.price * 100).rounded() / 100
-            let key = "\(dShort)_\(pt.store_name)_\(roundedP)"
-            if !seenKeys.contains(key) {
-                seenKeys.insert(key)
-                filteredPoints.append(pt)
+            var offerStoreMap: [String: String] = [:]
+            var offerCurrentMap: [String: Double] = [:]
+            var offerOrigMap: [String: Double] = [:]
+            for o in offers {
+                offerStoreMap[o.id] = o.store_name ?? "Store"
+                if let p = o.current_price { offerCurrentMap[o.id] = p }
+                if let op = o.original_price { offerOrigMap[o.id] = op }
             }
-        }
 
-        var allPrices = filteredPoints.map(\.price).filter { $0 > 0 }
-        if allPrices.isEmpty && !offerCurrentMap.isEmpty {
-            allPrices = Array(offerCurrentMap.values)
-        }
+            let now = Date()
+            let iso = ISO8601DateFormatter()
+            let startIso = iso.string(from: now.addingTimeInterval(TimeInterval(-days * 86400)))
+            var rawPoints: [PriceHistoryPoint] = []
 
-        let currentPrice = offerCurrentMap.values.min() ?? allPrices.last ?? 0.0
-        let lowestPrice = allPrices.min() ?? currentPrice
-        let highestPrice = allPrices.max() ?? currentPrice
-        let averagePrice = allPrices.isEmpty ? currentPrice : ((allPrices.reduce(0, +) / Double(allPrices.count)) * 100).rounded() / 100
-        let isAllTimeLow = currentPrice > 0 && currentPrice <= (lowestPrice + 0.50)
-        let dropPct = (averagePrice > currentPrice && averagePrice > 0)
-            ? (((averagePrice - currentPrice) / averagePrice) * 1000).rounded() / 10
-            : 0.0
-        let dropAmt = (averagePrice > currentPrice)
-            ? ((averagePrice - currentPrice) * 100).rounded() / 100
-            : 0.0
+            if !offers.isEmpty {
+                let ids = offers.prefix(30).map { "\"\($0.id)\"" }.joined(separator: ",")
+                if let encIn = ids.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                   let encStart = startIso.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                   let url = URL(string: "\(restBase)/price_history?offer_id=in.(\(encIn))&recorded_at=gte.\(encStart)&order=recorded_at.asc&limit=500") {
+                    var req = URLRequest(url: url)
+                    for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+                    if let (data, resp) = try? await urlSession.data(for: req),
+                       let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                       let rows = try? JSONDecoder().decode([HistoryRow].self, from: data) {
+                        for r in rows {
+                            rawPoints.append(PriceHistoryPoint(
+                                date: r.recorded_at,
+                                price: r.price,
+                                store_name: offerStoreMap[r.offer_id] ?? "Store",
+                                offer_id: r.offer_id
+                            ))
+                        }
+                    }
+                }
+            }
 
-        return PriceHistoryResponse(
-            canonical_name: resolvedCanonical.isEmpty ? (resolvedProductId ?? "") : resolvedCanonical,
-            product_id: resolvedProductId,
-            current_price: (currentPrice * 100).rounded() / 100,
-            lowest_price: (lowestPrice * 100).rounded() / 100,
-            highest_price: (highestPrice * 100).rounded() / 100,
-            average_price: averagePrice,
-            is_all_time_low: isAllTimeLow,
-            price_drop_percentage: dropPct,
-            price_drop_amount: dropAmt,
-            history_points: filteredPoints,
-            total_data_points: filteredPoints.count,
-            first_recorded_date: filteredPoints.first?.date,
-            last_recorded_date: filteredPoints.last?.date
-        )
+            let nowStr = iso.string(from: now)
+            for (oid, curP) in offerCurrentMap {
+                rawPoints.append(PriceHistoryPoint(
+                    date: nowStr,
+                    price: curP,
+                    store_name: offerStoreMap[oid] ?? "Store",
+                    offer_id: oid
+                ))
+            }
+
+            if rawPoints.count == offerCurrentMap.count, !offerCurrentMap.isEmpty,
+               let maxOrig = offerOrigMap.values.max(),
+               let minCur = offerCurrentMap.values.min(),
+               maxOrig > minCur {
+                let past30d = iso.string(from: now.addingTimeInterval(-30 * 86400))
+                rawPoints.insert(PriceHistoryPoint(
+                    date: past30d,
+                    price: (maxOrig * 100).rounded() / 100,
+                    store_name: "Listino Ufficiale",
+                    offer_id: nil
+                ), at: 0)
+            }
+
+            rawPoints.sort { $0.date < $1.date }
+
+            var filteredPoints: [PriceHistoryPoint] = []
+            var seenKeys = Set<String>()
+            for pt in rawPoints {
+                let dShort = String(pt.date.prefix(10))
+                let roundedP = (pt.price * 100).rounded() / 100
+                let key = "\(dShort)_\(pt.store_name)_\(roundedP)"
+                if !seenKeys.contains(key) {
+                    seenKeys.insert(key)
+                    filteredPoints.append(pt)
+                }
+            }
+
+            var allPrices = filteredPoints.map(\.price).filter { $0 > 0 }
+            if allPrices.isEmpty && !offerCurrentMap.isEmpty {
+                allPrices = Array(offerCurrentMap.values)
+            }
+
+            let currentPrice = offerCurrentMap.values.min() ?? allPrices.last ?? 0.0
+            let lowestPrice = allPrices.min() ?? currentPrice
+            let highestPrice = allPrices.max() ?? currentPrice
+            let averagePrice = allPrices.isEmpty ? currentPrice : ((allPrices.reduce(0, +) / Double(allPrices.count)) * 100).rounded() / 100
+            let isAllTimeLow = currentPrice > 0 && currentPrice <= (lowestPrice + 0.50)
+            let dropPct = (averagePrice > currentPrice && averagePrice > 0)
+                ? (((averagePrice - currentPrice) / averagePrice) * 1000).rounded() / 10
+                : 0.0
+            let dropAmt = (averagePrice > currentPrice)
+                ? ((averagePrice - currentPrice) * 100).rounded() / 100
+                : 0.0
+
+            return PriceHistoryResponse(
+                canonical_name: resolvedCanonical.isEmpty ? (resolvedProductId ?? "") : resolvedCanonical,
+                product_id: resolvedProductId,
+                current_price: (currentPrice * 100).rounded() / 100,
+                lowest_price: (lowestPrice * 100).rounded() / 100,
+                highest_price: (highestPrice * 100).rounded() / 100,
+                average_price: averagePrice,
+                is_all_time_low: isAllTimeLow,
+                price_drop_percentage: dropPct,
+                price_drop_amount: dropAmt,
+                history_points: filteredPoints,
+                total_data_points: filteredPoints.count,
+                first_recorded_date: filteredPoints.first?.date,
+                last_recorded_date: filteredPoints.last?.date
+            )
+        }.value
     }
 
     // MARK: - Direct Chat Turn Feedback

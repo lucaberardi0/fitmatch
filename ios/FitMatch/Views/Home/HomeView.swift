@@ -817,136 +817,67 @@ struct HomeView: View {
             storeId: product.store_id ?? "",
             storeName: product.store_name ?? "Partner Store"
         )
-        let cardWidth: CGFloat = 156
         let matchedSize = prefsManager.matchedPreferredSizeBadge(for: product)
         let zoomId = "home_hl_\(emphasis.zoomPrefix)_\(product.id)"
+
+        let badge: ShopProductCardBadge? = {
+            if emphasis == .compareSave, let savings = product.cross_store_savings, savings >= 10 {
+                return .savings("-\(Int(savings.rounded())) €")
+            } else if emphasis == .priceDrop && product.isVerifiedAllTimeLow {
+                return .allTimeLow
+            } else if let disc = product.discountBadge {
+                return .discount(disc)
+            }
+            return nil
+        }()
+
+        let subtitle: String? = {
+            let brand = product.effectiveBrand.trimmingCharacters(in: .whitespacesAndNewlines)
+            let store = product.store_name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if emphasis == .compareSave, let stores = product.multi_store_count, stores >= 2 {
+                return brand.isEmpty ? "\(stores) negozi" : "\(brand) · \(stores) negozi"
+            }
+            if !store.isEmpty { return store }
+            return brand.isEmpty ? nil : brand
+        }()
+
+        let origPrice: Double? = {
+            if emphasis == .compareSave, let maxP = product.market_max_price, maxP > product.current_price + 1 {
+                return maxP
+            }
+            return product.original_price
+        }()
 
         return NavigationLink(destination:
             ShopLazyView(ProductDetailView(product: matched))
                 .shopZoomNavigationTransition(sourceID: zoomId, in: productZoomNamespace)
         ) {
-            VStack(alignment: .leading, spacing: 6) {
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
-                        .fill(Color.white)
-                        .frame(width: cardWidth, height: 152)
-
-                    if let imgUrl = product.image_url, let url = URL(string: imgUrl), !imgUrl.isEmpty {
-                        ShopCachedAsyncImage(url: url, maxPixelSize: 420) { phase in
-                            switch phase {
-                            case .success(let img):
-                                img
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: cardWidth - 20, height: 132)
-                                    .frame(width: cardWidth, height: 152)
-                                    .transition(.opacity)
-                            case .failure:
-                                Image(systemName: "photo")
-                                    .font(.system(size: 24))
-                                    .foregroundColor(Color(red: 210/255, green: 210/255, blue: 215/255))
-                                    .frame(width: cardWidth, height: 152)
-                            case .empty:
-                                ShopSkeletonBlock(cornerRadius: ShopLayout.mediumRadius, width: cardWidth, height: 152)
-                            @unknown default:
-                                EmptyView()
-                            }
-                        }
-                    } else {
-                        Image(systemName: "tag")
-                            .font(.system(size: 24))
-                            .foregroundColor(Color(red: 210/255, green: 210/255, blue: 215/255))
-                            .frame(width: cardWidth, height: 152)
-                    }
-
-                    RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
-                        .stroke(Color.shopBorder, lineWidth: 1)
-                        .frame(width: cardWidth, height: 152)
-
-                    // Single clean top-left badge
-                    Group {
-                        if emphasis == .compareSave, let savings = product.cross_store_savings, savings >= 10 {
-                            Text("-\(Int(savings.rounded())) €")
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.shopPurple)
-                                .clipShape(Capsule())
-                        } else if emphasis == .priceDrop && product.isVerifiedAllTimeLow {
-                            Text("Minimo")
-                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                .foregroundColor(.shopGreen)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.shopGreenLight)
-                                .clipShape(Capsule())
-                        } else if let disc = product.discountBadge {
-                            Text(disc)
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.shopRed)
-                                .clipShape(Capsule())
-                        }
-                    }
-                    .padding(8)
-
-                    // Bottom bar: single subtle pill + white-ringed heart (matching DealsView)
-                    VStack {
-                        Spacer()
-                        HStack(alignment: .bottom) {
-                            if emphasis == .compareSave, let stores = product.multi_store_count, stores >= 2 {
-                                Text("\(stores) negozi")
-                                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                                    .foregroundColor(.shopDark)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(Color.white.opacity(0.94))
-                                    .clipShape(Capsule())
-                                    .overlay(Capsule().stroke(Color.shopBorder, lineWidth: 0.7))
-                            } else if let sz = matchedSize {
-                                productSizeMatchBadge(label: sz)
-                            }
-                            Spacer()
-                            ShopWishlistHeartButton(product: matched, style: .whiteRing)
-                        }
-                        .padding(8)
-                    }
-                    .frame(width: cardWidth, height: 152)
-                }
-                .shopMatchedTransitionSource(id: zoomId, in: productZoomNamespace)
-
-                // Only 2 clean lines below image: 1-line title + price
-                Text(product.cleanDisplayTitle)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundColor(.shopDark)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .padding(.top, 1)
-
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(formatItalianPrice(product.current_price))
-                        .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                        .foregroundColor(.shopDark)
-
-                    if emphasis == .compareSave, let maxP = product.market_max_price, maxP > product.current_price + 1 {
-                        Text(formatCompactPrice(maxP))
-                            .font(.system(size: 11, weight: .regular))
-                            .strikethrough()
-                            .foregroundColor(.shopTextMuted)
-                            .lineLimit(1)
-                    } else if let orig = product.original_price, orig > product.current_price {
-                        Text(formatCompactPrice(orig))
-                            .font(.system(size: 11, weight: .regular))
-                            .strikethrough()
-                            .foregroundColor(.shopTextMuted)
+            ShopProductCardShell(
+                imageUrl: product.image_url,
+                maxPixelSize: 420,
+                imageHeight: 150,
+                cardWidth: 158,
+                surface: .white,
+                badge: badge,
+                subtitle: subtitle,
+                title: product.cleanDisplayTitle,
+                titleLines: 1,
+                currentPrice: product.current_price,
+                originalPrice: origPrice,
+                zoomId: zoomId,
+                zoomNamespace: productZoomNamespace,
+                trailingImageAction: {
+                    ShopWishlistHeartButton(product: matched, style: .whiteRing)
+                },
+                footer: {
+                    if let sz = matchedSize {
+                        Text("✓ Tg. \(sz)")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundColor(.shopPurple)
                             .lineLimit(1)
                     }
                 }
-            }
-            .frame(width: cardWidth, alignment: .leading)
+            )
         }
         .buttonStyle(ShopCardPressStyle.card)
     }
@@ -1222,28 +1153,7 @@ struct HomeView: View {
 
     // MARK: - Minimal Visual Product Tiles (True Shop-Style Simplicity)
 
-    private func productSizeMatchBadge(label: String) -> some View {
-        HStack(spacing: 4) {
-            Circle()
-                .fill(Color(red: 22/255, green: 163/255, blue: 74/255))
-                .frame(width: 5.5, height: 5.5)
-
-            Text(label)
-                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                .foregroundColor(.shopDark)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3.5)
-        .background(Color.white.opacity(0.95))
-        .clipShape(Capsule())
-        .overlay(
-            Capsule()
-                .stroke(Color(red: 22/255, green: 163/255, blue: 74/255).opacity(0.28), lineWidth: 0.8)
-        )
-    }
-
     private func cleanVisualProductTile(product: StoreShowcaseProduct, matchedProduct: MatchedProduct, storeId: String, cardBg: Color) -> some View {
-        let matchedSize = prefsManager.matchedPreferredSizeBadge(for: product)
         let zoomId = "home_tile_\(storeId)_\(product.id)"
 
         return NavigationLink(destination:
@@ -1311,13 +1221,10 @@ struct HomeView: View {
                 .clipShape(Capsule())
                 .padding([.top, .leading], 8)
 
-                // Bottom Bar: Size Badge (if matches user size) + Heart
+                // Bottom Bar: Heart
                 VStack {
                     Spacer()
                     HStack(alignment: .center) {
-                        if let sz = matchedSize {
-                            productSizeMatchBadge(label: sz)
-                        }
                         Spacer()
                         ShopWishlistHeartButton(product: matchedProduct, style: .translucentDark)
                     }
@@ -1334,7 +1241,6 @@ struct HomeView: View {
     }
 
     private func cleanVisualGridTile(product: StoreShowcaseProduct, matchedProduct: MatchedProduct, storeId: String) -> some View {
-        let matchedSize = prefsManager.matchedPreferredSizeBadge(for: product)
         let zoomId = "home_grid_\(storeId)_\(product.id)"
 
         return NavigationLink(destination:
@@ -1407,9 +1313,6 @@ struct HomeView: View {
                 VStack {
                     Spacer()
                     HStack(alignment: .center) {
-                        if let sz = matchedSize {
-                            productSizeMatchBadge(label: sz)
-                        }
                         Spacer()
                         ShopWishlistHeartButton(product: matchedProduct, style: .translucentDark)
                     }

@@ -129,9 +129,10 @@ struct ShopWishlistHeartButton: View {
         case .whiteRing:
             ZStack {
                 Circle()
-                    .fill(Color.white.opacity(0.94))
+                    .fill(Color.white.opacity(0.96))
                     .frame(width: 30, height: 30)
-                    .overlay(Circle().stroke(Color.shopBorder.opacity(0.8), lineWidth: 0.7))
+                    .overlay(Circle().stroke(Color.black.opacity(0.07), lineWidth: 0.8))
+                    .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1)
 
                 Image(systemName: isFavorite ? "heart.fill" : "heart")
                     .font(.system(size: 12.5, weight: .semibold))
