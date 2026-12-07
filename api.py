@@ -327,7 +327,7 @@ def get_stores():
         country = (db_row or {}).get("country") or (getattr(scraper_obj, "country", None) if scraper_obj is not None else None)
         if not country:
             lower_url = str(base_url or "").lower()
-            if sid in {"top4running", "deporvillage", "alltricks", "runningwarehouse", "tradeinn"}:
+            if sid in {"top4running", "deporvillage", "alltricks", "runningwarehouse", "tradeinn", "irun"}:
                 country = "EU"
             elif ".it" in lower_url:
                 country = "IT"

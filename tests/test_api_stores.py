@@ -22,7 +22,10 @@ def test_get_stores_returns_dynamic_catalog_metadata():
     assert len(stores) >= 17
 
     by_id = {s["id"]: s for s in stores}
-    for required_id in ("sportit", "tennis_point", "basketballstore", "nonsolosport", "intersport", "bshopzone"):
+    for required_id in (
+        "sportit", "tennis_point", "basketballstore", "nonsolosport",
+        "intersport", "bshopzone", "all4cycling", "evolutionbikes", "irun",
+    ):
         assert required_id in by_id
         entry = by_id[required_id]
         assert entry["name"]
@@ -52,6 +55,12 @@ def test_get_stores_returns_dynamic_catalog_metadata():
     assert by_id["puma"]["courier"] == "DHL"
     assert by_id["puma"]["accent_color"] == "#181818"
     assert by_id["puma"]["country"] == "IT"
+    assert by_id["all4cycling"]["country"] == "IT"
+    assert by_id["all4cycling"]["free_shipping_threshold"] == 79.0
+    assert by_id["evolutionbikes"]["country"] == "IT"
+    assert by_id["evolutionbikes"]["free_shipping_threshold"] == 99.0
+    assert by_id["irun"]["country"] == "EU"
+    assert by_id["irun"]["free_shipping_threshold"] == 75.0
 
     cat_ids = {c["id"] for c in data["categories"]}
     for expected_cat in ("tutti", "running", "calcio", "tennis", "basket", "sci", "nuoto", "nutrizione"):

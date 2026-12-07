@@ -23,6 +23,7 @@ KNOWN_BRANDS = [
     # Electronics & Optics
     "garmin", "polar", "suunto", "coros", "amazfit", "wahoo", "bryton", "igpsport", "oakley", "bliz",
     "rudy project", "100%", "shokz", "aftershokz", "huawei", "xiaomi", "samsung", "haylou", "motorola", "casio", "nixon", "komono",
+    "magene", "coospo", "hammerhead", "cycplus", "4iiii", "stryd", "whoop", "withings", "silva", "ledlenser", "sigma", "myzone",
 
     # Cycling & Helmets
     "shimano", "poc", "kask", "abus", "castelli", "sportful", "santini", "giro", "gobik", "dotout", "northwave", "rh+",
@@ -47,7 +48,7 @@ KNOWN_BRANDS = [
     "arena", "speedo", "tyr", "jaked", "finis", "zoggs", "cressi", "aqua sphere", "zone3",
 
     # Recovery, Fitness & Nutrition
-    "therabody", "theragun", "hyperice", "compex", "enervit", "isostar", "sis", "maurten",
+    "therabody", "theragun", "hyperice", "compex", "reboots", "enervit", "isostar", "sis", "maurten",
     "named sport", "namedsport", "powerbar", "ethic sport", "226ers", "leone 1947", "näak", "naak",
 
     # Decathlon Brands
@@ -61,7 +62,7 @@ STORE_NAMES_LOWER = {
     "deporvillage", "sportler", "nencini", "nencini sport", "df sport specialist",
     "tradeinn", "decathlon", "sportit", "tennis-point", "tennis point",
     "basketball store", "basketballstore", "nonsolosport", "intersport", "intersport italia",
-    "bshopzone", "generic", "none"
+    "bshopzone", "all4cycling", "evolution bikes", "evolutionbikes", "i-run", "irun", "shokz it", "generic", "none"
 }
 
 BRAND_ALIASES = {
@@ -161,6 +162,20 @@ BRAND_ALIASES = {
     "drop shot": "Drop Shot",
     "black-crown": "Black Crown",
     "black crown": "Black Crown",
+    "shokz it": "Shokz",
+    "aftershokz": "Shokz",
+    "4iiii": "4iiii",
+    "coospo": "Coospo",
+    "magene": "Magene",
+    "hammerhead": "Hammerhead",
+    "cycplus": "Cycplus",
+    "stryd": "Stryd",
+    "whoop": "Whoop",
+    "withings": "Withings",
+    "reboots": "Reboots",
+    "silva": "Silva",
+    "ledlenser": "Ledlenser",
+    "myzone": "Myzone",
 }
 
 NON_SPORT_JUNK_PATTERNS = [
@@ -230,12 +245,21 @@ ICONIC_MODEL_BRANDS = {
     "sc elite": "New Balance", "supercomp": "New Balance",
     # Garmin
     "forerunner": "Garmin", "fenix": "Garmin", "epix": "Garmin", "instinct": "Garmin",
-    "venu": "Garmin", "vivoactive": "Garmin", "edge": "Garmin", "hrm 200": "Garmin", "hrm 600": "Garmin", "hrm-pro": "Garmin",
+    "venu": "Garmin", "vivoactive": "Garmin", "edge": "Garmin", "enduro": "Garmin",
+    "hrm 200": "Garmin", "hrm 600": "Garmin", "hrm-pro": "Garmin", "hrm-pro plus": "Garmin",
+    "hrm-dual": "Garmin", "hrm dual": "Garmin", "hrm-fit": "Garmin", "hrm fit": "Garmin",
+    "hrm-swim": "Garmin", "hrm swim": "Garmin", "running dynamics pod": "Garmin", "varia": "Garmin",
     # Polar
     "vantage": "Polar", "grit x": "Polar", "pacer": "Polar", "ignite": "Polar",
+    "verity sense": "Polar", "polar h10": "Polar", "polar h9": "Polar",
     # Coros & Suunto
     "pace 3": "Coros", "pace 4": "Coros", "pace pro": "Coros", "apex 2": "Coros", "apex 4": "Coros", "vertix": "Coros",
+    "coros pod": "Coros", "coros dura": "Coros", "coros beat": "Coros",
     "suunto race": "Suunto", "suunto vertical": "Suunto", "suunto run": "Suunto",
+    "suunto wing": "Suunto", "suunto sonic": "Suunto", "suunto ocean": "Suunto", "suunto core": "Suunto",
+    # Shokz & Recovery
+    "openrun": "Shokz", "openswim": "Shokz", "openfit": "Shokz", "opendots": "Shokz", "openmove": "Shokz", "opencomm": "Shokz",
+    "compex": "Compex",
     # Salomon
     "speedcross": "Salomon", "sense ride": "Salomon", "pulsar": "Salomon", "xa pro": "Salomon",
     "active skin": "Salomon", "adv skin": "Salomon", "s/lab": "Salomon", "s-lab": "Salomon",
@@ -266,6 +290,7 @@ ARTICLE_PATTERNS: List[Tuple[str, List[str]]] = [
         r"\bcav[oi]\s+(?:di\s+)?(?:ricarica|carica|caricatore|usb|dati)\b",
         r"\bcaricatore\b", r"\bcaricabatteri[ae]\b", r"\busb[\s-]*c?\s*\d*m\b",
         r"\badattatore\b", r"\baccessorio\s+orologio\b",
+        r"\bflow\s+link\b", r"\bchiavetta\s+usb\b", r"\bant\+?\s*usb\b", r"\bc[aâ]ble\b",
         r"\blent[ei]\s+(?:di\s+)?ricambio\b", r"\breplacement\s+lens\b", r"\blent[ei]\s+occhiali\b",
         r"\btappetino\b", r"\bcorpetto\s+rullo\b", r"\bcorps\s+cassette\b", r"\bcorpo\s+ruota\s+libera\b",
     ]),
@@ -282,17 +307,23 @@ ARTICLE_PATTERNS: List[Tuple[str, List[str]]] = [
         r"\bpacks?\b", r"\bbundles?\b", r"\bset\b", r"\bkit\b", r"\bcoppia\b", r"\bduo\b"
     ]),
     ("sensor", [
-        r"\bfascia\s+cardio\b", r"\bfascia\s+hrm\b", r"\bhrm\b",
-        r"\bsensore\s+(?:cardio|cardiaco|frequenza|velocit|cadenza|potenza|falcata)\b",
+        r"\bfascia\s+cardiofrequenzimetr[oi]\b",
+        r"\bfascia\s+cardio\b", r"\bfascia\s+toracic[ae]\b", r"\bfascia\s+da\s+braccio\b", r"\bfascia\s+hrm\b", r"\bhrm\b",
+        r"\bsensore\s+(?:di\s+)?(?:frequenza\s+cardiaca|cardio|cardiaco|velocit|cadenza|potenza|falcata)\b",
+        r"\bmisuratore\s+(?:di\s+)?(?:frequenza\s+cardiaca|potenza)\b",
+        r"\bcardiofrequenzimetr[oi]\b(?=.*\b(?:fascia|toracic|braccio|coros|hrm|belt|strap|h10|h9|h303|h603|h613|h803|h808|hr50|hr70|tickr|trackr|verity|oh1|shrm|beat|myzone)\b)",
         r"\bmonitor\s+(?:della\s+)?frequenza\s+cardiaca\b", r"\bcoros\s+beat\b",
         r"\bspeed\s+sensor\b", r"\bcadence\s+sensor\b", r"\bheart\s+rate\s+monitor\b",
         r"\btrackr\s+hr\b", r"\btickr\b", r"\bpolar\s+(?:h10|h9|verity|oh1)\b",
+        r"\b(?:hrm[\s-]*(?:200|600|pro|dual|fit|swim|run|tri|belt))\b",
+        r"\b(?:magene\s+h\d{3}|coospo\s+(?:h\d{3}\w*|hw\d+)|igpsport\s+hr\d+|suunto\s+(?:smart\s+h(?:eart|eat)\s+rate|shrm\d*)|hammerhead\s+(?:fascia|heart\s+rate)|coros\s+(?:hrm|pod\s*2?|heart\s+rate)|running\s+dynamics\s+pod|stryd\b|favero\s+assioma|rally\s+(?:rs|rk|xc)\d+)\b",
         r"\banello\s+connesso\b", r"\bhelio\s+ring\b", r"\bsmart\s*ring\b", r"\boura\s+ring\b",
     ]),
     ("cycling", [
         r"\bciclocomputer\b", r"\bbike\s+computer\b", r"\bcontachilometri\b", r"\bcontatore\b",
         r"\bgarmin\s+edge\b", r"\bedge\s+(?:130|530|540|550|830|840|1030|1040|1050|explore|mtb)\b",
-        r"\bwahoo\s+elemnt\b", r"\bbryton\b", r"\bigpsport\b",
+        r"\bwahoo\s+elemnt\b", r"\bbryton\b", r"\bigpsport\b(?!.*\bverun\b)",
+        r"\bcoros\s+dura\b", r"\bmagene\s+c\d{3}\b", r"\bcoospo\s+b[sc]\d+\b", r"\bhammerhead\s+karoo\b",
         r"\bportabici\b", r"\bporte\s+velo\b", r"\bvaria\s+(?:rtl|radar|rct)\b", r"\baria\s+rtl\b",
         r"\bmanubrio\b.*\b(?:ergo|compact|aero|carbon|alluminio|\d{2}[.,]\d\s*mm|strada|gravel|mtb|vibe)\b",
         r"\bdisco\s+freno\b", r"\bpneumatico\s+(?:da\s+)?strada\b", r"\bborsa\s+(?:da\s+)?sella\b",
@@ -321,14 +352,16 @@ ARTICLE_PATTERNS: List[Tuple[str, List[str]]] = [
         r"\bepix\b",
         r"\binstinct\s*(?:[23e]\b|solar|crossover|tactical|surf|esports|40\s*mm|45\s*mm|50\s*mm)\b(?!.*\b(?:jordan|retro|tacchett|adizero|head|tennis|team)\b)",
         r"\bgarmin\b.*\binstinct\b(?!.*\b(?:coperta|sicurezza|cinturin|22\s*mm)\b)",
-        r"\bvenu\b", r"\bv[ií]voactive\b", r"\bdescent\s+g\d\b", r"\bgarmin\s+(?:enduro|marq|tactix|approach|lily|swim|quatix)\b",
-        r"\bcardiofrequenzimetr[oi]\b(?!.*\b(?:coros\s+beat|fascia|toracic|cavo|usb)\b)",
-        r"\bapple\s+watch\b",
+        r"\bvenu\b", r"\bv[ií]voactive\b", r"\bv[ií]vosmart\b", r"\bsmartband\b",
+        r"\bdescent\s+g\d\b", r"\bgarmin\s+(?:enduro|marq|tactix|approach|lily|swim|quatix)\b",
+        r"\bcardiofrequenzimetr[oi]\b(?!.*\b(?:coros\s+beat|fascia|toracic|braccio|cavo|usb|belt|strap|hrm|h10|h9|h303|h603|h613|h803|h808|hr50|hr70|tickr|trackr|verity|oh1|shrm|myzone)\b)",
+        r"\bapple\s+watch\b", r"\bhuawei\s+(?:watch\s+gt|band)\b",
+        r"\b(?:igpsport\s+verun|verun\s+gps)\b",
         r"\bt[\s-]?rex\s*\d\b", r"\bamazfit\b(?!.*\b(?:anello|ring|helio\s+ring|cinturin|strap)\b)",
         r"\bcoros\s+(?:pace|apex|vertix|nomad|activity\s+tracker)\b",
         r"\bpolar\s+(?:vantage|pacer|grit|ignite|unite|sportwatch|street\s+x)\b",
-        r"\bsuunto\s+(?:race|vertical|9|peak|run|ocean|7)\b",
-        r"\borologi[o]?\b(?!.*\b(?:casio|g[\s-]*shock|gma[\s-]|baby[\s-]*g|edifice|nixon|komono|swatch|fossil|sector|citizen|seiko|accessorio|cavo|caricatore)\b)"
+        r"\bsuunto\s+(?:race|vertical|9|peak|run|ocean|core|7)\b",
+        r"\borologi[o]?\b(?!.*\b(?:casio|g[\s-]*shock|gma[\s-]|baby[\s-]*g|edifice|nixon|komono|swatch|fossil|sector|citizen|seiko|accessorio|cavo|caricatore|ahead\s+clock|by\.?schulz)\b)"
     ]),
     ("nutrition", [
         r"\bgel\s+energetic[oi]\b", r"\bbevand[ae]\s+energetic[ae]\b", r"\bisotonic[aoe]?\b", r"\bpowder\s+iso\b",
@@ -440,6 +473,11 @@ ARTICLE_PATTERNS: List[Tuple[str, List[str]]] = [
         r"\bignite\s+(?:pro|select)\b", r"\brollerblade\b", r"\bruote\s+dei\s+pattini\b",
         r"\bcasio\b", r"\bg[\s-]*shock\b", r"\bgma[\s-]", r"\bnixon\b", r"\bkomono\b",
         r"\bthermonet\b", r"\bmarsupi[oi]\b", r"\brun\s+belt\b", r"\btravel\s+bag\b", r"\bpaletero\b",
+        r"\b(?:shokz|aftershokz|openrun|openswim|openfit|opendots|openmove|opencomm|suunto\s+(?:wing|sonic|spark))\b",
+        r"\b(?:cuffi[ae]|auricolar[ei]|conduzione\s+ossea|bone\s+conduction)\b",
+        r"\b(?:lampad[ae]\s+frontali?|headlamp|torcia\s+frontale)\b",
+        r"\b(?:elettrostimolator[ei]|compex|normatec|recoveryair|jetboots|reboots)\b",
+        r"\b(?:bilanci[ae]\s+(?:smart|conness|impedenz)|body\s+scan|garmin\s+index)\b",
     ]),
     ("shoes", [
         r"\bscarp[ae]\b", r"\bshoes?\b", r"\bchaussures?\b", r"\bschuhe\b", r"\bsneakers?\b", r"\bcalzatur[ae]\b", r"\bfootwear\b",
@@ -1069,11 +1107,13 @@ class ProductNormalizer:
             elif atype == "strap":
                 if re.search(r"\b(bikini|costum[ei]|sneakers?|scarp[ae]|shoes?|sandal[oi]|ciabatt[ae]|reggisen[oi]|bra\b)\b", tl_main) and not re.search(r"\b(cinturin[oi]|watch|orologi|garmin|coros|polar|suunto|quickfit|\d{2}\s*mm)\b", tl_main):
                     continue
+                if re.search(r"\b(heart\s+rate|hrm|cardio|cardiofrequenz|tickr|trackr|h10|h9|h303|h603|h613|h803|hr50|shrm|beat)\b", tl) and not re.search(r"\b(ricambi[oi]|sottopancia|cinturin[oi]|replacement)\b", tl):
+                    continue
             elif atype == "pack":
                 if re.search(r"\b(scarp[ae]|shoes?|sneakers?|calcio|calcetto|predator|copa\s+(?:pure|sense|gloro)|mercurial|tiempo|phantom|f50|furon|future\s*[78]|ultra\s*5|pegasus|vaporfly|alphafly|nimbus|clifton|bondi|adizero|fg|ag|tf|mg|sg)\b", tl_main):
                     continue
             elif atype == "gps_watch":
-                if re.search(r"\b(cavo|caricatore|caricabatteri|ricarica|usb|adattatore|accessorio\s+orologio|cinturin|cinghia|quickfit|portabici|porte\s+velo|racchett[ae]|padel|12k|3k|18k|siux|komono|casio|g[\s-]*shock|gma[\s-]|nixon|anello|helio\s+ring|smart\s*ring|attacch[oi]|snowboard|raquettes|ciaspole|muta|apnea|gilet|zaino|idratazion|coperta|sicurezza|eklipse|ridley|biciclett|bici|joma\s+fenix|scarpe|scarpette|chaussure|shoe|sneaker|barefoot|instinct\s+vsr?|head|telaio|jordan|retro|tacchett|mips|casco|helmet|smith|rollerblade|ruote|reel|fishing|pesca|varia\s+radar|etrex|gpsmap|map\s+h1|coros\s+beat|big3|ignite\s+(?:pro|select)|racer\s+pacer)\b", tl):
+                if re.search(r"\b(cavo|caricatore|caricabatteri|ricarica|usb|adattatore|accessorio\s+orologio|cinturin|cinghia|quickfit|portabici|porte\s+velo|racchett[ae]|padel|12k|3k|18k|siux|komono|casio|g[\s-]*shock|gma[\s-]|nixon|anello|helio\s+ring|smart\s*ring|attacch[oi]|snowboard|raquettes|ciaspole|muta|apnea|gilet|zaino|idratazion|coperta|sicurezza|eklipse|ridley|biciclett|bici|joma\s+fenix|scarpe|scarpette|chaussure|shoe|sneaker|barefoot|instinct\s+vsr?|head|telaio|jordan|retro|tacchett|mips|casco|helmet|smith|rollerblade|ruote|reel|fishing|pesca|varia\s+radar|etrex|gpsmap|map\s+h1|coros\s+beat|big3|ignite\s+(?:pro|select)|racer\s+pacer|ahead\s+clock|by\.?schulz|flow\s+link|shokz|openrun|openswim|openfit|opendots|suunto\s+(?:wing|sonic|spark)|bussola|mc[\s-]?2|mb[\s-]?6|bilancia|body\s+scan|index\s+s2|elettrostimolator|compex|lampada\s+frontale|fascia\s+cardio|sensore\s+di\s+frequenza|sottopancia)\b", tl):
                     continue
             elif atype == "racket":
                 if re.search(r"\b(scarp[ae]|shoes?|sneakers?|shorts?|pantaloncin[oi]|pantalon[ie]|magli[ae]|t-?shirts?|giacc[ae]|calz[ae]|cappellin[oi]|trucker|premura|weightlifting|gtx|gore[\s-]*tex)\b", tl_main) and not re.search(r"\b(racchett[ae]|pala\s*padel)\b", tl_main):
@@ -1098,12 +1138,14 @@ class ProductNormalizer:
         for model_sub, brand_name, m_pat in _ICONIC_MODEL_PATTERNS:
             if m_pat.search(tl_main):
                 if brand_name in ("Garmin", "Polar", "Coros", "Suunto"):
-                    if model_sub in ("hrm 200", "hrm 600", "hrm-pro"):
+                    if model_sub in ("hrm 200", "hrm 600", "hrm-pro", "hrm-pro plus", "hrm-dual", "hrm dual", "hrm-fit", "hrm fit", "hrm-swim", "hrm swim", "verity sense", "polar h10", "polar h9", "coros pod", "coros beat", "running dynamics pod"):
                         return "sensor"
-                    if model_sub == "edge":
-                        if "garmin" in tl or _EDGE_MODEL_RE.search(tl):
+                    if model_sub in ("edge", "coros dura", "varia"):
+                        if model_sub != "edge" or "garmin" in tl or _EDGE_MODEL_RE.search(tl):
                             return "cycling"
                         continue
+                    if model_sub in ("suunto wing", "suunto sonic"):
+                        return "gear"
                     if model_sub == "fenix":
                         if re.search(r"\b(ridley|joma|siux|komono|12k|3k|18k|racchett|padel|flow|attacch|snowboard|bici|barefoot)\b", tl):
                             continue
@@ -1123,8 +1165,10 @@ class ProductNormalizer:
                         if re.search(r"\b(rollerblade|ruote|pattini|greys|reel|fishing|pesca|scarp|shoe)\b", tl):
                             continue
                     return "gps_watch"
-                if brand_name == "Oakley":
+                if brand_name in ("Oakley",):
                     return "eyewear"
+                if brand_name in ("Shokz", "Compex"):
+                    return "gear"
                 if brand_name == "Bullpadel":
                     if "bullpadel" in tl or "padel" in tl or "pala" in tl or "racchett" in tl:
                         return "racket"
@@ -1153,7 +1197,12 @@ class ProductNormalizer:
     def clean_title(cls, title: str, brand: Optional[str] = None) -> Tuple[str, Optional[str]]:
         """Splits off colorway/descriptions and strips noise words while preserving model version and garment type."""
         # Normalize special watch diacritics (e.g. 'Fēnix' -> 'Fenix', 'vívoactive' -> 'vivoactive') so ILIKE search always matches
-        norm_title = (title or "").replace("ē", "e").replace("Ē", "E").replace("í", "i").replace("Í", "I")
+        norm_title = (
+            (title or "")
+            .replace("ē", "e").replace("Ē", "E")
+            .replace("í", "i").replace("Í", "I")
+            .replace("connectée", "connectee").replace("Connectée", "Connectee")
+        )
         # Normalize fractions like 1/2 zip and 1/4 zip before splitting on slashes/punctuation
         norm_title = _HALF_ZIP_RE.sub("half zip", norm_title)
         norm_title = _QUARTER_ZIP_RE.sub("quarter zip", norm_title)
@@ -1287,6 +1336,25 @@ class ProductNormalizer:
         cleaned_base, _ = cls.clean_title(offer.title, brand)
 
         tokens = cleaned_base.split()
+        if art_type == "gps_watch":
+            watch_noise = {
+                "montre", "connectee", "connecte", "connesso", "connessa", "intelligente",
+                "smart", "activity", "tracker", "triathlon", "sport", "gps",
+                "orologio", "smartwatch", "sportwatch", "multifunzione", "multisport",
+            }
+            filtered_watch = [t for t in tokens if t not in watch_noise]
+            if filtered_watch:
+                tokens = filtered_watch
+        elif art_type == "sensor":
+            sensor_noise = {
+                "fascia", "cardio", "cardiofrequenzimetro", "misuratore", "sensore",
+                "frequenza", "cardiaca", "monitor", "heart", "rate", "bracciale",
+                "cintura", "toracica", "ottico", "ottica", "bluetooth", "ant", "ble",
+                "belt", "chest", "strap", "da", "braccio", "con", "di", "della",
+                "tracker", "xs", "xl", "ml", "m", "l", "s",
+            }
+            filtered_sensor = [t for t in tokens if t not in sensor_noise]
+            tokens = filtered_sensor if filtered_sensor else ["hrm"]
         model_parts: List[str] = []
         specific_count = 0
         i = 0

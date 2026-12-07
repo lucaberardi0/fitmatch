@@ -18,6 +18,7 @@ from fitmatch.scrapers.adidas import AdidasScraper
 from fitmatch.scrapers.puma import PumaScraper
 from fitmatch.scrapers.tradeinn import TradeinnScraper
 from fitmatch.scrapers.df_sport import DFSportScraper
+from fitmatch.scrapers.irun import IRunScraper
 from fitmatch.scrapers.shopify_stores import (
     SportITScraper,
     TennisPointScraper,
@@ -25,6 +26,8 @@ from fitmatch.scrapers.shopify_stores import (
     NonSoloSportScraper,
     IntersportScraper,
     BshopzoneScraper,
+    All4CyclingScraper,
+    EvolutionBikesScraper,
 )
 from fitmatch.models import Offer
 
@@ -56,6 +59,9 @@ class ScraperRegistry:
         NonSoloSportScraper,
         IntersportScraper,
         BshopzoneScraper,
+        All4CyclingScraper,
+        EvolutionBikesScraper,
+        IRunScraper,
     ]
 
     def __init__(self, scrapers: List[BaseScraper] = None):

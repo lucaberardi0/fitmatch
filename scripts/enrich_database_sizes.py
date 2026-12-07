@@ -36,6 +36,7 @@ from fitmatch.scrapers.top4running import Top4RunningScraper
 from fitmatch.scrapers.misterrunning import MisterRunningScraper
 from fitmatch.scrapers.deporvillage import DeporvillageScraper
 from fitmatch.scrapers.sportler import SportlerScraper
+from fitmatch.scrapers.irun import IRunScraper
 from fitmatch.scrapers.shopify_stores import (
     SportITScraper,
     TennisPointScraper,
@@ -43,6 +44,8 @@ from fitmatch.scrapers.shopify_stores import (
     NonSoloSportScraper,
     IntersportScraper,
     BshopzoneScraper,
+    All4CyclingScraper,
+    EvolutionBikesScraper,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -73,6 +76,9 @@ def get_all_scrapers():
         "nonsolosport": NonSoloSportScraper(),
         "intersport": IntersportScraper(),
         "bshopzone": BshopzoneScraper(),
+        "all4cycling": All4CyclingScraper(),
+        "evolutionbikes": EvolutionBikesScraper(),
+        "irun": IRunScraper(),
     }
 
 

@@ -23,6 +23,7 @@ from fitmatch.scrapers.adidas import AdidasScraper
 from fitmatch.scrapers.puma import PumaScraper
 from fitmatch.scrapers.tradeinn import TradeinnScraper
 from fitmatch.scrapers.df_sport import DFSportScraper
+from fitmatch.scrapers.irun import IRunScraper
 from fitmatch.scrapers.shopify_stores import (
     SportITScraper,
     TennisPointScraper,
@@ -30,6 +31,8 @@ from fitmatch.scrapers.shopify_stores import (
     NonSoloSportScraper,
     IntersportScraper,
     BshopzoneScraper,
+    All4CyclingScraper,
+    EvolutionBikesScraper,
 )
 
 logger = logging.getLogger("fitmatch.crawler")
@@ -62,6 +65,9 @@ class CategoryCrawler:
         "nonsolosport",
         "intersport",
         "bshopzone",
+        "all4cycling",
+        "evolutionbikes",
+        "irun",
     ]
 
     SHOPIFY_CRAWL_CONFIG: Dict[str, Dict[str, List[str]]] = {
@@ -69,8 +75,10 @@ class CategoryCrawler:
             "collections": [
                 "running", "padel", "tennis", "nuoto", "sci", "fitness",
                 "ciclismo", "trekking", "completi-calcio-abbigliamento", "felpe-calcio-abbigliamento",
+                "gps-running-attrezzatura", "attrezzatura-polar", "attrezzatura-garmin",
+                "attrezzatura-coros", "cardiofrequenzimetro-fitness-attrezzatura", "orologi-running-attrezzatura",
             ],
-            "queries": ["scarpe calcio", "scarpini", "running", "padel", "tennis", "nuoto", "sci", "fitness"],
+            "queries": ["scarpe calcio", "scarpini", "running", "padel", "tennis", "nuoto", "sci", "fitness", "garmin", "polar", "fascia cardio"],
         },
         "tennis_point": {
             "collections": [
@@ -88,16 +96,19 @@ class CategoryCrawler:
             "collections": [
                 "calcio", "calcetto", "basket", "abbigliamento-running",
                 "abbigliamento-sci", "abbigliamento-padel-e-tennis", "abbigliamento-trekking", "abbigliamento-training",
+                "garmin",
             ],
-            "queries": ["scarpe calcio", "scarpe basket", "running", "sci", "nuoto"],
+            "queries": ["scarpe calcio", "scarpe basket", "running", "sci", "nuoto", "garmin"],
         },
         "intersport": {
             "collections": [
                 "sci", "abbigliamento-basket", "abbigliamento-calcetto", "abbigliamento-ciclismo",
                 "abbigliamento-tennis", "abbigliamento-padel", "abbigliamento-fitness-e-palestra",
                 "abbigliamento-trekking", "nuoto",
+                "elettronica", "orologi-multifunzione", "offerte-elettronica",
+                "garmin", "suunto", "polar", "coros",
             ],
-            "queries": ["running", "salomon", "nike", "sci", "nuoto", "calcio"],
+            "queries": ["running", "salomon", "nike", "sci", "nuoto", "calcio", "garmin", "suunto", "polar", "fascia cardio"],
         },
         "df_sportspecialist": {
             "collections": [
@@ -110,8 +121,16 @@ class CategoryCrawler:
                 "sport-invernali-sci-discesa",
                 "attrezzatura-sportiva-uomo",
                 "saldi",
+                "elettronica",
+                "running-e-trail-elettronica",
+                "ciclismo-elettronica",
+                "garmin-brand",
+                "suunto-brand",
+                "polar-brand",
+                "shokz-brand",
+                "coros-brand",
             ],
-            "queries": ["garmin", "padel", "tennis", "calcio", "basket", "nuoto", "hoka", "asics"],
+            "queries": ["garmin", "padel", "tennis", "calcio", "basket", "nuoto", "hoka", "asics", "polar", "suunto", "coros", "fascia cardio", "shokz", "wahoo"],
         },
         "bshopzone": {
             "collections": [
@@ -119,6 +138,21 @@ class CategoryCrawler:
                 "scarponi-sci", "caschi-sci", "sci-attacchi", "alpinismo", "running",
             ],
             "queries": ["la sportiva", "scarpa", "montura", "dynafit", "hoka"],
+        },
+        "all4cycling": {
+            "collections": [
+                "orologi-running", "orologi-gps-multisport", "smartwatch-e-fitness-tracker",
+                "coros", "polar", "garmin", "wahoo", "bryton", "magene", "coospo",
+                "igpsport", "assioma", "attrezzi-indoor-ciclismo",
+            ],
+            "queries": ["forerunner", "fenix", "fascia cardio", "hrm", "polar h10", "coros", "wahoo trackr", "garmin edge"],
+        },
+        "evolutionbikes": {
+            "collections": [
+                "orologi-sportivi", "fasce-cardio", "garmin",
+                "ciclo-computer-gps-e-orologi", "sensori-ciclo-computer", "rulli",
+            ],
+            "queries": ["forerunner", "fenix", "fascia cardio", "hrm", "wahoo", "bryton", "magene", "polar"],
         },
     }
 
@@ -148,6 +182,9 @@ class CategoryCrawler:
         self.nonsolosport = NonSoloSportScraper()
         self.intersport = IntersportScraper()
         self.bshopzone = BshopzoneScraper()
+        self.all4cycling = All4CyclingScraper()
+        self.evolutionbikes = EvolutionBikesScraper()
+        self.irun = IRunScraper()
 
     @staticmethod
     def _bucket_cap(total_indexed: int, max_items: int, remaining_buckets: int) -> int:
@@ -214,6 +251,7 @@ class CategoryCrawler:
         if not is_bike_handlebar and any(w in tl for w in [
             "theragun", "hyperice", "massaggiante", "recupero", "loop band", "elastico", "elastici",
             "manubri", "kettlebell", "foam roller", "tappetino", "pesi", "corda saltare", "compex",
+            "elettrostimolator", "normatec", "recoveryair", "jetboots", "reboots",
             "dropset", "metcon", "tribase", "nano"
         ]):
             return "fitness"
@@ -260,6 +298,10 @@ class CategoryCrawler:
             "https://www.cisalfasport.it/it-it/sport/altri-sport/basket/",
             "https://www.cisalfasport.it/it-it/sport/sci/",
             "https://www.cisalfasport.it/it-it/sport/altri-sport/piscina/",
+            "https://www.cisalfasport.it/it-it/sport/running/elettronica/",
+            "https://www.cisalfasport.it/it-it/sport/ciclismo/elettronica/",
+            "https://www.cisalfasport.it/it-it/sport/fitness/elettronica/",
+            "https://www.cisalfasport.it/it-it/sport/outdoor/elettronica/",
         ]
         page_size = 36
         total_indexed = 0
@@ -401,7 +443,10 @@ class CategoryCrawler:
             "https://www.maxisport.com/sport-tennis-scarpe/",
             "https://www.maxisport.com/scarpe-sneaker",
             "https://www.maxisport.com/reparto-maxipromo-scarpe/",
-            "https://www.maxisport.com/ciclismo/"
+            "https://www.maxisport.com/ciclismo/",
+            "https://www.maxisport.com/garmin/",
+            "https://www.maxisport.com/suunto/",
+            "https://www.maxisport.com/sport-running-accessori/",
         ]
         total_indexed = 0
         seen_urls = set()
@@ -527,7 +572,7 @@ class CategoryCrawler:
         queries = [
             "running", "scarpe", "trail", "trekking", "outdoor", "gore-tex",
             "abbigliamento", "maglia termica", "shorts", "giacca antivento",
-            "garmin", "polar", "coros", "zaino idratazione",
+            "garmin", "forerunner", "fenix", "polar", "coros", "suunto", "fascia cardio", "hrm", "cardiofrequenzimetro", "shokz", "zaino idratazione",
             "asics", "hoka", "nike", "adidas", "salomon", "saucony", "on running", "brooks"
         ]
 
@@ -637,7 +682,8 @@ class CategoryCrawler:
 
         # 1. Primary path: Doofinder Cloud API (returns prices, discounts, images & in-stock sizes directly)
         doofinder_queries = [
-            "scarpe running", "trail running", "abbigliamento running", "garmin",
+            "scarpe running", "trail running", "abbigliamento running",
+            "garmin", "polar", "suunto", "coros", "fascia cardio", "hrm", "orologio gps", "shokz", "wahoo",
             "padel", "racchetta padel", "tennis", "scarpe tennis",
             "scarpe calcio", "calcetto", "basket", "sci", "scarponi sci",
             "nuoto", "ciclismo", "trekking", "hoka", "asics", "salomon", "nike",
@@ -839,7 +885,8 @@ class CategoryCrawler:
         queries = [
             "running", "scarpe", "trail", "trekking", "gore-tex", "maratona", "abbigliamento",
             "nike", "asics", "adidas", "hoka", "salomon", "saucony", "on running",
-            "brooks", "puma", "garmin", "polar", "coros", "zaino", "maglia termica"
+            "brooks", "puma", "garmin", "forerunner", "polar", "coros", "suunto",
+            "fascia cardio", "cardiofrequenzimetro", "shokz", "zaino", "maglia termica"
         ]
 
         for q_idx, q in enumerate(queries):
@@ -1109,7 +1156,8 @@ class CategoryCrawler:
         # Query all items via empty string + category queries for deep coverage
         queries = [
             "", "running", "trail running", "trekking", "outdoor", "giacca gore-tex",
-            "garmin", "polar", "suunto", "hoka", "asics", "salomon", "zaino idratazione",
+            "garmin", "polar", "suunto", "coros", "fascia cardio", "hrm", "cardiofrequenzimetro", "wahoo", "amazfit", "ciclocomputer",
+            "hoka", "asics", "salomon", "zaino idratazione",
             "maglia termica", "shorts running",
             "calcio", "tennis", "basket", "sci", "scarponi sci", "nuoto", "enervit", "maurten"
         ]
@@ -1279,7 +1327,8 @@ class CategoryCrawler:
         batch: List[Dict[str, Any]] = []
         queries = [
             "running", "scarpe", "trail running", "trekking", "outdoor", "giacca gore-tex",
-            "garmin", "polar", "salomon speedcross", "hoka", "asics", "zaino idratazione",
+            "garmin", "polar", "suunto", "coros", "fascia cardio", "hrm", "cardiofrequenzimetro", "shokz", "wahoo", "orologio gps",
+            "salomon speedcross", "hoka", "asics", "zaino idratazione",
             "maglia termica", "ciclismo", "fitness"
         ]
 
@@ -1407,6 +1456,12 @@ class CategoryCrawler:
             "https://www.decathlon.it/tutti-gli-sport/nuoto",
             "https://www.decathlon.it/search?Ntt=occhialini+nuoto",
             "https://www.decathlon.it/search?Ntt=gel+energetici+running",
+            "https://www.decathlon.it/search?Ntt=orologio+gps+running",
+            "https://www.decathlon.it/search?Ntt=fascia+cardio",
+            "https://www.decathlon.it/search?Ntt=coros",
+            "https://www.decathlon.it/search?Ntt=suunto",
+            "https://www.decathlon.it/search?Ntt=polar+orologio",
+            "https://www.decathlon.it/search?Ntt=shokz",
         ]
 
         for cat_idx, cat_url in enumerate(cat_urls):
@@ -1519,7 +1574,7 @@ class CategoryCrawler:
                     continue
 
         # If more items needed, query search pagination
-        queries = ["running", "garmin", "asics", "nike pegasus", "salomon trail", "bici corsa", "padel racchetta"]
+        queries = ["running", "garmin", "polar", "suunto", "coros", "fascia cardio", "shokz", "wahoo", "asics", "nike pegasus", "salomon trail", "bici corsa", "padel racchetta"]
         for q in queries:
             if total_indexed >= max_items:
                 break
@@ -2075,6 +2130,7 @@ class CategoryCrawler:
         logger.info(f"[Tradeinn] Starting catalog crawl (target: {max_items} items)...")
         queries = [
             "running", "scarpe running", "trail running", "garmin", "smartwatch",
+            "polar", "suunto", "coros", "fascia cardio", "hrm", "cardiofrequenzimetro", "wahoo", "shokz", "ciclocomputer",
             "bullpadel", "racchetta padel", "racchetta tennis", "babolat pure drive",
             "scarpe calcio", "mercurial", "scarponi sci", "atomic", "occhialini nuoto",
             "ciclismo", "rullo", "oakley", "enervit"
@@ -2138,7 +2194,8 @@ class CategoryCrawler:
             "https://www.sportler.com/it/l/maglie_running_trail",
             "https://www.sportler.com/it/l/scarpe_da_montagna-uomo",
             "https://www.sportler.com/it/l/scarpe_da_trekking-donna",
-            "https://www.sportler.com/it/l/orologi_multifunzione",
+            "https://www.sportler.com/it/l/elettronica",
+            "https://www.sportler.com/it/l/ciclocomputer",
             "https://www.sportler.com/it/l/occhiali",
             "https://www.sportler.com/it/l/scarpe_training-uomo",
             "https://www.sportler.com/it/l/scarpe-fitness_training-donna",
@@ -2317,6 +2374,122 @@ class CategoryCrawler:
     def crawl_bshopzone(self, max_items: int = 500) -> int:
         return self._crawl_shopify_store(self.bshopzone, max_items=max_items)
 
+    def crawl_all4cycling(self, max_items: int = 500) -> int:
+        return self._crawl_shopify_store(self.all4cycling, max_items=max_items)
+
+    def crawl_evolutionbikes(self, max_items: int = 500) -> int:
+        return self._crawl_shopify_store(self.evolutionbikes, max_items=max_items)
+
+    def crawl_irun(self, max_items: int = 500) -> int:
+        """Crawl i-Run Italia electronics & sports-tech catalog with category pagination and search fallback."""
+        start_time = time.time()
+        logger.info(f"[i-Run] Starting catalog crawl (target: {max_items} items)...")
+        cat_urls = [
+            "https://www.i-run.it/elettronica/orologi/",
+            "https://www.i-run.it/elettronica/fasce-cardiofrequenzimetro/",
+            "https://www.i-run.it/elettronica/cuffie-auricolari/",
+            "https://www.i-run.it/elettronica/lampade-frontali/",
+            "https://www.i-run.it/elettronica/elettrostimolatore/",
+            "https://www.i-run.it/elettronica/recupero/",
+            "https://www.i-run.it/elettronica/smartband/",
+            "https://www.i-run.it/elettronica/bilance-connesse/",
+            "https://www.i-run.it/elettronica/cinturini/",
+        ]
+        total_indexed = 0
+        seen_urls = set()
+        batch: List[Dict[str, Any]] = []
+
+        def _append_offer(offer: Offer) -> bool:
+            nonlocal total_indexed
+            if not offer.url or offer.url in seen_urls:
+                return False
+            seen_urls.add(offer.url)
+            brand = self.normalizer.extract_brand(offer.title, offer.brand, url=offer.url)
+            offer.brand = brand
+            category = self._detect_category(offer.title, url=offer.url)
+            if category == "non_sport":
+                return False
+            if not self.fast_mode and not offer.available_sizes:
+                time.sleep(0.12)
+                pdp = self.irun.fetch_pdp_details(offer.url, title=offer.title)
+                if pdp.get("in_stock") is False:
+                    return False
+                if pdp.get("sizes"):
+                    offer.available_sizes = pdp["sizes"]
+                if pdp.get("gallery_images"):
+                    merged_g = list(pdp["gallery_images"])
+                    if offer.image_url and offer.image_url not in merged_g:
+                        merged_g.insert(0, offer.image_url)
+                    offer.gallery_images = merged_g[:8]
+
+            cleaned_title, _ = self.normalizer.clean_title(offer.title, brand)
+            gender = self.normalizer.extract_gender(offer.title, offer.url)
+            cluster_key = self.normalizer.extract_cluster_key(offer)
+            canonical = f"{brand} {cleaned_title}".strip() if brand else cleaned_title
+
+            batch.append({
+                "cluster_key": cluster_key,
+                "canonical_name": canonical,
+                "brand": brand,
+                "category": category,
+                "gender": gender,
+                "offer": offer,
+            })
+            total_indexed += 1
+            if len(batch) >= self.BATCH_SIZE:
+                self._flush_batch(batch)
+            return True
+
+        for cat_idx, base_cat_url in enumerate(cat_urls):
+            if total_indexed >= max_items:
+                break
+            cat_cap = self._bucket_cap(total_indexed, max_items, len(cat_urls) - cat_idx)
+            cat_indexed = 0
+            page = 1
+            while total_indexed < max_items and cat_indexed < cat_cap and page <= 4:
+                url = f"{base_cat_url}?page={page}" if page > 1 else base_cat_url
+                html = self.irun._fetch_html(url)
+                if not html:
+                    break
+                offers = self.irun.parse_listing_cards(html, limit=80)
+                if not offers:
+                    break
+                added_in_page = 0
+                for offer in offers:
+                    if _append_offer(offer):
+                        cat_indexed += 1
+                        added_in_page += 1
+                    if total_indexed >= max_items or cat_indexed >= cat_cap:
+                        break
+                if added_in_page == 0 or len(offers) < 40:
+                    break
+                page += 1
+                time.sleep(0.15)
+
+        if total_indexed < max_items:
+            fallback_queries = [
+                "garmin forerunner", "garmin fenix", "polar", "suunto",
+                "coros", "fascia cardio", "shokz",
+            ]
+            for q_idx, q in enumerate(fallback_queries):
+                if total_indexed >= max_items:
+                    break
+                q_cap = self._bucket_cap(total_indexed, max_items, len(fallback_queries) - q_idx)
+                try:
+                    offers = self.irun.search(q, limit=min(max_items - total_indexed, q_cap, 40))
+                    for offer in offers:
+                        _append_offer(offer)
+                        if total_indexed >= max_items:
+                            break
+                except Exception as e:
+                    logger.debug(f"[i-Run] Crawl query '{q}' error: {e}")
+
+        self._flush_batch(batch)
+        duration = time.time() - start_time
+        self.db.record_crawl_log("irun", "catalog", total_indexed, duration, session_id=self.current_session_id)
+        logger.info(f"[i-Run] Indexed {total_indexed} products in {round(duration, 1)}s.")
+        return total_indexed
+
     def crawl_store(
         self,
         store_id: str,
@@ -2348,6 +2521,9 @@ class CategoryCrawler:
             "nonsolosport": self.crawl_nonsolosport,
             "intersport": self.crawl_intersport,
             "bshopzone": self.crawl_bshopzone,
+            "all4cycling": self.crawl_all4cycling,
+            "evolutionbikes": self.crawl_evolutionbikes,
+            "irun": self.crawl_irun,
         }
         crawler_fn = crawlers.get(store_id.lower())
         if not crawler_fn:
@@ -2399,6 +2575,9 @@ class CategoryCrawler:
             ("nonsolosport", self.crawl_nonsolosport),
             ("intersport", self.crawl_intersport),
             ("bshopzone", self.crawl_bshopzone),
+            ("all4cycling", self.crawl_all4cycling),
+            ("evolutionbikes", self.crawl_evolutionbikes),
+            ("irun", self.crawl_irun),
         ]
 
         target_stores = all_stores

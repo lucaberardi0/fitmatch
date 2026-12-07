@@ -368,6 +368,9 @@ STORE_SHIPPING_RULES = {
     "nonsolosport": {"standard": 5.00, "free_threshold": 89.99, "courier": "BRT"},
     "intersport": {"standard": 5.90, "free_threshold": 59.0, "courier": "GLS / BRT"},
     "bshopzone": {"standard": 10.00, "free_threshold": 100.0, "courier": "BRT / SDA / GLS"},
+    "all4cycling": {"standard": 6.50, "free_threshold": 79.0, "courier": "GLS / BRT / InPost"},
+    "evolutionbikes": {"standard": 6.90, "free_threshold": 99.0, "courier": "GLS / BRT"},
+    "irun": {"standard": 6.00, "free_threshold": 75.0, "courier": "BRT / Poste Italiane"},
     "bstn": {"standard": 8.99, "free_threshold": 150.0, "courier": "DHL / UPS"},
     "footpatrol": {"standard": 7.00, "free_threshold": 120.0, "courier": "DPD / DHL"},
 }

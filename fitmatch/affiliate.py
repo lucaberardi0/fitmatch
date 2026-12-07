@@ -55,6 +55,9 @@ STORE_DOMAIN_TO_ID: Dict[str, str] = {
     "intersport.it": "intersport",
     "bshopzone.it": "bshopzone",
     "bshopzone.com": "bshopzone",
+    "all4cycling.com": "all4cycling",
+    "evolutionbikes.it": "evolutionbikes",
+    "i-run.it": "irun",
 }
 
 STORE_ID_ALIASES: Dict[str, str] = {
@@ -89,6 +92,9 @@ AWIN_ADVERTISER_PATTERNS: list[tuple[str, str]] = [
     (r"\bnon\s*solo\s*sport\b", "nonsolosport"),
     (r"\bintersport\b", "intersport"),
     (r"\bbshopzone\b", "bshopzone"),
+    (r"\ball4cycling\b", "all4cycling"),
+    (r"\bevolution\s*bikes\b", "evolutionbikes"),
+    (r"\bi[\-\s]*run\b", "irun"),
 ]
 
 

@@ -519,6 +519,73 @@ def test_overmerged_clusters_and_variant_isolation(normalizer):
     assert len(normalizer.group_offers(ua_offers)) == 2
 
 
+def test_sports_tech_watches_hrms_and_cluster_unification(normalizer):
+    from fitmatch.scrapers.shopify_base import ShopifyBaseScraper
+
+    # 1. Heart rate monitors & optical HR armbands classify as 'sensor' and unify across verbose titles
+    hrm_offers = [
+        Offer(store_id="sportit", store_name="SportIT", title="GARMIN Fascia Cardio HRM 600", price=149.0, url="http://1"),
+        Offer(store_id="maxisport", store_name="Maxi Sport", title="Garmin Sensore Frequenza Cardiaca HRM 600", price=155.0, url="http://2"),
+        Offer(store_id="all4cycling", store_name="All4cycling", title="Garmin Misuratore Frequenza Cardiaca HRM 600 XL", price=159.0, url="http://3"),
+    ]
+    for o in hrm_offers:
+        assert normalizer.detect_article_type(o.title) == "sensor"
+    assert len(normalizer.group_offers(hrm_offers)) == 1
+
+    polar_h10 = [
+        Offer(store_id="nencini", store_name="Nencini Sport", title="Polar Fascia Cardio H10", price=79.9, url="http://1"),
+        Offer(store_id="all4cycling", store_name="All4cycling", title="Sensore di Frequenza Cardiaca Polar H10 - Nero", price=82.0, url="http://2"),
+    ]
+    for o in polar_h10:
+        assert normalizer.detect_article_type(o.title) == "sensor"
+    assert len(normalizer.group_offers(polar_h10)) == 1
+
+    coros_hrm = [
+        Offer(store_id="all4cycling", store_name="All4cycling", title="Coros Fascia cardio da braccio Coros - Arancio", price=89.99, url="http://1"),
+        Offer(store_id="irun", store_name="i-Run", title="COROS Sensore di frequenza cardiaca", price=89.0, url="http://2"),
+    ]
+    for o in coros_hrm:
+        assert normalizer.detect_article_type(o.title) == "sensor"
+    assert len(normalizer.group_offers(coros_hrm)) == 1
+
+    assert normalizer.detect_article_type("Fascia Cardio Magene H603 Bluetooth ANT+") == "sensor"
+    assert normalizer.detect_article_type("Suunto Smart Heart Rate Belt 2 - fascia cardio") == "sensor"
+    assert normalizer.detect_article_type("Wahoo TRACKR HR Heart Rate Monitor") == "sensor"
+
+    # 2. Running watches classify as 'gps_watch' and unify across IT/FR/EN store titles
+    watch_offers = [
+        Offer(store_id="all4cycling", store_name="All4cycling", title="Garmin Forerunner 570 47mm - Viola", price=429.99, url="http://1"),
+        Offer(store_id="decathlon", store_name="Decathlon", title="GARMIN Montre connectée Forerunner 570 47mm", price=449.0, url="http://2"),
+    ]
+    for o in watch_offers:
+        assert normalizer.detect_article_type(o.title) == "gps_watch"
+    assert len(normalizer.group_offers(watch_offers)) == 1
+
+    assert normalizer.detect_article_type("Garmin Fenix 8 AMOLED 47mm Sapphire") == "gps_watch"
+    assert normalizer.detect_article_type("COROS Pace 4 Silicone") == "gps_watch"
+    assert normalizer.detect_article_type("SUUNTO Run 2 (4GB)") == "gps_watch"
+    assert normalizer.detect_article_type("iGPSPORT VeRun GPS - Nero") == "gps_watch"
+
+    # Refurbished watches stay isolated from brand-new watches
+    refurb_vs_new = [
+        Offer(store_id="irun", store_name="i-Run", title="Garmin Fenix 8 AMOLED 47mm", price=899.0, url="http://1"),
+        Offer(store_id="nencini", store_name="Nencini Sport", title="Garmin Ricondizionato Fenix 8 AMOLED 47mm", price=699.0, url="http://2"),
+    ]
+    assert len(normalizer.group_offers(refurb_vs_new)) == 2
+
+    # 3. Non-watch & Shokz/audio guards
+    assert normalizer.detect_article_type("By.Schulz Orologio Ahead Clock") != "gps_watch"
+    assert normalizer.detect_article_type("Polar Unità di Trasferimento Dati Polar Flow Link USB") == "case"
+    assert normalizer.detect_article_type("Shokz OpenRun Pro 2 USB-C") == "gear"
+    assert normalizer.extract_brand("Shokz IT OpenDots Air") == "Shokz"
+
+    # 4. Shopify predictive-search brand constraint rejects unrelated fallback noise
+    assert ShopifyBaseScraper._matches_brand_constraint("shokz", {"title": "Shokz OpenRun Pro 2", "vendor": "Shokz"}) is True
+    assert ShopifyBaseScraper._matches_brand_constraint("shokz", {"title": "Nike Shox TL", "vendor": "Nike"}) is False
+    assert ShopifyBaseScraper._matches_brand_constraint("wahoo", {"title": "Molix Jugulo Jig", "vendor": "Molix"}) is False
+
+
+
 
 
 

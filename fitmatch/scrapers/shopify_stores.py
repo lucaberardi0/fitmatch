@@ -95,3 +95,35 @@ class BshopzoneScraper(ShopifyBaseScraper):
     free_shipping_threshold = 100.0
     standard_shipping_cost = 10.00
     courier = "BRT / SDA / GLS"
+
+
+class All4CyclingScraper(ShopifyBaseScraper):
+    """Scraper for All4cycling (all4cycling.com) — Italian Cycling, Triathlon, GPS Watches & HRM specialist."""
+
+    store_id = "all4cycling"
+    store_name = "All4cycling"
+    base_url = "https://www.all4cycling.com"
+    rating = 4.6
+    review_count = 12500
+    formatted_review_count = "12,5K"
+    card_theme = "white"
+    accent_color = "#E30613"
+    free_shipping_threshold = 79.0
+    standard_shipping_cost = 6.50
+    courier = "GLS / BRT / InPost"
+
+
+class EvolutionBikesScraper(ShopifyBaseScraper):
+    """Scraper for Evolution Bikes (evolutionbikes.it) — Italian Cycling, GPS Computers, Sportwatches & Sensors retailer."""
+
+    store_id = "evolutionbikes"
+    store_name = "Evolution Bikes"
+    base_url = "https://www.evolutionbikes.it"
+    rating = 3.9
+    review_count = 3000
+    formatted_review_count = "3,0K"
+    card_theme = "white"
+    accent_color = "#1B75BC"
+    free_shipping_threshold = 99.0
+    standard_shipping_cost = 6.90
+    courier = "GLS / BRT"

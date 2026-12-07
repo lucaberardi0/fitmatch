@@ -15,6 +15,9 @@ _KNOWN_QUERY_BRANDS = (
     "mizuno", "puma", "garmin", "polar", "suunto", "coros", "babolat",
     "wilson", "head", "yonex", "jordan", "new balance", "la sportiva",
     "scarpa", "oakley", "enervit", "maurten", "scott", "on running",
+    "shokz", "wahoo", "amazfit", "bryton", "magene", "coospo", "igpsport",
+    "hammerhead", "compex", "therabody", "hyperice", "stryd", "whoop",
+    "favero", "withings", "petzl", "silva", "ledlenser",
 )
 
 

@@ -71,6 +71,8 @@ API_PDP_STORES = {
     "nonsolosport",
     "intersport",
     "bshopzone",
+    "all4cycling",
+    "evolutionbikes",
     "footpatrol",
     "tradeinn",
     "puma",
@@ -84,6 +86,8 @@ _SHOPIFY_STORES = {
     "nonsolosport",
     "intersport",
     "bshopzone",
+    "all4cycling",
+    "evolutionbikes",
     "footpatrol",
 }
 
