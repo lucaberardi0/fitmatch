@@ -263,21 +263,6 @@ struct AccountView: View {
                             .font(.system(size: 13.5))
                             .foregroundColor(.shopTextMuted)
                     }
-
-                    // Dynamic Cloud Sync pill (reflects real connection state)
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(supabase.isCloudConnected ? Color.shopGreen : Color.shopOrange)
-                            .frame(width: 7, height: 7)
-                        Text(supabase.isCloudConnected ? "Cloud Sync attivo" : "Offline · cache locale")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(supabase.isCloudConnected ? .shopGreen : .shopOrange)
-                    }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5)
-                    .background(supabase.isCloudConnected ? Color.shopGreenLight : Color.shopOrange.opacity(0.14))
-                    .clipShape(Capsule())
-                    .padding(.top, 4)
                 }
 
                 // Interactive Athlete Profile Quick Pills (taps straight to Preferences)
@@ -441,12 +426,6 @@ struct AccountView: View {
                 Text("Monitoraggio prezzi")
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundColor(.shopDark)
-                Spacer()
-                if let stats = prefs.accountMonitorStats, stats.latestCatalogCheckDate != nil {
-                    Text(stats.formattedLastCheckRelative)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(.shopTextMuted)
-                }
             }
             .padding(.horizontal, 2)
 
@@ -486,7 +465,7 @@ struct AccountView: View {
                                     .lineSpacing(2)
                                     .multilineTextAlignment(.leading)
                             } else {
-                                Text("Controllo automatico attivo su \(partnerStores.count) store partner\(sizeTag)")
+                                Text("Gestisci avvisi e soglie di prezzo\(sizeTag)")
                                     .font(.system(size: 13))
                                     .foregroundColor(.shopTextMuted)
                                     .lineSpacing(2)

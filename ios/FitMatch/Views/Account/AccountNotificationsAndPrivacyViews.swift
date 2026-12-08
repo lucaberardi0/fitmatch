@@ -211,7 +211,6 @@ struct AccountPrivacyDataView: View {
     @ObservedObject private var recentManager = RecentActivityManager.shared
     @ObservedObject private var notifManager = NotificationManager.shared
 
-    @State private var isRefreshingCloud = false
     @State private var isExportingData = false
     @State private var isClearingChats = false
     @State private var isDeletingData = false
@@ -227,77 +226,12 @@ struct AccountPrivacyDataView: View {
     @State private var exportFileURL: URL? = nil
     @State private var showingExportShareSheet = false
 
-    private var lastSyncFormatted: String? {
-        guard let date = supabase.lastSyncDate else { return nil }
-        let df = RelativeDateTimeFormatter()
-        df.locale = Locale(identifier: "it_IT")
-        df.unitsStyle = .short
-        return "Aggiornato \(df.localizedString(for: date, relativeTo: Date()))"
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             AccountSubPageHeader(title: "Dati e privacy")
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 16) {
-                    // 1. Supabase Cloud Sync & Identità Account
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(spacing: 10) {
-                            ZStack {
-                                Circle()
-                                    .fill(supabase.isCloudConnected ? Color.shopGreenLight : Color.shopOrange.opacity(0.16))
-                                    .frame(width: 36, height: 36)
-                                Circle()
-                                    .fill(supabase.isCloudConnected ? Color.shopGreen : Color.shopOrange)
-                                    .frame(width: 11, height: 11)
-                            }
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("FitMatch Cloud Sync")
-                                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                                    .foregroundColor(.shopDark)
-                                Text(supabase.syncStatusMessage)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.shopTextMuted)
-                                if let syncTime = lastSyncFormatted {
-                                    Text(syncTime)
-                                        .font(.system(size: 11))
-                                        .foregroundColor(.shopTextMuted.opacity(0.85))
-                                }
-                            }
-
-                            Spacer()
-
-                            Button(action: {
-                                Task { await refreshAllCloudData() }
-                            }) {
-                                Group {
-                                    if isRefreshingCloud {
-                                        ProgressView()
-                                            .scaleEffect(0.75)
-                                            .tint(.shopPurple)
-                                    } else {
-                                        Image(systemName: "arrow.triangle.2.circlepath")
-                                            .font(.system(size: 13, weight: .bold))
-                                            .foregroundColor(.shopPurple)
-                                    }
-                                }
-                                .frame(width: 34, height: 34)
-                                .background(Color.shopPurpleLight)
-                                .clipShape(Circle())
-                            }
-                            .disabled(isRefreshingCloud)
-                            .accessibilityLabel("Sincronizza ora")
-                        }
-
-                        Text("In modalità ospite i tuoi dati sono isolati tramite una sessione anonima cifrata; effettuando l'accesso vengono uniti al tuo profilo e sincronizzati su tutti i dispositivi.")
-                            .font(.system(size: 12))
-                            .foregroundColor(.shopTextMuted)
-                            .lineSpacing(2)
-                    }
-                    .shopCard()
-
                     // 2. Permessi e Consensi
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Permessi di sistema e consensi")
@@ -591,20 +525,6 @@ struct AccountPrivacyDataView: View {
             .padding(.vertical, 11)
         }
         .buttonStyle(.plain)
-    }
-
-    private func refreshAllCloudData() async {
-        isRefreshingCloud = true
-        defer { isRefreshingCloud = false }
-        ShopHaptics.impact(.light)
-        _ = await supabase.checkCloudHealth()
-        async let w: Void = wishlist.syncWithDatabase(force: true)
-        async let p: Void = prefs.syncFromDatabase(force: true)
-        async let f: Void = followedManager.fetchFollowedStores()
-        async let h: Void = followedManager.fetchHiddenStores()
-        async let r: Void = recentManager.syncFromDatabase(force: true)
-        async let s: Void = prefs.fetchAccountMonitorStats()
-        _ = await (w, p, f, h, r, s)
     }
 
     private func performClearChatHistory() async {

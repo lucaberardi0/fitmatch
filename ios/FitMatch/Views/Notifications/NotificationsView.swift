@@ -60,10 +60,6 @@ struct NotificationsView: View {
                                 .padding(.horizontal, ShopLayout.screenPadding)
                         }
 
-                        // Intelligent System Status & Live Actions Card
-                        intelligentSystemCard
-                            .padding(.horizontal, ShopLayout.screenPadding)
-
                         // Notification Cards Feed
                         if filteredNotifications.isEmpty {
                             emptyStateView
@@ -280,46 +276,6 @@ struct NotificationsView: View {
                 .stroke(Color(red: 251/255, green: 191/255, blue: 36/255).opacity(0.3), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(0.03), radius: 4, x: 0, y: 1)
-    }
-
-    // MARK: - Intelligent Monitoring System Card
-
-    private var intelligentSystemCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                // Pulsing Green Indicator
-                Circle()
-                    .fill(Color.green)
-                    .frame(width: 8, height: 8)
-                    .shadow(color: Color.green.opacity(0.6), radius: 3)
-
-                Text("Sistema Intelligente Attivo")
-                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                    .foregroundColor(Color.shopDark)
-
-                Spacer()
-
-                if let last = notifManager.lastCheckDate {
-                    let formatter = RelativeDateTimeFormatter()
-                    Text("Aggiornato " + formatter.localizedString(for: last, relativeTo: Date()))
-                        .font(.system(size: 11, weight: .regular))
-                        .foregroundColor(.shopTextMuted)
-                }
-            }
-
-            Text("FitMatch monitora automaticamente i negozi partner ufficiali e ti invia notifiche push in tempo reale quando il prezzo di un articolo salvato cala o c'è un'offerta speciale.")
-                .font(.system(size: 11.5, weight: .regular))
-                .foregroundColor(Color(red: 100/255, green: 100/255, blue: 110/255))
-                .lineSpacing(1.5)
-        }
-        .padding(14)
-        .background(Color.white)
-        .cornerRadius(18)
-        .overlay(
-            RoundedRectangle(cornerRadius: 18)
-                .stroke(Color.black.opacity(0.05), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.03), radius: 6, x: 0, y: 2)
     }
 
     // MARK: - Empty State View

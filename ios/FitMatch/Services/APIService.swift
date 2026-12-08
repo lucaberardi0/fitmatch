@@ -1061,7 +1061,7 @@ class APIService: ObservableObject {
             CuratedProductSection(
                 id: "sec_cloud_results",
                 title: sectionTitle,
-                subtitle: "Offerte e disponibilità verificate in tempo reale sul catalogo FitMatch Cloud.",
+                subtitle: "Offerte e disponibilità verificate nei negozi partner.",
                 products: prods
             )
         ]

@@ -562,10 +562,10 @@ struct FollowingView: View {
                             ZStack {
                                 Circle()
                                     .fill(isAllSelected ? Color.shopDark : Color.white)
-                                    .frame(width: 56, height: 56)
+                                    .frame(width: 58, height: 58)
                                     .overlay(
                                         Circle()
-                                            .stroke(isAllSelected ? Color.shopDark : Color.shopBorder, lineWidth: isAllSelected ? 2 : 1)
+                                            .strokeBorder(isAllSelected ? Color.shopDark : Color.shopBorder, lineWidth: isAllSelected ? 2 : 1)
                                     )
                                     .shadow(color: Color.black.opacity(isAllSelected ? 0.10 : 0.03), radius: 5, x: 0, y: 2)
 
@@ -614,7 +614,7 @@ struct FollowingView: View {
                                 .padding(2)
                                 .background(
                                     Circle()
-                                        .stroke(
+                                        .strokeBorder(
                                             isSelected ? Color.shopDark : Color.clear,
                                             lineWidth: 2
                                         )
@@ -651,10 +651,10 @@ struct FollowingView: View {
                         ZStack {
                             Circle()
                                 .fill(Color.white.opacity(0.75))
-                                .frame(width: 56, height: 56)
+                                .frame(width: 58, height: 58)
                                 .overlay(
                                     Circle()
-                                        .stroke(Color(red: 205/255, green: 207/255, blue: 214/255), style: StrokeStyle(lineWidth: 1.4, dash: [4, 4]))
+                                        .strokeBorder(Color(red: 205/255, green: 207/255, blue: 214/255), style: StrokeStyle(lineWidth: 1.4, dash: [4, 4]))
                                 )
 
                             Image(systemName: unfollowedPartnerStores.isEmpty ? "slider.horizontal.3" : "plus")
@@ -672,7 +672,10 @@ struct FollowingView: View {
                 .buttonStyle(ShopCardPressStyle(scale: 0.94, pressedOpacity: 0.9))
             }
             .padding(.horizontal, ShopLayout.screenPadding)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
         }
+        .scrollClipDisabled()
     }
 
     // MARK: - 2. Mode & Preferred Size Filter Chips
@@ -764,7 +767,10 @@ struct FollowingView: View {
                 }
             }
             .padding(.horizontal, ShopLayout.screenPadding)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
         }
+        .scrollClipDisabled()
     }
 
     // MARK: - 3. Cross-Followed-Stores Highlights Section
@@ -1194,7 +1200,10 @@ struct FollowingView: View {
             )
             .shadow(color: Color.black.opacity(0.025), radius: 8, x: 0, y: 2)
             .padding(.horizontal, ShopLayout.screenPadding)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
         }
+        .scrollClipDisabled()
     }
 
     // MARK: - Actions & Data Loading

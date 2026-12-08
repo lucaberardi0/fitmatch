@@ -460,70 +460,6 @@ struct AccountPriceMonitorView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
 
-                    // 2. Live Automatic Monitoring Status Card (powered by Supabase `get_account_monitor_stats_v1`)
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack {
-                            Image(systemName: "bell.and.waves.left.and.right.fill")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundColor(.shopPurple)
-                            Text("Monitoraggio Automatico")
-                                .font(.system(size: 15.5, weight: .bold, design: .rounded))
-                                .foregroundColor(.shopDark)
-                            Spacer()
-
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(Color.shopGreen)
-                                    .frame(width: 7, height: 7)
-                                Text("Attivo")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                    .foregroundColor(.shopGreen)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.shopGreenLight)
-                            .clipShape(Capsule())
-                        }
-
-                        let sizeDetail = prefs.preferences.hasAnySize ? " nelle tue taglie (\(prefs.preferences.formattedSizeSummary))" : ""
-                        let activeStoreCount = max(prefs.accountMonitorStats?.active_store_count ?? 0, partnerStores.count)
-                        Text("FitMatch controlla automaticamente i prezzi dei tuoi prodotti salvati sui \(activeStoreCount) negozi partner\(sizeDetail) e ti avvisa quando scendono.")
-                            .font(.system(size: 12.5))
-                            .foregroundColor(.shopTextMuted)
-                            .lineSpacing(2)
-
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("Ultimo controllo catalogo")
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundColor(.shopTextMuted)
-                                Text(prefs.accountMonitorStats?.formattedLastCheckRelative ?? "Controllo automatico attivo")
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundColor(.shopDark)
-                            }
-                            Spacer()
-
-                            if let recentDrops = prefs.accountMonitorStats?.recent_drops_7d, recentDrops > 0 {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "flame.fill")
-                                        .font(.system(size: 11.5))
-                                        .foregroundColor(.shopOrange)
-                                    Text(recentDrops == 1 ? "1 calo (7g)" : "\(recentDrops) cali (7g)")
-                                        .font(.system(size: 11.5, weight: .bold))
-                                        .foregroundColor(.shopOrange)
-                                }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(Color.shopOrange.opacity(0.12))
-                                .clipShape(Capsule())
-                            }
-                        }
-                        .padding(12)
-                        .background(Color.shopSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .shopCard()
-
                     // 3. Interactive Monitored Items List
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -562,7 +498,6 @@ struct AccountPriceMonitorView: View {
                 .padding(.top, 6)
             }
             .refreshable {
-                await prefs.fetchAccountMonitorStats()
                 await wishlist.syncWithDatabase(force: true)
             }
         }
@@ -571,9 +506,7 @@ struct AccountPriceMonitorView: View {
         .navigationBarBackButtonHidden(true)
         .task {
             notifManager.checkAuthorization()
-            async let statsTask: Void = prefs.fetchAccountMonitorStats()
-            async let wishTask: Void = wishlist.syncWithDatabase()
-            _ = await (statsTask, wishTask)
+            await wishlist.syncWithDatabase()
         }
         .sheet(item: $selectedItemForAlert) { item in
             PriceAlertSheet(product: item.toMatchedProduct(), existingWishlistItem: item)

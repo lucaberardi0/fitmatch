@@ -553,7 +553,7 @@ struct SearchView: View {
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasSearched {
                 liveSearchSuggestionsCard
                     .padding(.horizontal, 16)
-                    .padding(.bottom, floatingBarBottomPadding + 62)
+                    .padding(.bottom, floatingBarBottomPadding + 70)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
@@ -1049,7 +1049,7 @@ struct SearchView: View {
                 .padding(.leading, 4)
 
                 TextField("Cerca o chiedi qualsiasi cosa...", text: $searchText)
-                    .font(.system(size: 15.5))
+                    .font(.system(size: 16))
                     .foregroundColor(.shopDark)
                     .focused($isSearchFieldFocused)
                     .submitLabel(.search)
@@ -1073,17 +1073,18 @@ struct SearchView: View {
                 }) {
                     Circle()
                         .fill(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color(red: 235/255, green: 235/255, blue: 238/255) : Color.shopDark)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 36, height: 36)
                         .overlay(
                             Image(systemName: "arrow.right")
-                                .font(.system(size: 13, weight: .bold))
+                                .font(.system(size: 14, weight: .bold))
                                 .foregroundColor(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color(red: 140/255, green: 140/255, blue: 150/255) : .white)
                         )
                 }
                 .disabled(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.vertical, 10)
+            .frame(minHeight: 56)
             .background(Color.white)
             .cornerRadius(28)
             .overlay(
@@ -1106,14 +1107,14 @@ struct SearchView: View {
                 }) {
                     Circle()
                         .fill(Color.white)
-                        .frame(width: 48, height: 48)
+                        .frame(width: 56, height: 56)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 24)
+                            Circle()
                                 .stroke(Color.black.opacity(0.12), lineWidth: 1)
                         )
                         .overlay(
                             Image(systemName: "xmark")
-                                .font(.system(size: 15, weight: .bold))
+                                .font(.system(size: 16, weight: .bold))
                                 .foregroundColor(.shopDark)
                         )
                         .shadow(color: Color.black.opacity(0.08), radius: 10, y: 3)
@@ -2676,16 +2677,16 @@ struct SearchView: View {
                     showVisualSearch = true
                 }) {
                     Image(systemName: "camera")
-                        .font(.system(size: 17, weight: .medium))
+                        .font(.system(size: 18, weight: .medium))
                         .foregroundColor(Color(red: 110/255, green: 110/255, blue: 120/255))
-                        .frame(width: 34, height: 34)
+                        .frame(width: 38, height: 38)
                         .background(Color.black.opacity(0.04))
                         .clipShape(Circle())
                 }
                 .buttonStyle(PlainButtonStyle())
 
                 TextField("Fai una domanda di follow-up", text: $followUpInputText)
-                    .font(.system(size: 15.5, weight: .regular))
+                    .font(.system(size: 16, weight: .regular))
                     .foregroundColor(.shopDark)
                     .focused($isFollowUpFieldFocused)
                     .submitLabel(.send)
@@ -2708,16 +2709,17 @@ struct SearchView: View {
                         sendFollowUp()
                     }) {
                         Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 28))
+                            .font(.system(size: 32))
                             .foregroundColor((isLoading || isFollowUpLoading) ? Color.shopPurple.opacity(0.4) : .shopPurple)
                     }
                     .buttonStyle(PlainButtonStyle())
                     .disabled(isLoading || isFollowUpLoading)
                 }
             }
-            .padding(.leading, 8)
+            .padding(.leading, 9)
             .padding(.trailing, 14)
-            .padding(.vertical, 8)
+            .padding(.vertical, 9)
+            .frame(minHeight: 56)
             .background(
                 Capsule()
                     .fill(.ultraThinMaterial)
@@ -2741,14 +2743,14 @@ struct SearchView: View {
                 Circle()
                     .fill(.ultraThinMaterial)
                     .overlay(Circle().fill(Color.white.opacity(0.75)))
-                    .frame(width: 50, height: 50)
+                    .frame(width: 56, height: 56)
                     .overlay(
                         Circle()
                             .stroke(Color.black.opacity(0.08), lineWidth: 1)
                     )
                     .overlay(
                         Image(systemName: "xmark")
-                            .font(.system(size: 15.5, weight: .semibold))
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundColor(.shopDark)
                     )
                     .shadow(color: Color.black.opacity(0.09), radius: 14, x: 0, y: 4)
@@ -3552,7 +3554,7 @@ struct SearchView: View {
                                 CuratedProductSection(
                                     id: "sec_cloud",
                                     title: "Migliori Risultati Trovati",
-                                    subtitle: "Offerte verificate nel catalogo FitMatch Cloud",
+                                    subtitle: "Offerte verificate nei negozi partner",
                                     products: directFallback.results
                                 )
                             ]
@@ -3652,7 +3654,7 @@ struct SearchView: View {
                                     query: query,
                                     isFollowUp: true,
                                     conversationalHeader: directFallback.conversational_header ?? "Ho cercato \(query)",
-                                    conversationalSummary: directFallback.conversational_summary ?? "Risultati verificati sul catalogo FitMatch Cloud.",
+                                    conversationalSummary: directFallback.conversational_summary ?? "Ecco i risultati trovati nei negozi partner.",
                                     smartIntent: directFallback.intent,
                                     activeChips: directFallback.chips ?? [],
                                     searchResults: directFallback.results,

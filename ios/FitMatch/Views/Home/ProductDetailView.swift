@@ -2496,8 +2496,8 @@ struct ProductDetailView: View {
             }
             .padding(.bottom, 4)
 
-            // 2. Honest Price History Card (renders chart only with >=2 real observations, else compact alert card)
-            if let history = priceHistory {
+            // 2. Price History Card (only rendered when >=2 real daily observations exist)
+            if let history = priceHistory, PriceHistorySectionView.hasChartData(for: history) {
                 PriceHistorySectionView(history: history, onRequestPriceAlert: {
                     showingAlertSheet = true
                 })
@@ -2755,6 +2755,15 @@ struct PriceHistorySectionView: View {
         return f
     }()
 
+    static func hasChartData(for history: PriceHistoryResponse) -> Bool {
+        var seenDays = Set<String>()
+        for pt in history.history_points {
+            seenDays.insert(FastDateFormatters.utcDayKey(for: pt.parsedDate))
+            if seenDays.count >= 2 { return true }
+        }
+        return false
+    }
+
     init(history: PriceHistoryResponse, onRequestPriceAlert: (() -> Void)? = nil) {
         self.history = history
         self.onRequestPriceAlert = onRequestPriceAlert
@@ -2795,51 +2804,7 @@ struct PriceHistorySectionView: View {
 
     var body: some View {
         if !hasRealChartData {
-            // Honest compact monitoring card when fewer than 2 historical observations exist
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    Image(systemName: "chart.line.uptrend.xyaxis.circle.fill")
-                        .font(.system(size: 24))
-                        .foregroundColor(.shopPurple)
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Monitoraggio prezzi attivo")
-                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                            .foregroundColor(.shopDark)
-                        Text("Stiamo raccogliendo lo storico di questo modello. Attiva un avviso per non perdere il prossimo calo.")
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundColor(.shopTextMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                if let onAlert = onRequestPriceAlert {
-                    Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        onAlert()
-                    }) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "bell.badge.fill")
-                                .font(.system(size: 12.5, weight: .bold))
-                            Text("Imposta avviso di prezzo")
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
-                        }
-                        .foregroundColor(.shopPurple)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 38)
-                        .background(Color.shopPurpleLight.opacity(0.65))
-                        .clipShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(14)
-            .background(Color.white)
-            .cornerRadius(18)
-            .overlay(
-                RoundedRectangle(cornerRadius: 18)
-                    .stroke(Color(red: 232/255, green: 233/255, blue: 238/255), lineWidth: 1)
-            )
+            EmptyView()
         } else {
             VStack(alignment: .leading, spacing: 16) {
                 // 1. Top Header: Title, Lowest Price & Badges
