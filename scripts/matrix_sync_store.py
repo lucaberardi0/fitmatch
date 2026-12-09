@@ -26,7 +26,7 @@ load_dotenv()
 
 from fitmatch.crawler import CategoryCrawler
 from fitmatch.db import Database
-from fitmatch.live_refresher import LiveOfferRefresher
+from fitmatch.live_refresher import LiveOfferRefresher, _SHOPIFY_STORES
 from scripts.enrich_database_sizes import _BLOCKED_PDP_STORES, enrich_sizes_for_store
 from scripts.verify_and_purge_offers import verify_and_purge_offers
 
@@ -73,6 +73,9 @@ def run_store_slice(
         "crawled": 0,
         "enriched_sizes": 0,
         "enriched_galleries": 0,
+        "shopify_bulk_updated": 0,
+        "shopify_bulk_price_changes": 0,
+        "shopify_bulk_marked_oos": 0,
         "stale_checked": 0,
         "stale_updated": 0,
         "stale_price_changes": 0,
@@ -85,31 +88,32 @@ def run_store_slice(
         "errors": [],
     }
 
-    # 1. Category-balanced catalog crawl
-    crawl_start = time.time()
-    try:
-        crawled = crawler.crawl_store(
-            clean_store,
-            max_items=limit,
-            session_id=session_id,
-            fast_mode=fast_mode,
-        )
-        result["crawled"] = int(crawled or 0)
-        logger.info(
-            f"[{clean_store}] Catalog crawl finished: {result['crawled']} items "
-            f"in {time.time() - crawl_start:.1f}s (fast_mode={fast_mode})."
-        )
-    except Exception as exc:
-        logger.error(f"[{clean_store}] Catalog crawl error: {exc}")
-        result["errors"].append(f"crawl: {exc}")
-        result["status"] = "error"
+    # 1. Category-balanced catalog crawl (skipped when limit <= 0, e.g. sweep-only jobs)
+    if limit > 0:
+        crawl_start = time.time()
+        try:
+            crawled = crawler.crawl_store(
+                clean_store,
+                max_items=limit,
+                session_id=session_id,
+                fast_mode=fast_mode,
+            )
+            result["crawled"] = int(crawled or 0)
+            logger.info(
+                f"[{clean_store}] Catalog crawl finished: {result['crawled']} items "
+                f"in {time.time() - crawl_start:.1f}s (fast_mode={fast_mode})."
+            )
+        except Exception as exc:
+            logger.error(f"[{clean_store}] Catalog crawl error: {exc}")
+            result["errors"].append(f"crawl: {exc}")
+            result["status"] = "error"
 
-    if result["crawled"] == 0 and result["status"] == "ok":
-        result["status"] = "warning_zero_items"
-        logger.warning(
-            f"[{clean_store}] Crawled 0 items — store may be blocking datacenter IPs (WAF/anti-bot) "
-            f"or changed markup. Set SCRAPER_PROXY_{clean_store.upper()} if needed."
-        )
+        if result["crawled"] == 0 and result["status"] == "ok":
+            result["status"] = "warning_zero_items"
+            logger.warning(
+                f"[{clean_store}] Crawled 0 items — store may be blocking datacenter IPs (WAF/anti-bot) "
+                f"or changed markup. Set SCRAPER_PROXY_{clean_store.upper()} if needed."
+            )
 
     # 2. Missing-size enrichment for this store
     if enrich_limit > 0:
@@ -138,10 +142,26 @@ def run_store_slice(
             logger.warning(f"[{clean_store}] Gallery enrichment warning: {exc}")
             result["errors"].append(f"enrich_galleries: {exc}")
 
-    # 4. Stale-offer rotation: refresh live price, RRP, sizes, stock/OOS & price_history on oldest active offers
+    # 4. Stale-offer rotation: Shopify bulk JSON sync first (if Shopify), then PDP rotation on oldest active offers
     if stale_refresh_limit > 0:
+        refresher = LiveOfferRefresher(supabase=getattr(database, "supabase", None))
+        if clean_store in _SHOPIFY_STORES:
+            try:
+                b_stats = refresher.refresh_shopify_store_bulk(store_id=clean_store)
+                result["shopify_bulk_updated"] = int(b_stats.get("updated", 0))
+                result["shopify_bulk_price_changes"] = int(b_stats.get("price_changes", 0))
+                result["shopify_bulk_marked_oos"] = int(b_stats.get("marked_oos", 0))
+                logger.info(
+                    f"[{clean_store}] Shopify bulk refresh finished: fetched={b_stats.get('catalog_fetched', 0)}, "
+                    f"updated={result['shopify_bulk_updated']}/{b_stats.get('existing_scanned', 0)}, "
+                    f"price_changes={result['shopify_bulk_price_changes']}, "
+                    f"marked_oos={result['shopify_bulk_marked_oos']}."
+                )
+            except Exception as exc:
+                logger.warning(f"[{clean_store}] Shopify bulk refresh warning: {exc}")
+                result["errors"].append(f"shopify_bulk: {exc}")
+
         try:
-            refresher = LiveOfferRefresher(supabase=getattr(database, "supabase", None))
             s_stats = refresher.refresh_stale_offers_for_store(
                 store_id=clean_store,
                 limit=stale_refresh_limit,
@@ -153,6 +173,10 @@ def run_store_slice(
             result["stale_price_changes"] = int(s_stats.get("price_changes", 0))
             result["stale_marked_oos"] = int(s_stats.get("marked_oos", 0))
             result["stale_circuit_broken"] = bool(s_stats.get("circuit_broken", False))
+            if s_stats.get("query_error"):
+                result["errors"].append(f"stale_query: {s_stats['query_error']}")
+                if limit <= 0:
+                    result["status"] = "error"
             logger.info(
                 f"[{clean_store}] Stale rotation finished: checked={result['stale_checked']}, "
                 f"updated={result['stale_updated']}, price_changes={result['stale_price_changes']}, "
@@ -175,6 +199,8 @@ def run_store_slice(
             result["verified_audited"] = int(v_stats.get("audited", 0))
             result["verified_deleted"] = int(v_stats.get("deleted", 0))
             result["verified_marked_oos"] = int(v_stats.get("marked_oos", 0))
+            if v_stats.get("query_error"):
+                result["errors"].append(f"verify_query: {v_stats['query_error']}")
         except Exception as exc:
             logger.warning(f"[{clean_store}] Stale offer audit warning: {exc}")
             result["errors"].append(f"verify: {exc}")
@@ -186,7 +212,13 @@ def run_store_slice(
         f"### {badge} Store `{clean_store}` ({result['duration_seconds']}s)\n"
         f"- **Crawled:** {result['crawled']} (target {limit}, fast_mode={fast_mode})\n"
         f"- **Enriched:** {result['enriched_sizes']} sizes, {result['enriched_galleries']} galleries\n"
-        f"- **Stale Rotation:** {result['stale_updated']}/{result['stale_checked']} refreshed, "
+        + (
+            f"- **Shopify Bulk Sync:** {result['shopify_bulk_updated']} refreshed, "
+            f"{result['shopify_bulk_price_changes']} price changes, {result['shopify_bulk_marked_oos']} marked OOS\n"
+            if clean_store in _SHOPIFY_STORES
+            else ""
+        )
+        + f"- **Stale Rotation:** {result['stale_updated']}/{result['stale_checked']} refreshed, "
         f"{result['stale_price_changes']} price changes, {result['stale_marked_oos']} marked OOS"
         + (" (circuit-broken)" if result["stale_circuit_broken"] else "")
         + "\n"

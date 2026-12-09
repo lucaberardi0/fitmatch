@@ -1,3 +1,4 @@
+import time
 import urllib.parse
 import logging
 from concurrent.futures import ThreadPoolExecutor
@@ -510,3 +511,109 @@ class ShopifyBaseScraper(BaseScraper):
             direct_offers.extend(o for o in hydrated if o is not None and o.in_stock)
 
         return direct_offers[:limit]
+
+    def fetch_bulk_catalog_products(
+        self,
+        max_pages: int = 50,
+        page_delay: float = 0.25,
+    ) -> List[Dict[str, Any]]:
+        """
+        Paginate Shopify `/products.json` (falling back to `/collections/all/products.json`)
+        to retrieve full catalog pricing, discounts, sizes, galleries, and availability
+        in a small fixed number of requests without triggering per-PDP HTTP 429s.
+        """
+        base = self.base_url.rstrip("/")
+        endpoint = f"{base}/products.json"
+        records: List[Dict[str, Any]] = []
+        seen_handles = set()
+
+        for page in range(1, max(1, max_pages) + 1):
+            data = self._fetch_json(
+                endpoint,
+                params=self._with_market_country({"limit": 250, "page": page}),
+            )
+            products = (data or {}).get("products") if isinstance(data, dict) else None
+            if page == 1 and not products:
+                endpoint = f"{base}/collections/all/products.json"
+                data = self._fetch_json(
+                    endpoint,
+                    params=self._with_market_country({"limit": 250, "page": page}),
+                )
+                products = (data or {}).get("products") if isinstance(data, dict) else None
+
+            if not isinstance(products, list) or not products:
+                break
+
+            for p in products:
+                if not isinstance(p, dict):
+                    continue
+                handle = str(p.get("handle") or "").strip()
+                pid = str(p.get("id") or "").strip()
+                if not handle and not pid:
+                    continue
+                dedup_key = handle.lower() if handle else pid
+                if dedup_key in seen_handles:
+                    continue
+                seen_handles.add(dedup_key)
+
+                url = f"{base}/products/{handle}" if handle else ""
+                variants = [v for v in (p.get("variants") or []) if isinstance(v, dict)]
+                if not variants:
+                    continue
+
+                has_avail_flag = any("available" in v for v in variants)
+                if has_avail_flag and not any(v.get("available") is True for v in variants):
+                    records.append({
+                        "product_id": pid,
+                        "handle": handle.lower(),
+                        "url": url,
+                        "in_stock": False,
+                        "price": None,
+                        "original_price": None,
+                        "sizes": [],
+                        "gallery_images": [],
+                    })
+                    continue
+
+                built = self._build_offer_from_collection_product(p, url) if has_avail_flag else None
+                if built is not None:
+                    records.append({
+                        "product_id": pid,
+                        "handle": handle.lower(),
+                        "url": url,
+                        "in_stock": True,
+                        "price": built.price,
+                        "original_price": built.original_price,
+                        "sizes": list(built.available_sizes or []),
+                        "gallery_images": list(built.gallery_images or []),
+                    })
+                elif not has_avail_flag:
+                    # Fallback if a storefront omits variant `available` in /products.json
+                    pairs = []
+                    for v in variants:
+                        vp = self.parse_price(v.get("price"))
+                        vc = self.parse_price(v.get("compare_at_price"))
+                        if vc is not None and vc <= 0:
+                            vc = None
+                        if vp and vp > 0:
+                            pairs.append((vp, vc))
+                    if pairs:
+                        best_p, best_orig = min(pairs, key=lambda pair: pair[0])
+                        orig = best_orig if (best_orig and best_orig > best_p) else None
+                        records.append({
+                            "product_id": pid,
+                            "handle": handle.lower(),
+                            "url": url,
+                            "in_stock": None,
+                            "price": best_p,
+                            "original_price": orig,
+                            "sizes": [],
+                            "gallery_images": [],
+                        })
+
+            if len(products) < 250:
+                break
+            if page_delay > 0:
+                time.sleep(page_delay)
+
+        return records

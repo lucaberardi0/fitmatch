@@ -1,10 +1,12 @@
 import time
 import logging
 import threading
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 from fitmatch.db import Database
+from fitmatch.live_refresher import LiveOfferRefresher, _SHOPIFY_STORES, offer_age_hours, parse_iso_datetime
 from fitmatch.scrapers.registry import ScraperRegistry
 from fitmatch.matcher.normalizer import ProductNormalizer
 
@@ -22,16 +24,22 @@ class PriceUpdater:
             cls._instance = PriceUpdater(db=db)
         return cls._instance
 
-    def __init__(self, db: Optional[Database] = None):
+    def __init__(self, db: Optional[Database] = None, refresher: Optional[LiveOfferRefresher] = None):
         self.db = db or Database()
         self.registry = ScraperRegistry()
         self.normalizer = ProductNormalizer()
+        self._refresher: Optional[LiveOfferRefresher] = refresher
+        self._refresher_lock = threading.Lock()
+        self._sem_lock = threading.Lock()
+        self._store_semaphores: Dict[str, threading.Semaphore] = {}
         self.is_running = False
         self.last_run: Optional[str] = None
         self.last_stats: Dict[str, Any] = {
             "offers_checked": 0,
+            "offers_refreshed": 0,
             "prices_updated": 0,
             "price_drops": 0,
+            "marked_oos": 0,
             "total_savings": 0.0,
             "duration_seconds": 0.0,
             "timestamp": None,
@@ -40,13 +48,149 @@ class PriceUpdater:
         self._scheduler_thread: Optional[threading.Thread] = None
         self._stop_scheduler = threading.Event()
 
-    def _refresh_single_product(self, row: Dict[str, Any], search_timeout: float = 14.0) -> Dict[str, Any]:
-        """Refresh prices for one product across partner stores with bounded wall-clock timeout."""
+    def _get_refresher(self) -> Optional[LiveOfferRefresher]:
+        if self._refresher is not None:
+            return self._refresher
+        if getattr(self.db, "use_supabase", False) and getattr(self.db, "supabase", None):
+            with self._refresher_lock:
+                if self._refresher is None:
+                    self._refresher = LiveOfferRefresher(supabase=self.db.supabase)
+            return self._refresher
+        return None
+
+    def _get_store_semaphore(self, store_id: str) -> threading.Semaphore:
+        sid = (store_id or "").lower().strip() or "_default"
+        with self._sem_lock:
+            sem = self._store_semaphores.get(sid)
+            if sem is None:
+                # Cap Shopify concurrency strictly to <=2 to avoid storefront HTTP 429s
+                limit = 2 if sid in _SHOPIFY_STORES else 4
+                sem = threading.Semaphore(limit)
+                self._store_semaphores[sid] = sem
+            return sem
+
+    def _fetch_active_offers_for_products(self, product_ids: List[str]) -> Dict[str, List[Dict[str, Any]]]:
+        sb = getattr(self.db, "supabase", None)
+        if not sb or not product_ids or not getattr(sb, "_request", None):
+            return {}
+
+        grouped: Dict[str, List[Dict[str, Any]]] = {}
+        clean_ids = [str(pid).strip() for pid in product_ids if pid and str(pid).strip()]
+        for i in range(0, len(clean_ids), 25):
+            chunk = clean_ids[i : i + 25]
+            in_clause = ",".join(urllib.parse.quote(f'"{pid}"', safe="") for pid in chunk)
+            res = sb._request(
+                f"store_offers?product_id=in.({in_clause})&in_stock=is.true"
+                f"&select=id,product_id,store_id,store_name,raw_title,current_price,original_price,"
+                f"discount_pct,product_url,image_url,gallery_images,available_sizes,in_stock,last_checked_at"
+                f"&limit=500"
+            )
+            rows = res.get("data") if isinstance(res, dict) else None
+            if not isinstance(rows, list):
+                continue
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                pid = str(r.get("product_id") or "").strip()
+                if pid:
+                    grouped.setdefault(pid, []).append(r)
+        return grouped
+
+    def _refresh_single_product(
+        self,
+        row: Dict[str, Any],
+        search_timeout: float = 14.0,
+        prefetched_offers: Optional[List[Dict[str, Any]]] = None,
+        stale_hours: int = 24,
+    ) -> Dict[str, Any]:
+        """Refresh live prices/stock for one product using direct offer URLs (or search fallback in SQLite mode)."""
+        refresher = self._get_refresher()
+        if refresher is None:
+            return self._refresh_single_product_via_search(row, search_timeout=search_timeout)
+
+        prod_id = str(row.get("id") or "").strip()
+        tier = row.get("priority_tier") or "catalog_oldest"
+        if not prod_id:
+            return {
+                "checked": 0,
+                "offers_refreshed": 0,
+                "updated": 0,
+                "drops": 0,
+                "marked_oos": 0,
+                "savings": 0.0,
+                "tier": tier,
+            }
+
+        offers_refreshed = 0
+        updated = 0
+        drops = 0
+        marked_oos = 0
+        savings = 0.0
+        min_age = max(1.0, float(stale_hours))
+
+        try:
+            candidates = prefetched_offers
+            if candidates is None:
+                candidates = self._fetch_active_offers_for_products([prod_id]).get(prod_id, [])
+
+            stale_offers = [
+                o for o in candidates
+                if offer_age_hours(o.get("last_checked_at")) >= min_age
+            ]
+            # Oldest offers first so tail stores never starve
+            stale_offers.sort(
+                key=lambda o: (
+                    0 if parse_iso_datetime(o.get("last_checked_at")) is None else 1,
+                    str(o.get("last_checked_at") or ""),
+                    str(o.get("id") or ""),
+                )
+            )
+
+            for offer_row in stale_offers[:6]:
+                sid = str(offer_row.get("store_id") or "").lower().strip()
+                sem = self._get_store_semaphore(sid)
+                with sem:
+                    outcome = refresher.refresh_single_offer(
+                        offer_row,
+                        persist=True,
+                        rotate_unmatched_search=True,
+                    )
+                if outcome.get("updated"):
+                    offers_refreshed += 1
+                if outcome.get("price_changed"):
+                    updated += 1
+                    old_p = outcome.get("old_price")
+                    new_p = outcome.get("new_price")
+                    if old_p is not None and new_p is not None and new_p < old_p:
+                        drops += 1
+                        savings += (float(old_p) - float(new_p))
+                if outcome.get("marked_oos"):
+                    marked_oos += 1
+        except Exception as e:
+            logger.error(f"[PriceUpdater] Direct refresh error for product '{prod_id}': {e}")
+        finally:
+            try:
+                self.db.touch_product_updated(prod_id)
+            except Exception:
+                pass
+
+        return {
+            "checked": 1,
+            "offers_refreshed": offers_refreshed,
+            "updated": updated,
+            "drops": drops,
+            "marked_oos": marked_oos,
+            "savings": savings,
+            "tier": tier,
+        }
+
+    def _refresh_single_product_via_search(self, row: Dict[str, Any], search_timeout: float = 14.0) -> Dict[str, Any]:
+        """Legacy search-based refresh fallback for local SQLite mode without Supabase."""
         query = (row.get("canonical_name") or "").strip()
         prod_id = row.get("id")
         tier = row.get("priority_tier") or "catalog_oldest"
         if not query:
-            return {"checked": 0, "updated": 0, "drops": 0, "savings": 0.0, "tier": tier}
+            return {"checked": 0, "offers_refreshed": 0, "updated": 0, "drops": 0, "marked_oos": 0, "savings": 0.0, "tier": tier}
 
         updated = 0
         drops = 0
@@ -112,8 +256,10 @@ class PriceUpdater:
 
         return {
             "checked": 1,
+            "offers_refreshed": updated,
             "updated": updated,
             "drops": drops,
+            "marked_oos": 0,
             "savings": savings,
             "tier": tier,
         }
@@ -132,8 +278,10 @@ class PriceUpdater:
         self.is_running = True
         start_time = time.time()
         checked = 0
+        offers_refreshed = 0
         updated = 0
         drops = 0
+        marked_oos = 0
         total_savings = 0.0
         tier_counts: Dict[str, int] = {}
 
@@ -148,25 +296,49 @@ class PriceUpdater:
                 f"(priority_deals={priority_deals}, stale_hours={stale_hours})."
             )
 
+            offers_by_pid: Dict[str, List[Dict[str, Any]]] = {}
+            if self._get_refresher() is not None and rows:
+                offers_by_pid = self._fetch_active_offers_for_products(
+                    [str(r.get("id")) for r in rows if r.get("id")]
+                )
+
             worker_count = max(1, min(max_workers, len(rows) or 1))
             if worker_count == 1:
                 for row in rows:
-                    stat = self._refresh_single_product(row)
+                    pid = str(row.get("id") or "").strip()
+                    stat = self._refresh_single_product(
+                        row,
+                        prefetched_offers=offers_by_pid.get(pid, []) if offers_by_pid else None,
+                        stale_hours=stale_hours,
+                    )
                     checked += stat["checked"]
+                    offers_refreshed += stat.get("offers_refreshed", 0)
                     updated += stat["updated"]
                     drops += stat["drops"]
+                    marked_oos += stat.get("marked_oos", 0)
                     total_savings += stat["savings"]
                     t = stat["tier"]
                     tier_counts[t] = tier_counts.get(t, 0) + stat["checked"]
             else:
                 with ThreadPoolExecutor(max_workers=worker_count) as pool:
-                    futures = [pool.submit(self._refresh_single_product, row) for row in rows]
+                    futures = [
+                        pool.submit(
+                            self._refresh_single_product,
+                            row,
+                            14.0,
+                            offers_by_pid.get(str(row.get("id") or "").strip(), []) if offers_by_pid else None,
+                            stale_hours,
+                        )
+                        for row in rows
+                    ]
                     for fut in as_completed(futures):
                         try:
                             stat = fut.result()
                             checked += stat["checked"]
+                            offers_refreshed += stat.get("offers_refreshed", 0)
                             updated += stat["updated"]
                             drops += stat["drops"]
+                            marked_oos += stat.get("marked_oos", 0)
                             total_savings += stat["savings"]
                             t = stat["tier"]
                             tier_counts[t] = tier_counts.get(t, 0) + stat["checked"]
@@ -179,8 +351,10 @@ class PriceUpdater:
             self.last_run = now_iso
             self.last_stats = {
                 "offers_checked": checked,
+                "offers_refreshed": offers_refreshed,
                 "prices_updated": updated,
                 "price_drops": drops,
+                "marked_oos": marked_oos,
                 "total_savings": round(total_savings, 2),
                 "duration_seconds": elapsed,
                 "timestamp": now_iso,
@@ -189,7 +363,7 @@ class PriceUpdater:
 
             return {
                 "status": "success",
-                "message": f"Aggiornamento completato: {checked} prodotti verificati, {drops} cali di prezzo rilevati.",
+                "message": f"Aggiornamento completato: {checked} prodotti verificati ({offers_refreshed} offerte), {drops} cali di prezzo rilevati.",
                 **self.last_stats,
             }
         finally:

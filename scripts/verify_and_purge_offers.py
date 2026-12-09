@@ -152,7 +152,7 @@ def verify_and_purge_offers(
     execute: bool = False,
     store_id: Optional[str] = None,
     touch_live: bool = False,
-) -> Dict[str, int]:
+) -> Dict[str, Any]:
     sb = SupabaseClient()
     logger.info("=" * 60)
     logger.info(" FITMATCH STORE OFFERS VERIFICATION & PURGE ENGINE")
@@ -163,17 +163,58 @@ def verify_and_purge_offers(
     total_audited = 0
     total_deleted = 0
     total_marked_oos = 0
+    rpc_deleted_products = 0
+    query_error: Optional[str] = None
     candidate_orphan_pids: List[str] = []
 
-    store_filter = f"&store_id=eq.{urllib.parse.quote(store_id.strip(), safe='')}" if store_id else ""
+    clean_store = store_id.strip().lower() if store_id and store_id.strip() else None
+    store_filter = f"&store_id=eq.{urllib.parse.quote(clean_store, safe='')}" if clean_store else ""
+    pipeline_secret = (os.environ.get("PIPELINE_ADMIN_SECRET") or "").strip()
+    use_rpc_read = len(pipeline_secret) >= 16
 
     while total_audited < max_items:
         limit = min(batch_size, max_items - total_audited)
-        endpoint = (
-            f"store_offers?select=id,product_id,store_id,raw_title,product_url,available_sizes"
-            f"{store_filter}&in_stock=neq.false&order=last_checked_at.asc.nullsfirst,id.asc&limit={limit}&offset={offset}"
-        )
-        res = sb._request(endpoint)
+        res: Any = None
+        if use_rpc_read:
+            res = sb._request(
+                "rpc/pipeline_get_stale_offers",
+                method="POST",
+                data={
+                    "p_secret": pipeline_secret,
+                    "p_store_id": clean_store,
+                    "p_limit": int(limit),
+                    "p_offset": int(offset),
+                },
+                timeout=25,
+            )
+            if not isinstance(res, dict) or res.get("status", 500) >= 400 or not isinstance(res.get("data"), list):
+                logger.warning(
+                    f"[verify_purge] pipeline_get_stale_offers RPC fallback: "
+                    f"status={res.get('status') if isinstance(res, dict) else 'invalid'}"
+                )
+                use_rpc_read = False
+                res = None
+            elif offset == 0 and not res.get("data"):
+                # Empty RPC result on offset 0: fall back once to REST (handles empty catalogs & unmocked RPCs in tests)
+                use_rpc_read = False
+                res = None
+
+        if res is None:
+            endpoint = (
+                f"store_offers?select=id,product_id,store_id,raw_title,product_url,available_sizes"
+                f"{store_filter}&in_stock=is.true&order=last_checked_at.asc.nullsfirst,id.asc&limit={limit}&offset={offset}"
+            )
+            res = sb._request(endpoint)
+
+        if not isinstance(res, dict) or res.get("status", 200) >= 400 or res.get("error"):
+            query_error = str(
+                (res.get("error") or f"http_{res.get('status')}")
+                if isinstance(res, dict)
+                else "invalid_response"
+            )
+            logger.error(f"[verify_purge] Query failed: {query_error}")
+            break
+
         offers = res.get("data") or []
         if not offers:
             break
@@ -189,41 +230,62 @@ def verify_and_purge_offers(
 
         deleted_this_batch = 0
         marked_oos_this_batch = 0
-        for d in to_delete:
-            logger.info(f"  [DELETE] Offer {d['id']} | Reason: {d['reason']} | URL: {d['url']}")
-            if execute:
-                q_id = urllib.parse.quote(str(d["id"]), safe="")
-                del_res = sb._request(
-                    f"store_offers?id=eq.{q_id}",
-                    method="DELETE",
-                    return_representation=True,
-                )
-                deleted_rows = del_res.get("data") if isinstance(del_res, dict) else None
-                actually_deleted = (
-                    del_res.get("status") in (200, 204)
-                    and isinstance(deleted_rows, list)
-                    and len(deleted_rows) > 0
-                )
-                if actually_deleted:
-                    total_deleted += 1
-                    deleted_this_batch += 1
-                    if d.get("product_id"):
-                        candidate_orphan_pids.append(str(d["product_id"]))
-                else:
-                    # Graceful RLS fallback: PostgREST returns 200 [] / 204 when anon lacks DELETE policy.
-                    # Hide dead offer via in_stock=False so it disappears from catalog & rotates out of stale queue.
-                    patch_res = sb._request(
+        handled_by_rpc = False
+        if execute and to_delete and len(pipeline_secret) >= 16:
+            delete_ids = [str(d["id"]) for d in to_delete if d.get("id")]
+            for d in to_delete:
+                logger.info(f"  [DELETE-RPC] Offer {d['id']} | Reason: {d['reason']} | URL: {d['url']}")
+            rpc_del = sb._request(
+                "rpc/pipeline_delete_dead_offers",
+                method="POST",
+                data={"p_secret": pipeline_secret, "p_offer_ids": delete_ids},
+                timeout=25,
+            )
+            rpc_payload = rpc_del.get("data") if isinstance(rpc_del, dict) else None
+            if rpc_del.get("status") in (200, 201) and isinstance(rpc_payload, dict):
+                n_del = int(rpc_payload.get("deleted_offers") or 0)
+                n_prod = int(rpc_payload.get("deleted_products") or 0)
+                total_deleted += n_del
+                deleted_this_batch += n_del
+                rpc_deleted_products += n_prod
+                handled_by_rpc = True
+
+        if not handled_by_rpc:
+            for d in to_delete:
+                logger.info(f"  [DELETE] Offer {d['id']} | Reason: {d['reason']} | URL: {d['url']}")
+                if execute:
+                    q_id = urllib.parse.quote(str(d["id"]), safe="")
+                    del_res = sb._request(
                         f"store_offers?id=eq.{q_id}",
-                        method="PATCH",
-                        data={
-                            "in_stock": False,
-                            "available_sizes": [],
-                            "last_checked_at": datetime.now(timezone.utc).isoformat(),
-                        },
+                        method="DELETE",
+                        return_representation=True,
                     )
-                    if patch_res.get("status") in (200, 204):
-                        total_marked_oos += 1
-                        marked_oos_this_batch += 1
+                    deleted_rows = del_res.get("data") if isinstance(del_res, dict) else None
+                    actually_deleted = (
+                        del_res.get("status") in (200, 204)
+                        and isinstance(deleted_rows, list)
+                        and len(deleted_rows) > 0
+                    )
+                    if actually_deleted:
+                        total_deleted += 1
+                        deleted_this_batch += 1
+                        if d.get("product_id"):
+                            candidate_orphan_pids.append(str(d["product_id"]))
+                    else:
+                        # Graceful RLS fallback: PostgREST returns 200 [] / 204 when anon lacks DELETE policy.
+                        # Hide dead offer via in_stock=False so it disappears from catalog & rotates out of stale queue.
+                        patch_res = sb._request(
+                            f"store_offers?id=eq.{q_id}",
+                            method="PATCH",
+                            data={
+                                "in_stock": False,
+                                "available_sizes": [],
+                                "last_checked_at": datetime.now(timezone.utc).isoformat(),
+                            },
+                        )
+                        if patch_res.get("status") in (200, 204):
+                            total_marked_oos += 1
+                            marked_oos_this_batch += 1
 
         for o in to_mark_oos:
             logger.info(f"  [OUT_OF_STOCK] Offer {o['id']} | URL: {o['url']}")
@@ -262,7 +324,9 @@ def verify_and_purge_offers(
         if len(offers) < limit:
             break
 
-    orphaned_deleted = cleanup_orphaned_products(sb, candidate_orphan_pids) if (execute and candidate_orphan_pids) else 0
+    orphaned_deleted = rpc_deleted_products + (
+        cleanup_orphaned_products(sb, candidate_orphan_pids) if (execute and candidate_orphan_pids) else 0
+    )
 
     logger.info("=" * 60)
     logger.info(f"Audit completed: {total_audited} offers inspected.")
@@ -272,12 +336,15 @@ def verify_and_purge_offers(
         logger.info(f"Orphaned products cleaned: {orphaned_deleted}")
     logger.info("=" * 60)
 
-    return {
+    out: Dict[str, Any] = {
         "audited": total_audited,
         "deleted": total_deleted,
         "marked_oos": total_marked_oos,
         "orphaned_products_deleted": orphaned_deleted,
     }
+    if query_error:
+        out["query_error"] = query_error
+    return out
 
 
 if __name__ == "__main__":

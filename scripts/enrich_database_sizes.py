@@ -188,7 +188,7 @@ def enrich_sizes_for_store(
     if galleries_only:
         # Target active offers currently missing multi-angle gallery_images (prioritize freshest/higher-value items)
         endpoint = (
-            f"store_offers?store_id=eq.{clean_sid}&in_stock=neq.false&current_price=gt.20"
+            f"store_offers?store_id=eq.{clean_sid}&in_stock=is.true&current_price=gt.20"
             f"&or=(gallery_images.is.null,gallery_images.eq.[])"
             f"&order=discount_pct.desc.nullslast,current_price.desc"
             f"&select=id,product_id,product_url,raw_title,image_url,available_sizes,gallery_images&limit={limit}"
@@ -198,7 +198,7 @@ def enrich_sizes_for_store(
         if len(offers) < limit:
             # Also catch offers that currently have only 1 image in gallery_images (e.g. df_sportspecialist)
             extra_ep = (
-                f"store_offers?store_id=eq.{clean_sid}&in_stock=neq.false&current_price=gt.20"
+                f"store_offers?store_id=eq.{clean_sid}&in_stock=is.true&current_price=gt.20"
                 f"&order=discount_pct.desc.nullslast,current_price.desc"
                 f"&select=id,product_id,product_url,raw_title,image_url,available_sizes,gallery_images&limit={min(limit * 3, 600)}"
             )
@@ -224,14 +224,14 @@ def enrich_sizes_for_store(
     else:
         # Fetch active offers with empty sizes
         endpoint = (
-            f"store_offers?store_id=eq.{clean_sid}&in_stock=neq.false"
+            f"store_offers?store_id=eq.{clean_sid}&in_stock=is.true"
             f"&or=(available_sizes.is.null,available_sizes.eq.[])"
             f"&select=id,product_id,product_url,raw_title,image_url,available_sizes,gallery_images&limit={limit}"
         )
         resp = sb._request(endpoint)
         offers = resp.get("data") or []
         if not offers:
-            fallback_ep = f"store_offers?store_id=eq.{clean_sid}&in_stock=neq.false&select=id,product_id,product_url,raw_title,image_url,available_sizes,gallery_images&limit={limit}"
+            fallback_ep = f"store_offers?store_id=eq.{clean_sid}&in_stock=is.true&select=id,product_id,product_url,raw_title,image_url,available_sizes,gallery_images&limit={limit}"
             f_resp = sb._request(fallback_ep)
             all_rows = f_resp.get("data") or []
             offers = [r for r in all_rows if not r.get("available_sizes")]

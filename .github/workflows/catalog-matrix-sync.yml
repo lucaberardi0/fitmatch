@@ -29,12 +29,12 @@ on:
       stale_refresh_limit:
         description: "Oldest existing DB offers to live-refresh (price/stock/sizes) per store"
         required: false
-        default: "250"
+        default: "600"
         type: string
       verify_limit:
         description: "Stalest active offers to audit for 404/OOS per store"
         required: false
-        default: "50"
+        default: "80"
         type: string
       awin_limit_per_store:
         description: "Max canonical products per joined Awin official feed (0 to skip)"
@@ -98,7 +98,7 @@ jobs:
     name: Sync ${{ matrix.store }}
     needs: init
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -131,8 +131,8 @@ jobs:
           TARGET_LIMIT: ${{ inputs.limit_per_store || '800' }}
           ENRICH_LIMIT: ${{ inputs.enrich_limit || '60' }}
           GALLERY_LIMIT: ${{ inputs.gallery_limit || '20' }}
-          STALE_REFRESH_LIMIT: ${{ inputs.stale_refresh_limit || '250' }}
-          VERIFY_LIMIT: ${{ inputs.verify_limit || '50' }}
+          STALE_REFRESH_LIMIT: ${{ inputs.stale_refresh_limit || '600' }}
+          VERIFY_LIMIT: ${{ inputs.verify_limit || '80' }}
         run: |
           python3 scripts/matrix_sync_store.py \
             --store "${{ matrix.store }}" \

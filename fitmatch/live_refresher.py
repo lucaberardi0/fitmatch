@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -917,13 +918,57 @@ class LiveOfferRefresher:
             }
 
         q_sid = urllib.parse.quote(sid, safe="")
-        res = self.sb._request(
-            f"store_offers?store_id=eq.{q_sid}&in_stock=neq.false"
-            f"&select=id,product_id,store_id,store_name,raw_title,current_price,original_price,"
-            f"discount_pct,product_url,image_url,gallery_images,available_sizes,in_stock,last_checked_at"
-            f"&order=last_checked_at.asc.nullsfirst,id.asc&limit={limit}"
-        )
-        raw_data = res.get("data") if isinstance(res, dict) else None
+        pipeline_secret = (os.environ.get("PIPELINE_ADMIN_SECRET") or "").strip()
+        res: Any = None
+        if len(pipeline_secret) >= 16:
+            res = self.sb._request(
+                "rpc/pipeline_get_stale_offers",
+                method="POST",
+                data={
+                    "p_secret": pipeline_secret,
+                    "p_store_id": sid,
+                    "p_limit": int(limit),
+                    "p_offset": 0,
+                },
+                timeout=25,
+            )
+            if not isinstance(res, dict) or res.get("status", 500) >= 400 or not isinstance(res.get("data"), list):
+                logger.warning(
+                    f"[LiveRefresher] pipeline_get_stale_offers RPC fallback for '{sid}': "
+                    f"status={res.get('status') if isinstance(res, dict) else 'invalid'} "
+                    f"err={res.get('error') if isinstance(res, dict) else res}"
+                )
+                res = None
+
+        if res is None:
+            res = self.sb._request(
+                f"store_offers?store_id=eq.{q_sid}&in_stock=is.true"
+                f"&select=id,product_id,store_id,store_name,raw_title,current_price,original_price,"
+                f"discount_pct,product_url,image_url,gallery_images,available_sizes,in_stock,last_checked_at"
+                f"&order=last_checked_at.asc.nullsfirst,id.asc&limit={limit}"
+            )
+
+        if not isinstance(res, dict) or res.get("status", 200) >= 400 or res.get("error"):
+            err_msg = (
+                res.get("error") or f"http_{res.get('status')}"
+                if isinstance(res, dict)
+                else "invalid_response"
+            )
+            logger.error(f"[LiveRefresher] Failed to query stale offers for '{sid}': {err_msg}")
+            return {
+                "store_id": sid,
+                "candidates": 0,
+                "checked": 0,
+                "updated": 0,
+                "price_changes": 0,
+                "marked_oos": 0,
+                "errors": 1,
+                "circuit_broken": False,
+                "query_error": str(err_msg),
+                "elapsed_s": round(time.monotonic() - started, 2),
+            }
+
+        raw_data = res.get("data")
         rows = [r for r in raw_data if isinstance(r, dict)] if isinstance(raw_data, list) else []
         now = datetime.now(timezone.utc)
         candidates = [
@@ -993,5 +1038,198 @@ class LiveOfferRefresher:
             "marked_oos": marked_oos,
             "errors": errors,
             "circuit_broken": circuit_broken,
+            "elapsed_s": round(time.monotonic() - started, 2),
+        }
+
+    @staticmethod
+    def _extract_shopify_handle(url: str) -> str:
+        path = urllib.parse.urlparse((url or "").split("?")[0]).path.strip("/").lower()
+        if "/products/" in f"/{path}":
+            return path.split("products/", 1)[-1].split("/")[0]
+        return ""
+
+    def refresh_shopify_store_bulk(
+        self,
+        store_id: str,
+        max_pages: int = 50,
+        max_workers: int = 6,
+    ) -> Dict[str, Any]:
+        """
+        Refresh all matching active DB offers for a Shopify store in-place using paginated
+        `/products.json` dumps (eliminating per-PDP rate-limit 429s and keeping full catalogs fresh).
+        """
+        started = time.monotonic()
+        sid = (store_id or "").lower().strip()
+        if sid not in _SHOPIFY_STORES:
+            return {
+                "store_id": sid,
+                "catalog_fetched": 0,
+                "existing_scanned": 0,
+                "matched": 0,
+                "updated": 0,
+                "price_changes": 0,
+                "marked_oos": 0,
+                "elapsed_s": 0.0,
+            }
+
+        scraper = self._get_scraper(sid)
+        fetch_fn = getattr(scraper, "fetch_bulk_catalog_products", None) if scraper else None
+        if not callable(fetch_fn):
+            return {
+                "store_id": sid,
+                "catalog_fetched": 0,
+                "existing_scanned": 0,
+                "matched": 0,
+                "updated": 0,
+                "price_changes": 0,
+                "marked_oos": 0,
+                "elapsed_s": round(time.monotonic() - started, 2),
+            }
+
+        catalog = fetch_fn(max_pages=max_pages) or []
+        if not catalog:
+            return {
+                "store_id": sid,
+                "catalog_fetched": 0,
+                "existing_scanned": 0,
+                "matched": 0,
+                "updated": 0,
+                "price_changes": 0,
+                "marked_oos": 0,
+                "elapsed_s": round(time.monotonic() - started, 2),
+            }
+
+        by_oid: Dict[str, Dict[str, Any]] = {}
+        by_handle: Dict[str, Dict[str, Any]] = {}
+        for item in catalog:
+            pid = str(item.get("product_id") or "").strip()
+            handle = str(item.get("handle") or "").strip().lower()
+            if pid:
+                by_oid[f"{sid}:{pid}".lower()] = item
+            if handle:
+                by_handle[handle] = item
+
+        # Paginate all existing active offers for this Shopify store via keyset pagination
+        existing_rows: List[Dict[str, Any]] = []
+        last_id: Optional[str] = None
+        q_sid = urllib.parse.quote(sid, safe="")
+        page_size = 500
+        while True:
+            cursor_filter = f"&id=gt.{urllib.parse.quote(last_id, safe='')}" if last_id else ""
+            res = self.sb._request(
+                f"store_offers?store_id=eq.{q_sid}&in_stock=is.true{cursor_filter}"
+                f"&select=id,product_id,product_url,current_price,original_price,discount_pct,available_sizes,gallery_images,in_stock"
+                f"&order=id.asc&limit={page_size}"
+            )
+            if not isinstance(res, dict) or res.get("status", 200) >= 400 or not isinstance(res.get("data"), list):
+                break
+            page_rows = [r for r in res["data"] if isinstance(r, dict)]
+            if not page_rows:
+                break
+            existing_rows.extend(page_rows)
+            if len(page_rows) < page_size:
+                break
+            next_id = str(page_rows[-1].get("id") or "")
+            if not next_id or next_id == last_id:
+                break
+            last_id = next_id
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        patches: List[Tuple[str, Dict[str, Any], bool, bool, Optional[float]]] = []
+
+        for row in existing_rows:
+            oid = str(row.get("id") or "")
+            if not oid:
+                continue
+            item = by_oid.get(oid.lower())
+            if item is None and row.get("product_url"):
+                h = self._extract_shopify_handle(str(row["product_url"]))
+                if h:
+                    item = by_handle.get(h)
+            if item is None:
+                continue
+
+            patch: Dict[str, Any] = {"last_checked_at": now_iso}
+            price_changed = False
+            marked_oos = False
+            resolved_price: Optional[float] = None
+
+            if item.get("in_stock") is False:
+                patch["in_stock"] = False
+                patch["available_sizes"] = []
+                marked_oos = row.get("in_stock") is not False
+            else:
+                old_price = float(row["current_price"]) if row.get("current_price") is not None else None
+                old_orig = float(row["original_price"]) if row.get("original_price") is not None else None
+                old_sizes = _parse_json_list(row.get("available_sizes"))
+                old_gallery = _parse_json_list(row.get("gallery_images"))
+
+                live_price = item.get("price")
+                live_orig = item.get("original_price")
+                resolved_price = old_price
+                if live_price is not None and _is_price_sane(float(live_price), old_price):
+                    new_p = round(float(live_price), 2)
+                    resolved_price = new_p
+                    if old_price is None or abs(new_p - old_price) > 0.01:
+                        patch["current_price"] = new_p
+                        price_changed = True
+
+                    resolved_orig = (
+                        round(float(live_orig), 2)
+                        if (live_orig is not None and float(live_orig) > new_p)
+                        else None
+                    )
+                    new_disc = _compute_discount_pct(new_p, resolved_orig)
+                    if resolved_orig != old_orig:
+                        patch["original_price"] = resolved_orig
+                    if new_disc != row.get("discount_pct"):
+                        patch["discount_pct"] = new_disc
+
+                live_sizes = item.get("sizes") or []
+                if live_sizes and sorted(live_sizes) != sorted(old_sizes):
+                    patch["available_sizes"] = live_sizes
+
+                live_gallery = [clean_image_url(u) for u in (item.get("gallery_images") or [])]
+                live_gallery = [u for u in live_gallery if u]
+                if live_gallery and len(live_gallery) > len(old_gallery):
+                    patch["gallery_images"] = live_gallery[:8]
+
+            patches.append((oid, patch, price_changed, marked_oos, resolved_price))
+
+        updated = 0
+        marked_oos_total = 0
+        changed_prices: Dict[str, float] = {}
+
+        def _apply(entry: Tuple[str, Dict[str, Any], bool, bool, Optional[float]]) -> Tuple[bool, bool, bool, str, Optional[float]]:
+            oid_, p_, pc_, oos_, pr_ = entry
+            q_id = urllib.parse.quote(oid_, safe="")
+            resp = self.sb._request(f"store_offers?id=eq.{q_id}", method="PATCH", data=p_)
+            ok = isinstance(resp, dict) and resp.get("status") in (200, 204)
+            return ok, pc_, oos_, oid_, pr_
+
+        if patches:
+            with ThreadPoolExecutor(max_workers=min(max_workers, len(patches))) as ex:
+                for ok, pc, oos, oid_, pr_ in ex.map(_apply, patches):
+                    if ok:
+                        updated += 1
+                        if oos:
+                            marked_oos_total += 1
+                        if pc and pr_ is not None:
+                            changed_prices[oid_] = pr_
+
+        if changed_prices:
+            try:
+                self.sb.record_price_history_batch(changed_prices)
+            except Exception as exc:
+                logger.debug(f"[LiveRefresher] Shopify bulk price_history note for '{sid}': {exc}")
+
+        return {
+            "store_id": sid,
+            "catalog_fetched": len(catalog),
+            "existing_scanned": len(existing_rows),
+            "matched": len(patches),
+            "updated": updated,
+            "price_changes": len(changed_prices),
+            "marked_oos": marked_oos_total,
             "elapsed_s": round(time.monotonic() - started, 2),
         }

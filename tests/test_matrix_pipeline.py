@@ -676,8 +676,9 @@ def test_api_live_refresh_endpoint():
     assert bad.status_code == 400
 
 
-def test_verify_and_purge_treats_silent_rls_204_empty_delete_as_fallback_oos():
+def test_verify_and_purge_treats_silent_rls_204_empty_delete_as_fallback_oos(monkeypatch):
     """PostgREST returns HTTP 204 / 200 [] when anon lacks DELETE RLS; must fall back to in_stock=False."""
+    monkeypatch.delenv("PIPELINE_ADMIN_SECRET", raising=False)
     mock_sb = MagicMock()
     offers_batch = [
         {
@@ -871,3 +872,375 @@ def test_shopify_collection_parses_directly_without_js_fanout_and_429_backoff():
     assert res == {"ok": True}
     assert mock_sleep.call_count == 2
     mock_sleep.assert_called_with(1.0)
+
+
+def test_refresh_stale_offers_rpc_fallback_and_query_error(monkeypatch):
+    from fitmatch.live_refresher import LiveOfferRefresher
+
+    # 1. Uses pipeline_get_stale_offers RPC when PIPELINE_ADMIN_SECRET is set
+    monkeypatch.setenv("PIPELINE_ADMIN_SECRET", "0123456789abcdef0123456789abcdef")
+    calls = []
+
+    def fake_rpc_req(endpoint, method="GET", data=None, **kwargs):
+        calls.append((method, endpoint, data))
+        if endpoint == "rpc/pipeline_get_stale_offers":
+            return {"status": 200, "data": []}
+        return {"status": 200, "data": []}
+
+    mock_sb = MagicMock()
+    mock_sb._request.side_effect = fake_rpc_req
+    refresher = LiveOfferRefresher(supabase=mock_sb, scrapers_by_store={})
+    res = refresher.refresh_stale_offers_for_store("alltricks", limit=25)
+    assert res["candidates"] == 0
+    assert "query_error" not in res
+    assert calls[0][0] == "POST" and calls[0][1] == "rpc/pipeline_get_stale_offers"
+    assert calls[0][2]["p_store_id"] == "alltricks"
+
+    # 2. Without secret, falls back to REST with in_stock=is.true and surfaces HTTP 500 query_error
+    monkeypatch.delenv("PIPELINE_ADMIN_SECRET", raising=False)
+    rest_calls = []
+
+    def fake_rest_err(endpoint, method="GET", data=None, **kwargs):
+        rest_calls.append(endpoint)
+        return {"status": 500, "error": '{"code":"57014","message":"canceling statement due to statement timeout"}', "data": None}
+
+    mock_sb_err = MagicMock()
+    mock_sb_err._request.side_effect = fake_rest_err
+    refresher_err = LiveOfferRefresher(supabase=mock_sb_err, scrapers_by_store={})
+    res_err = refresher_err.refresh_stale_offers_for_store("alltricks", limit=25)
+    assert "in_stock=is.true" in rest_calls[0]
+    assert res_err["errors"] == 1
+    assert "57014" in res_err["query_error"]
+
+
+def test_refresh_shopify_store_bulk_updates_prices_sizes_and_oos():
+    from fitmatch.live_refresher import LiveOfferRefresher
+    from fitmatch.scrapers.shopify_stores import EvolutionBikesScraper
+
+    fake_scraper = MagicMock(spec=EvolutionBikesScraper)
+    fake_scraper.store_id = "evolutionbikes"
+    fake_scraper.fetch_bulk_catalog_products.return_value = [
+        {
+            "product_id": "101",
+            "handle": "garmin-forerunner-265",
+            "url": "https://www.evolutionbikes.it/products/garmin-forerunner-265",
+            "in_stock": True,
+            "price": 369.00,
+            "original_price": 449.00,
+            "sizes": ["46mm"],
+            "gallery_images": ["https://cdn.example.com/1.jpg", "https://cdn.example.com/2.jpg"],
+        },
+        {
+            "product_id": "102",
+            "handle": "sensore-cadenza",
+            "url": "https://www.evolutionbikes.it/products/sensore-cadenza",
+            "in_stock": False,
+            "price": None,
+            "original_price": None,
+            "sizes": [],
+            "gallery_images": [],
+        },
+    ]
+
+    patched = []
+    mock_sb = MagicMock()
+
+    def fake_req(endpoint, method="GET", data=None, **kwargs):
+        if method == "GET" and endpoint.startswith("store_offers?"):
+            return {
+                "status": 200,
+                "data": [
+                    {
+                        "id": "evolutionbikes:101",
+                        "product_id": "garmin forerunner 265 [gps_watch]",
+                        "product_url": "https://www.evolutionbikes.it/products/garmin-forerunner-265",
+                        "current_price": 399.00,
+                        "original_price": 449.00,
+                        "discount_pct": 11.1,
+                        "available_sizes": [],
+                        "gallery_images": ["https://cdn.example.com/1.jpg"],
+                        "in_stock": True,
+                    },
+                    {
+                        "id": "evolutionbikes:old-oid",
+                        "product_id": "sensore [sensor]",
+                        "product_url": "https://www.evolutionbikes.it/products/sensore-cadenza",
+                        "current_price": 39.00,
+                        "original_price": None,
+                        "discount_pct": None,
+                        "available_sizes": ["One Size"],
+                        "gallery_images": [],
+                        "in_stock": True,
+                    },
+                ],
+            }
+        if method == "PATCH":
+            patched.append((endpoint, data))
+            return {"status": 204, "data": None}
+        return {"status": 200, "data": []}
+
+    mock_sb._request.side_effect = fake_req
+    refresher = LiveOfferRefresher(supabase=mock_sb, scrapers_by_store={"evolutionbikes": fake_scraper})
+    stats = refresher.refresh_shopify_store_bulk("evolutionbikes")
+
+    assert stats["catalog_fetched"] == 2
+    assert stats["matched"] == 2
+    assert stats["updated"] == 2
+    assert stats["price_changes"] == 1
+    assert stats["marked_oos"] == 1
+    mock_sb.record_price_history_batch.assert_called_once_with({"evolutionbikes:101": 369.0})
+    assert any(d.get("in_stock") is False and d.get("available_sizes") == [] for _, d in patched)
+    assert any(d.get("current_price") == 369.0 and d.get("available_sizes") == ["46mm"] for _, d in patched)
+
+
+def test_price_updater_uses_direct_offer_refresh_without_search_all():
+    from fitmatch.updater import PriceUpdater
+
+    mock_sb = MagicMock()
+    mock_sb._request.return_value = {
+        "status": 200,
+        "data": [
+            {
+                "id": "cisalfa:123",
+                "product_id": "nike pegasus 41 [shoes]",
+                "store_id": "cisalfa",
+                "store_name": "Cisalfa Sport",
+                "raw_title": "Nike Pegasus 41",
+                "current_price": 129.90,
+                "product_url": "https://www.cisalfasport.it/p/123.html",
+                "in_stock": True,
+                "last_checked_at": "2026-12-01T00:00:00+00:00",
+            },
+            {
+                "id": "nike:fresh",
+                "product_id": "nike pegasus 41 [shoes]",
+                "store_id": "nike",
+                "store_name": "Nike",
+                "raw_title": "Nike Pegasus 41",
+                "current_price": 129.99,
+                "product_url": "https://www.nike.com/it/t/pegasus-41/1",
+                "in_stock": True,
+                "last_checked_at": "2099-01-01T00:00:00+00:00",
+            },
+        ],
+    }
+
+    mock_db = MagicMock()
+    mock_db.use_supabase = True
+    mock_db.supabase = mock_sb
+    mock_db.get_products_for_update.return_value = [
+        {
+            "id": "nike pegasus 41 [shoes]",
+            "canonical_name": "Nike Pegasus 41",
+            "priority_tier": "wishlist",
+        }
+    ]
+
+    mock_refresher = MagicMock()
+    mock_refresher.refresh_single_offer.return_value = {
+        "offer_id": "cisalfa:123",
+        "store_id": "cisalfa",
+        "status": "ok",
+        "updated": True,
+        "price_changed": True,
+        "old_price": 129.90,
+        "new_price": 99.90,
+        "marked_oos": False,
+    }
+
+    updater = PriceUpdater(db=mock_db, refresher=mock_refresher)
+    updater.registry.search_all = MagicMock(side_effect=AssertionError("search_all must NOT be called in Supabase direct mode"))
+
+    res = updater.run_update_sync(limit=10, stale_hours=18, max_workers=2)
+    assert res["status"] == "success"
+    assert res["offers_checked"] == 1
+    assert res["offers_refreshed"] == 1
+    assert res["prices_updated"] == 1
+    assert res["price_drops"] == 1
+    assert res["total_savings"] == 30.0
+    assert res["priority_tiers"] == {"wishlist": 1}
+    # Only the stale cisalfa offer (not the fresh 2099 nike offer) was refreshed
+    assert mock_refresher.refresh_single_offer.call_count == 1
+    assert mock_refresher.refresh_single_offer.call_args.args[0]["id"] == "cisalfa:123"
+    mock_db.touch_product_updated.assert_called_once_with("nike pegasus 41 [shoes]")
+
+
+def test_verify_and_purge_uses_rpc_when_secret_configured(monkeypatch):
+    monkeypatch.setenv("PIPELINE_ADMIN_SECRET", "0123456789abcdef0123456789abcdef")
+    mock_sb = MagicMock()
+    rpc_calls = []
+
+    def fake_req(endpoint, method="GET", data=None, **kwargs):
+        rpc_calls.append((method, endpoint, data))
+        if endpoint == "rpc/pipeline_get_stale_offers":
+            if data.get("p_offset", 0) == 0:
+                return {
+                    "status": 200,
+                    "data": [
+                        {
+                            "id": "alltricks:dead1",
+                            "product_id": "prod-dead-1",
+                            "store_id": "alltricks",
+                            "product_url": "https://www.alltricks.it/P-dead1",
+                        }
+                    ],
+                }
+            return {"status": 200, "data": []}
+        if endpoint == "rpc/pipeline_delete_dead_offers":
+            return {"status": 200, "data": {"deleted_offers": 1, "deleted_products": 1}}
+        return {"status": 200, "data": []}
+
+    mock_sb._request.side_effect = fake_req
+
+    with (
+        patch.object(verify_and_purge_offers, "SupabaseClient", return_value=mock_sb),
+        patch.object(
+            verify_and_purge_offers,
+            "audit_offer_url",
+            return_value={
+                "id": "alltricks:dead1",
+                "product_id": "prod-dead-1",
+                "action": "delete",
+                "reason": "http_404",
+                "url": "https://www.alltricks.it/P-dead1",
+            },
+        ),
+    ):
+        stats = verify_and_purge_offers.verify_and_purge_offers(
+            batch_size=10,
+            max_items=10,
+            execute=True,
+            store_id="alltricks",
+            touch_live=True,
+        )
+
+    assert stats["deleted"] == 1
+    assert stats["orphaned_products_deleted"] == 1
+    assert any(ep == "rpc/pipeline_delete_dead_offers" and d["p_offer_ids"] == ["alltricks:dead1"] for _, ep, d in rpc_calls)
+
+
+def test_awin_backfill_reconciles_old_disappeared_offers_safely():
+    from fitmatch.awin_feed_importer import AwinFeedImporter, _GroupedFeedProduct
+
+    mock_sb = MagicMock()
+    patched = []
+
+    # Build >=100 grouped products so feed looks complete; 20 existing rows match, 2 do not (1 old >7d, 1 fresh <7d)
+    grouped = {}
+    existing_rows = []
+    for i in range(110):
+        pid = f"sku-{i}"
+        grouped[pid] = _GroupedFeedProduct(
+            group_key=pid,
+            product_id=pid,
+            title=f"Nike Shoe {i}",
+            brand="Nike",
+            price=100.0,
+            original_price=None,
+            url=f"https://www.nike.com/it/t/shoe-{i}/{pid}",
+            image_url="https://static.nike.com/a.jpg",
+            gallery_images=["https://static.nike.com/a.jpg"],
+            raw_sizes=["42"],
+            category_hint="running",
+            gender_hint="men",
+        )
+        if i < 25:
+            existing_rows.append(
+                {
+                    "id": f"nike:{pid}",
+                    "current_price": 100.0,
+                    "original_price": None,
+                    "discount_pct": None,
+                    "product_url": f"https://www.nike.com/it/t/shoe-{i}/{pid}",
+                    "available_sizes": ["42"],
+                    "gallery_images": ["https://static.nike.com/a.jpg"],
+                    "last_checked_at": "2026-12-08T00:00:00+00:00",
+                }
+            )
+
+    # Disappeared offer older than 7 days -> must be marked OOS
+    existing_rows.append(
+        {
+            "id": "nike:old-gone",
+            "current_price": 120.0,
+            "original_price": None,
+            "discount_pct": None,
+            "product_url": "https://www.nike.com/it/t/old-gone/999",
+            "available_sizes": ["42"],
+            "gallery_images": [],
+            "last_checked_at": "2020-01-01T00:00:00+00:00",
+        }
+    )
+    # Disappeared offer checked recently -> must NOT be marked OOS yet
+    existing_rows.append(
+        {
+            "id": "nike:recent-unmatched",
+            "current_price": 120.0,
+            "original_price": None,
+            "discount_pct": None,
+            "product_url": "https://www.nike.com/it/t/recent-unmatched/998",
+            "available_sizes": ["42"],
+            "gallery_images": [],
+            "last_checked_at": "2099-01-01T00:00:00+00:00",
+        }
+    )
+
+    def fake_req(endpoint, method="GET", data=None, **kwargs):
+        if method == "GET":
+            return {"status": 200, "data": existing_rows}
+        if method == "PATCH":
+            patched.append((endpoint, data))
+            return {"status": 204, "data": None}
+        return {"status": 200, "data": []}
+
+    mock_sb._request.side_effect = fake_req
+    mock_db = MagicMock()
+    mock_db.supabase = mock_sb
+
+    importer = AwinFeedImporter(api_key="test-key", db=mock_db)
+    stats = importer.backfill_existing_offers_from_feed("nike", grouped)
+
+    assert stats["existing_matched"] == 25
+    assert stats["existing_marked_oos"] == 1
+    oos_patches = [(ep, d) for ep, d in patched if d.get("in_stock") is False]
+    assert len(oos_patches) == 1
+    assert "nike%3Aold-gone" in oos_patches[0][0]
+
+
+def test_matrix_sync_store_sweep_only_skips_crawl_cleanly(tmp_path, monkeypatch):
+    summary_file = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_file))
+
+    mock_db = MagicMock()
+    mock_refresher = MagicMock()
+    mock_refresher.refresh_stale_offers_for_store.return_value = {
+        "checked": 10,
+        "updated": 10,
+        "price_changes": 2,
+        "marked_oos": 1,
+        "circuit_broken": False,
+    }
+
+    with (
+        patch.object(CategoryCrawler, "crawl_store", side_effect=AssertionError("crawl_store must not run when limit=0")),
+        patch.object(matrix_sync_store, "LiveOfferRefresher", return_value=mock_refresher),
+        patch.object(
+            matrix_sync_store,
+            "verify_and_purge_offers",
+            return_value={"audited": 5, "deleted": 1, "marked_oos": 0},
+        ),
+    ):
+        res = matrix_sync_store.run_store_slice(
+            store_id="alltricks",
+            limit=0,
+            enrich_limit=0,
+            gallery_limit=0,
+            stale_refresh_limit=10,
+            verify_limit=5,
+            db=mock_db,
+        )
+
+    assert res["status"] == "ok"
+    assert res["crawled"] == 0
+    assert res["stale_checked"] == 10
+    assert res["verified_audited"] == 5

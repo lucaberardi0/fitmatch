@@ -762,7 +762,14 @@ class AwinFeedImporter:
         """
         sb = getattr(self.db, "supabase", None)
         if not sb or not grouped or not getattr(sb, "_request", None):
-            return {"existing_scanned": 0, "existing_matched": 0, "existing_updated": 0, "existing_sizes_filled": 0, "existing_price_changes": 0}
+            return {
+                "existing_scanned": 0,
+                "existing_matched": 0,
+                "existing_updated": 0,
+                "existing_sizes_filled": 0,
+                "existing_price_changes": 0,
+                "existing_marked_oos": 0,
+            }
 
         sid = store_id.lower().strip()
         by_oid: Dict[str, _GroupedFeedProduct] = {}
@@ -781,8 +788,8 @@ class AwinFeedImporter:
         while True:
             cursor_filter = f"&id=gt.{urllib.parse.quote(last_id, safe='')}" if last_id else ""
             endpoint = (
-                f"store_offers?store_id=eq.{q_sid}&in_stock=neq.false{cursor_filter}"
-                f"&select=id,current_price,original_price,discount_pct,product_url,available_sizes,gallery_images"
+                f"store_offers?store_id=eq.{q_sid}&in_stock=is.true{cursor_filter}"
+                f"&select=id,current_price,original_price,discount_pct,product_url,available_sizes,gallery_images,last_checked_at"
                 f"&order=id.asc&limit={page_size}"
             )
             res = sb._request(endpoint)
@@ -802,10 +809,19 @@ class AwinFeedImporter:
             last_id = next_id
 
         if not existing_rows:
-            return {"existing_scanned": 0, "existing_matched": 0, "existing_updated": 0, "existing_sizes_filled": 0, "existing_price_changes": 0}
+            return {
+                "existing_scanned": 0,
+                "existing_matched": 0,
+                "existing_updated": 0,
+                "existing_sizes_filled": 0,
+                "existing_price_changes": 0,
+                "existing_marked_oos": 0,
+            }
 
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
         patches: List[Tuple[str, Dict[str, Any], bool, bool, Optional[float]]] = []
+        matched_ids: set[str] = set()
 
         for row in existing_rows:
             oid = str(row.get("id") or "")
@@ -816,6 +832,7 @@ class AwinFeedImporter:
                 prod = by_url.get(self._normalize_match_url(str(row["product_url"])))
             if prod is None:
                 continue
+            matched_ids.add(oid)
 
             old_sizes = row.get("available_sizes") if isinstance(row.get("available_sizes"), list) else []
             old_gallery = row.get("gallery_images") if isinstance(row.get("gallery_images"), list) else []
@@ -888,12 +905,45 @@ class AwinFeedImporter:
             except Exception as exc:
                 logger.debug(f"[AwinFeed] Backfill price_history note for '{sid}': {exc}")
 
+        # Safe disappeared-offer reconciliation: only run when feed download looks healthy
+        marked_oos = 0
+        if (
+            sid != "footpatrol"
+            and len(grouped) >= 100
+            and len(matched_ids) >= max(20, int(len(existing_rows) * 0.25))
+        ):
+            from fitmatch.live_refresher import offer_age_hours
+
+            oos_candidates: List[str] = []
+            for row in existing_rows:
+                oid = str(row.get("id") or "")
+                if not oid or oid in matched_ids:
+                    continue
+                if offer_age_hours(row.get("last_checked_at"), now=now_dt) >= 168.0:
+                    oos_candidates.append(oid)
+                    if len(oos_candidates) >= 500:
+                        break
+
+            def _mark_oos(oid_: str) -> bool:
+                q_id = urllib.parse.quote(oid_, safe="")
+                resp = sb._request(
+                    f"store_offers?id=eq.{q_id}",
+                    method="PATCH",
+                    data={"in_stock": False, "available_sizes": [], "last_checked_at": now_iso},
+                )
+                return isinstance(resp, dict) and resp.get("status") in (200, 204)
+
+            if oos_candidates:
+                with ThreadPoolExecutor(max_workers=min(max_workers, len(oos_candidates))) as ex:
+                    marked_oos = sum(1 for ok in ex.map(_mark_oos, oos_candidates) if ok)
+
         return {
             "existing_scanned": len(existing_rows),
             "existing_matched": len(patches),
             "existing_updated": updated,
             "existing_sizes_filled": sizes_filled_total,
             "existing_price_changes": len(changed_prices),
+            "existing_marked_oos": marked_oos,
         }
 
     def _download_feed_rows(self, feed_url: str) -> Iterable[Dict[str, Any]]:
@@ -1027,7 +1077,8 @@ class AwinFeedImporter:
             f"[AwinFeed] Synced '{sid}' (MID {descriptor.advertiser_id}): "
             f"rows={parse_stats['rows_read']}, grouped={parse_stats['grouped_unique']}, "
             f"backfilled={backfill_stats['existing_updated']}/{backfill_stats['existing_scanned']} "
-            f"(+{backfill_stats['existing_sizes_filled']} sizes filled, {backfill_stats['existing_price_changes']} price changes), "
+            f"(+{backfill_stats['existing_sizes_filled']} sizes filled, {backfill_stats['existing_price_changes']} price changes, "
+            f"{backfill_stats.get('existing_marked_oos', 0)} marked OOS), "
             f"indexed={indexed}/{max_items} in {duration}s."
         )
         return {

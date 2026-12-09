@@ -9,7 +9,7 @@ on:
       limit:
         description: "Number of prioritized products (wishlist, home, deals, oldest) to refresh"
         required: false
-        default: "120"
+        default: "250"
         type: string
       workers:
         description: "Concurrent product refresh workers"
@@ -24,7 +24,7 @@ on:
       verify_limit:
         description: "Stalest active offers to audit for 404/OOS"
         required: false
-        default: "80"
+        default: "150"
         type: string
       priority_deals:
         description: "Prioritize wishlist, home showcases, and top deals before oldest catalog"
@@ -71,10 +71,10 @@ jobs:
           APNS_BUNDLE_ID: ${{ secrets.APNS_BUNDLE_ID }}
           APNS_USE_SANDBOX: ${{ secrets.APNS_USE_SANDBOX }}
           APNS_KEY_P8: ${{ secrets.APNS_KEY_P8 }}
-          REFRESH_LIMIT: ${{ inputs.limit || '120' }}
+          REFRESH_LIMIT: ${{ inputs.limit || '250' }}
           REFRESH_WORKERS: ${{ inputs.workers || '6' }}
           STALE_HOURS: ${{ inputs.stale_hours || '18' }}
-          VERIFY_LIMIT: ${{ inputs.verify_limit || '80' }}
+          VERIFY_LIMIT: ${{ inputs.verify_limit || '150' }}
           PRIORITY_DEALS: ${{ github.event_name == 'workflow_dispatch' && !inputs.priority_deals && 'false' || 'true' }}
         run: |
           PRIORITY_FLAG="--priority-deals"

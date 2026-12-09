@@ -1,0 +1,107 @@
+name: FitMatch Stale Catalog Sweep
+
+on:
+  schedule:
+    # Twice-daily sweep of large non-Awin stores to keep long-tail catalogs fresh
+    - cron: "17 10,18 * * *"
+  workflow_dispatch:
+    inputs:
+      stores:
+        description: "Stores to sweep (comma-separated) or 'default' for large non-Awin stores"
+        required: false
+        default: "default"
+        type: string
+      stale_refresh_limit:
+        description: "Oldest existing DB offers to live-refresh per store"
+        required: false
+        default: "600"
+        type: string
+      verify_limit:
+        description: "Stalest active offers to audit for 404/OOS per store"
+        required: false
+        default: "80"
+        type: string
+
+concurrency:
+  group: fitmatch-stale-catalog-sweep
+  cancel-in-progress: false
+
+jobs:
+  resolve-stores:
+    name: Resolve Sweep Store Matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      stores_json: ${{ steps.resolve.outputs.stores_json }}
+    steps:
+      - id: resolve
+        env:
+          TARGET_STORES: ${{ inputs.stores || 'default' }}
+        run: |
+          python3 - << 'PY'
+          import json, os
+          raw = (os.environ.get("TARGET_STORES") or "default").strip().lower()
+          default_stores = [
+              "alltricks",
+              "tradeinn",
+              "df_sportspecialist",
+              "maxisport",
+              "misterrunning",
+              "deporvillage",
+              "nencini",
+              "top4running",
+              "intersport",
+              "tennis_point",
+              "sportit",
+              "decathlon",
+              "puma",
+          ]
+          stores = default_stores if raw in ("", "default", "all") else [s.strip() for s in raw.split(",") if s.strip()]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"stores_json={json.dumps(stores)}\n")
+          PY
+
+  sweep-store:
+    name: Sweep ${{ matrix.store }}
+    needs: resolve-stores
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        store: ${{ fromJson(needs.resolve-stores.outputs.stores_json) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Sweep Oldest Offers & Audit Dead Links
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          PIPELINE_ADMIN_SECRET: ${{ secrets.PIPELINE_ADMIN_SECRET }}
+          SCRAPER_PROXY_URL: ${{ secrets.SCRAPER_PROXY_URL }}
+          SCRAPER_PROXY_STORES: ${{ secrets.SCRAPER_PROXY_STORES }}
+          SCRAPER_PROXY_NENCINI: ${{ secrets.SCRAPER_PROXY_NENCINI }}
+          SCRAPER_PROXY_SPORTLER: ${{ secrets.SCRAPER_PROXY_SPORTLER }}
+          STALE_REFRESH_LIMIT: ${{ inputs.stale_refresh_limit || '600' }}
+          VERIFY_LIMIT: ${{ inputs.verify_limit || '80' }}
+        run: |
+          python3 scripts/matrix_sync_store.py \
+            --store "${{ matrix.store }}" \
+            --limit 0 \
+            --enrich-limit 0 \
+            --gallery-limit 0 \
+            --stale-refresh-limit "$STALE_REFRESH_LIMIT" \
+            --verify-limit "$VERIFY_LIMIT" \
+            --workers 6
