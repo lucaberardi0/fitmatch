@@ -102,7 +102,11 @@ struct FitMatchApp: App {
     var body: some Scene {
         WindowGroup {
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-testWriteReview") {
+            if ProcessInfo.processInfo.arguments.contains("-testHome") {
+                MainTabView(initialTab: 0, skipOnboarding: true)
+            } else if ProcessInfo.processInfo.arguments.contains("-testDeals") {
+                HomeView(selectedTab: .constant(0), initialSubTab: .offerte)
+            } else if ProcessInfo.processInfo.arguments.contains("-testWriteReview") {
                 WriteReviewSheetView(storeId: "nike", storeName: "Nike", onReviewSubmitted: { _ in })
             } else if ProcessInfo.processInfo.arguments.contains("-testStoreDetail") {
                 NavigationStack {

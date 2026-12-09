@@ -147,17 +147,21 @@ struct ShopSkeletonTextLine: View {
 struct ShopHomeSkeletonView: View {
     var body: some View {
         VStack(spacing: 0) {
-            // Horizontal Skeleton Pills Bar (Matching Per te, Offerte, Segui già, Salvati)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ShopSkeletonCapsule(width: 74, height: 36)
-                    ShopSkeletonCapsule(width: 96, height: 36)
-                    ShopSkeletonCapsule(width: 92, height: 36)
-                    ShopSkeletonCapsule(width: 80, height: 36)
+            // Editorial Underline Tabs Skeleton (Matching Per te, Offerte, Segui già, Salvati)
+            VStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    ForEach([52, 60, 68, 56], id: \.self) { w in
+                        ShopSkeletonTextLine(width: CGFloat(w), height: 14, cornerRadius: 5)
+                            .frame(maxWidth: .infinity)
+                    }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, ShopLayout.screenPadding)
+
+                Rectangle()
+                    .fill(Color.shopBorder.opacity(0.7))
+                    .frame(height: 1)
             }
-            .padding(.bottom, ShopLayout.compactSpacing)
+            .padding(.bottom, 8)
 
             // Scrollable Content
             ScrollView(showsIndicators: false) {
@@ -716,12 +720,8 @@ struct ShopSearchRecentChatsSkeletonSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                ShopSkeletonTextLine(width: 184, height: 19, cornerRadius: 6)
-                ShopSkeletonCapsule(width: 24, height: 20)
-                Spacer()
-            }
-            .padding(.horizontal, ShopLayout.screenPadding)
+            ShopSkeletonTextLine(width: 184, height: 19, cornerRadius: 6)
+                .padding(.horizontal, ShopLayout.screenPadding)
 
             VStack(spacing: 10) {
                 ForEach(0..<rowCount, id: \.self) { index in
@@ -730,12 +730,7 @@ struct ShopSearchRecentChatsSkeletonSection: View {
 
                         VStack(alignment: .leading, spacing: 6) {
                             ShopSkeletonTextLine(width: index == 1 ? 190 : 155, height: 14, cornerRadius: 5)
-                            HStack(spacing: 6) {
-                                if index == 0 {
-                                    ShopSkeletonCapsule(width: 68, height: 17)
-                                }
-                                ShopSkeletonTextLine(width: index == 2 ? 120 : 88, height: 11, cornerRadius: 4)
-                            }
+                            ShopSkeletonTextLine(width: index == 2 ? 120 : 92, height: 11, cornerRadius: 4)
                         }
 
                         Spacer(minLength: 6)
@@ -810,15 +805,16 @@ struct ShopStoreDetailSkeletonView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            // Category pills skeleton
+            // Borderless category strip skeleton
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ShopSkeletonCapsule(width: 62, height: 34)
-                    ShopSkeletonCapsule(width: 86, height: 34)
-                    ShopSkeletonCapsule(width: 108, height: 34)
-                    ShopSkeletonCapsule(width: 94, height: 34)
+                HStack(spacing: 14) {
+                    ShopSkeletonTextLine(width: 44, height: 16, cornerRadius: 5)
+                    ShopSkeletonTextLine(width: 70, height: 16, cornerRadius: 5)
+                    ShopSkeletonTextLine(width: 90, height: 16, cornerRadius: 5)
+                    ShopSkeletonTextLine(width: 78, height: 16, cornerRadius: 5)
                 }
                 .padding(.horizontal, ShopLayout.screenPadding)
+                .padding(.vertical, 6)
             }
             .disabled(true)
 
@@ -851,7 +847,7 @@ struct ShopWishlistSkeletonView: View {
                 HStack {
                     ShopSkeletonTextLine(width: 96, height: 19, cornerRadius: 6)
                     Spacer()
-                    ShopSkeletonCapsule(width: 72, height: 28)
+                    ShopSkeletonTextLine(width: 58, height: 14, cornerRadius: 5)
                 }
                 .padding(.horizontal, ShopLayout.screenPadding)
 
@@ -878,19 +874,24 @@ struct ShopWishlistSkeletonView: View {
             }
             .padding(.top, 2)
 
-            // 2. Section Title + Filter/Sort Pills
+            // 2. Section Title + Borderless Filter Tabs
             VStack(alignment: .leading, spacing: 11) {
-                ShopSkeletonTextLine(width: 145, height: 17, cornerRadius: 6)
-                    .padding(.horizontal, ShopLayout.screenPadding)
+                HStack {
+                    ShopSkeletonTextLine(width: 145, height: 17, cornerRadius: 6)
+                    Spacer()
+                    ShopSkeletonTextLine(width: 64, height: 14, cornerRadius: 5)
+                }
+                .padding(.horizontal, ShopLayout.screenPadding)
 
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ShopSkeletonCapsule(width: 88, height: 32)
-                        ShopSkeletonCapsule(width: 76, height: 32)
-                        ShopSkeletonCapsule(width: 108, height: 32)
-                        ShopSkeletonCapsule(width: 72, height: 32)
+                    HStack(spacing: 16) {
+                        ShopSkeletonTextLine(width: 44, height: 15, cornerRadius: 5)
+                        ShopSkeletonTextLine(width: 60, height: 15, cornerRadius: 5)
+                        ShopSkeletonTextLine(width: 78, height: 15, cornerRadius: 5)
+                        ShopSkeletonTextLine(width: 48, height: 15, cornerRadius: 5)
                     }
                     .padding(.horizontal, ShopLayout.screenPadding)
+                    .padding(.vertical, 4)
                 }
                 .disabled(true)
             }
@@ -908,7 +909,7 @@ struct ShopWishlistSkeletonView: View {
                         HStack(spacing: 6) {
                             ShopSkeletonTextLine(width: 62, height: 15, cornerRadius: 5)
                             Spacer()
-                            ShopSkeletonCapsule(width: 54, height: 20)
+                            ShopSkeletonTextLine(width: 48, height: 11, cornerRadius: 4)
                         }
                     }
                 }
@@ -937,15 +938,17 @@ struct ShopFollowingSkeletonView: View {
             }
             .padding(.top, 2)
 
-            // 2. Mode & Size Filter Chips Skeleton
+            // 2. Borderless Mode & Size Filter Tabs Skeleton
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ShopSkeletonBlock(cornerRadius: 17, width: 98, height: 33)
-                    ShopSkeletonBlock(cornerRadius: 17, width: 82, height: 33)
-                    ShopSkeletonBlock(cornerRadius: 17, width: 104, height: 33)
-                    ShopSkeletonBlock(cornerRadius: 17, width: 88, height: 33)
+                HStack(spacing: 16) {
+                    ShopSkeletonTextLine(width: 48, height: 16, cornerRadius: 5)
+                    ShopSkeletonTextLine(width: 60, height: 16, cornerRadius: 5)
+                    ShopSkeletonTextLine(width: 56, height: 16, cornerRadius: 5)
+                    ShopSkeletonTextLine(width: 54, height: 16, cornerRadius: 5)
+                    ShopSkeletonTextLine(width: 74, height: 16, cornerRadius: 5)
                 }
                 .padding(.horizontal, ShopLayout.screenPadding)
+                .padding(.vertical, 6)
             }
 
             // 3. Cross-Store Highlights Section Skeleton
@@ -977,8 +980,6 @@ struct ShopFollowingSkeletonView: View {
                         ShopSkeletonTextLine(width: 195, height: 12, cornerRadius: 4)
                     }
                     Spacer()
-                    ShopSkeletonCircle(size: 30)
-                    ShopSkeletonCircle(size: 30)
                 }
                 .padding(.horizontal, ShopLayout.screenPadding)
 

@@ -3,6 +3,7 @@ import {
   detectExplicitProductType,
   detectSingleProductType,
   detectSubBrand,
+  detectUseCase,
   escapeRegExp,
   extractAllBrands,
   extractBrand,
@@ -15,9 +16,11 @@ import {
   KNOWN_STORES,
   normalizeProductTypeGroup,
   normalizeQueryTypos,
+  normalizeSize,
   ProductType,
   sanitizeEntityTokens,
   SortByMode,
+  UseCase,
 } from "./catalog.ts";
 
 export const VALID_PRODUCT_TYPES = new Set<ProductType>([
@@ -81,6 +84,7 @@ export interface ParsedLocalConstraints {
   max_price: number | null;
   min_price: number | null;
   size: string | null;
+  sizes: string[];
   asksMySize: boolean;
   gender: string | null;
   color: ColorConstraint | null;
@@ -229,8 +233,10 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
     }
   }
 
-  // 4. Size (explicit prefix or decimal shoe size, including fractions like "42 2/3")
-  const explicitSizeMatch = low.match(/\b(?:tagli[ae]|numero|num\.?|n\.?|misur[ae]|size|tg\.?|eu)\s*(\d{2}(?:[.,]\d|\s+[12]\/[23])?|(?:xxs|xs|s|m|l|xl|xxl|2xl|3xl))\b/i);
+  // 4. Size (explicit prefix, wear-verb size like "porto il 43", multi-size range like "42,5/43", or decimal shoe size)
+  const explicitSizeSpanMatch = low.match(/\b(?:tagli[ae]|numero|num\.?|n\.?|misur[ae]|size|tg\.?|eu)\s*(\d{2}(?:[.,]\d|\s+[12]\/[23])?(?:\s*(?:\/|-|\bo\b|\be\b)\s*\d{2}(?:[.,]\d|\s+[12]\/[23])?)*|(?:xxs|xs|s|m|l|xl|xxl|2xl|3xl))\b/i);
+  const wearVerbSizeMatch = low.match(/\b(?:indosso|porto|calzo|vesto)\s+(?:il|la|un|una)?\s*(\d{2}(?:[.,]\d|\s+[12]\/[23])?(?:\s*(?:\/|-|\bo\b|\be\b)\s*\d{2}(?:[.,]\d|\s+[12]\/[23])?)*|(?:xxs|xs|s|m|l|xl|xxl|2xl|3xl))\b/i);
+  const slashShoeSizeMatch = low.match(/(?<![\d.,])\b(3[5-9]|4[0-9])(?:[.,](5))?\s*\/\s*(3[5-9]|4[0-9])(?:[.,](5))?\b(?![\d.,])/);
   const decimalShoeSizeMatch = low.match(/(?<![\d.,])\b(3[5-9]|4[0-9])[.,](5)\b(?![\d.,])/);
   const asksMySize = /\b(la\s+mia\s+taglia|nella\s+mia\s+taglia|mia\s+taglia)\b/i.test(low);
 
@@ -296,12 +302,29 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
   }
 
   let size: string | null = null;
-  if (!resetSize) {
-    if (explicitSizeMatch) {
-      size = explicitSizeMatch[1].replace(",", ".").replace(/\s+[12]\/[23]$/, ".5").toUpperCase();
-    } else if (decimalShoeSizeMatch) {
-      size = `${decimalShoeSizeMatch[1]}.${decimalShoeSizeMatch[2]}`;
+  const sizes: string[] = [];
+  const pushParsedSize = (rawTok: string) => {
+    const clean = normalizeSize(rawTok.replace(/\s+[12]\/[23]$/, ".5"));
+    if (!clean) return;
+    if (/^\d+(?:\.\d+)?$/.test(clean)) {
+      const n = Number(clean);
+      if (!Number.isFinite(n) || n < 28 || n > 52) return;
     }
+    if (!sizes.includes(clean)) sizes.push(clean);
+  };
+  if (!resetSize) {
+    const spanStr = explicitSizeSpanMatch?.[1] ?? wearVerbSizeMatch?.[1] ?? null;
+    if (spanStr) {
+      for (const part of spanStr.split(/\s*(?:\/|-|\bo\b|\be\b)\s*/i)) {
+        if (part.trim()) pushParsedSize(part);
+      }
+    } else if (slashShoeSizeMatch) {
+      pushParsedSize(`${slashShoeSizeMatch[1]}${slashShoeSizeMatch[2] ? `.${slashShoeSizeMatch[2]}` : ""}`);
+      pushParsedSize(`${slashShoeSizeMatch[3]}${slashShoeSizeMatch[4] ? `.${slashShoeSizeMatch[4]}` : ""}`);
+    } else if (decimalShoeSizeMatch) {
+      pushParsedSize(`${decimalShoeSizeMatch[1]}.${decimalShoeSizeMatch[2]}`);
+    }
+    size = sizes[0] ?? null;
   }
 
   return {
@@ -309,6 +332,7 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
     max_price: maxPrice != null && Number.isFinite(maxPrice) && maxPrice > 0 ? maxPrice : null,
     min_price: minPrice != null && Number.isFinite(minPrice) && minPrice > 0 ? minPrice : null,
     size,
+    sizes,
     asksMySize,
     gender,
     color: resetColor ? null : color,
@@ -349,6 +373,7 @@ export function isPureAdviceQuestion(
     parsed.max_price != null ||
     parsed.min_price != null ||
     parsed.size != null ||
+    parsed.sizes.length > 0 ||
     parsed.asksMySize ||
     parsed.gender != null ||
     parsed.color != null ||
@@ -374,9 +399,17 @@ export function isPureAdviceQuestion(
   return /^(?:come\s+(?:calza(?:no|re)?|vest(?:e|ono|ire)?)|quanto\s+(?:dura(?:no)?|pesa(?:no)?)|qual\s+[eè]\s+il\s+(?:drop|peso)|vanno\s+bene\s+per)\b/i.test(low);
 }
 
+export interface SavedSubQuery {
+  label: string;
+  terms: string[];
+  role: "primary" | "variant" | "complementary";
+}
+
 export interface ReplayedContext {
   subjectQuery: string | null;
   productType: ProductType | null;
+  useCase: UseCase | null;
+  semanticQuery: string | null;
   brand: string | null;
   excludedBrands: string[];
   subBrand: [string, string] | null;
@@ -384,6 +417,7 @@ export interface ReplayedContext {
   maxPrice: number | null;
   minPrice: number | null;
   size: string | null;
+  sizes: string[];
   gender: string | null;
   color: ColorConstraint | null;
   store: { id: string; label: string } | null;
@@ -395,12 +429,15 @@ export interface ReplayedContext {
   minDiscount: number | null;
   features: string[];
   lastKeywords: string[];
+  lastSubQueries: SavedSubQuery[];
 }
 
 export function emptyReplayedContext(): ReplayedContext {
   return {
     subjectQuery: null,
     productType: null,
+    useCase: null,
+    semanticQuery: null,
     brand: null,
     excludedBrands: [],
     subBrand: null,
@@ -408,6 +445,7 @@ export function emptyReplayedContext(): ReplayedContext {
     maxPrice: null,
     minPrice: null,
     size: null,
+    sizes: [],
     gender: null,
     color: null,
     store: null,
@@ -419,6 +457,7 @@ export function emptyReplayedContext(): ReplayedContext {
     minDiscount: null,
     features: [],
     lastKeywords: [],
+    lastSubQueries: [],
   };
 }
 
@@ -472,9 +511,13 @@ export function reconstructPriorContext(opts: {
       res.excludedBrands = [];
       res.subBrand = null;
       res.entityTokens = [];
+      res.useCase = null;
+      res.semanticQuery = null;
+      res.lastSubQueries = [];
       res.maxPrice = null;
       res.minPrice = null;
       res.size = null;
+      res.sizes = [];
       res.gender = null;
       res.color = null;
       res.store = null;
@@ -490,6 +533,9 @@ export function reconstructPriorContext(opts: {
 
     if (explicitPt) res.productType = explicitPt;
     else if (inferredPt && (sameGroupRefine || !res.productType)) res.productType = inferredPt;
+
+    const turnUseCase = detectUseCase(norm, res.productType);
+    if (turnUseCase) res.useCase = turnUseCase;
 
     const tBrand = extractBrand(norm, null);
     const tSub = detectSubBrand(norm);
@@ -561,9 +607,19 @@ export function reconstructPriorContext(opts: {
       if (parsed.max_price != null) res.maxPrice = parsed.max_price;
       if (parsed.min_price != null) res.minPrice = parsed.min_price;
     }
-    if (parsed.resetSize) res.size = null;
-    else if (parsed.size) res.size = parsed.size;
-    else if (parsed.asksMySize && opts.preferredSize) res.size = opts.preferredSize;
+    if (parsed.resetSize) {
+      res.size = null;
+      res.sizes = [];
+    } else if (parsed.sizes.length > 0) {
+      res.sizes = parsed.sizes;
+      res.size = parsed.sizes[0];
+    } else if (parsed.size) {
+      res.size = parsed.size;
+      res.sizes = [parsed.size];
+    } else if (parsed.asksMySize && opts.preferredSize) {
+      res.size = opts.preferredSize;
+      res.sizes = [opts.preferredSize];
+    }
 
     if (parsed.resetGender) res.gender = null;
     else if (parsed.gender && parsed.gender !== "Unisex") res.gender = parsed.gender;
@@ -631,6 +687,12 @@ export function reconstructPriorContext(opts: {
     if (!res.productType && typeof pc.product_type === "string" && VALID_PRODUCT_TYPES.has(pc.product_type as ProductType)) {
       res.productType = pc.product_type as ProductType;
     }
+    if (!res.useCase && typeof pc.use_case === "string" && pc.use_case.trim()) {
+      res.useCase = pc.use_case.trim() as UseCase;
+    }
+    if (!res.semanticQuery && typeof pc.semantic_query === "string" && pc.semantic_query.trim()) {
+      res.semanticQuery = pc.semantic_query.trim();
+    }
     if (typeof pc.brand === "string" && pc.brand.trim() && !res.brand) {
       // Only adopt DB brand if the last replayed turn did NOT explicitly reset the brand
       const lastTurnParsed = orderedTurns.length > 0 ? parseLocalConstraints(orderedTurns[orderedTurns.length - 1]) : null;
@@ -654,7 +716,14 @@ export function reconstructPriorContext(opts: {
     }
     if (res.maxPrice == null) res.maxPrice = coercePositiveNumber(pc.max_price);
     if (res.minPrice == null) res.minPrice = coercePositiveNumber(pc.min_price);
-    if (!res.size && typeof pc.size === "string" && pc.size.trim()) res.size = pc.size.trim();
+    if (Array.isArray(pc.sizes) && pc.sizes.length > 0 && res.sizes.length === 0) {
+      res.sizes = pc.sizes.map(String).filter(Boolean);
+      if (!res.size && res.sizes.length > 0) res.size = res.sizes[0];
+    }
+    if (!res.size && typeof pc.size === "string" && pc.size.trim()) {
+      res.size = pc.size.trim();
+      if (res.sizes.length === 0) res.sizes = [res.size];
+    }
     if (!res.gender && typeof pc.gender === "string" && ["Uomo", "Donna"].includes(pc.gender)) res.gender = pc.gender;
     if (!res.color && typeof pc.color === "string") res.color = getColorByKey(pc.color);
     if (!res.store && typeof pc.store === "string" && pc.store.trim()) {
@@ -684,6 +753,16 @@ export function reconstructPriorContext(opts: {
     if (Array.isArray(pc.last_keywords)) {
       res.lastKeywords = pc.last_keywords.map(String).filter(Boolean);
     }
+    if (Array.isArray(pc.last_sub_queries)) {
+      res.lastSubQueries = (pc.last_sub_queries as Array<Record<string, unknown>>)
+        .filter((sq) => sq && typeof sq === "object" && Array.isArray(sq.terms) && (sq.terms as unknown[]).length > 0)
+        .map((sq) => ({
+          label: String(sq.label ?? "").trim(),
+          terms: (sq.terms as unknown[]).map((t) => String(t ?? "").trim()).filter(Boolean),
+          role: (sq.role === "variant" || sq.role === "complementary" ? sq.role : "primary") as "primary" | "variant" | "complementary",
+        }))
+        .slice(0, 4);
+    }
   }
 
   return res;
@@ -708,6 +787,7 @@ export interface FollowUpTransitionResult {
   prevEntities: string[];
   effectiveSubBrand: [string, string] | null;
   detProductType: ProductType | null;
+  useCase: UseCase | null;
   effectiveSubjectQuery: string;
   allQueryBrands: string[];
   hasExplicitFilterMutation: boolean;
@@ -740,13 +820,36 @@ export function resolveFollowUpTransition(opts: {
     !currentExplicitPType && currentSinglePType && prevPTypeRaw &&
     normalizeProductTypeGroup(currentSinglePType) === normalizeProductTypeGroup(prevPTypeRaw),
   );
+  const hasExplicitFilterMutation = Boolean(
+    local.max_price != null || local.min_price != null || local.size || local.sizes.length > 0 || local.asksMySize ||
+    local.gender || local.color || local.store || local.free_shipping || local.on_sale ||
+    local.excluded_brands.length > 0 || local.excluded_stores.length > 0 || local.excluded_features.length > 0 ||
+    local.sort_by != null || isAnyFilterReset(local),
+  );
   const broadeningFollowUp = isFollowUp && (isBroadeningFollowUp(normalizedQ) || local.resetBrand);
   const isPureResetTurn = isFollowUp && isAnyFilterReset(local) && !currentExplicitPType && !currentBrand && !currentSubBrand;
 
   const prevBrand = (!categorySwitched && !local.resetBrand) ? prior.brand : null;
   const brandSwitched = Boolean(currentBrand && prevBrand && currentBrand.toLowerCase() !== prevBrand.toLowerCase());
 
-  const rawCurrentEntities = isPureResetTurn ? [] : extractSpecificEntityTokens(normalizedQ, currentBrand);
+  let rawCurrentEntities = isPureResetTurn ? [] : extractSpecificEntityTokens(normalizedQ, currentBrand);
+  // Anti-contamination guardrail: during a filter-mutation follow-up (e.g. "Indosso taglia 42,5", "Calzerei 43", "Spendo max 150€")
+  // with NO new brand and NO new product type, a single stray alphabetic verb/filler token MUST NOT wipe prior search context!
+  if (
+    isFollowUp &&
+    !categorySwitched &&
+    !brandSwitched &&
+    !broadeningFollowUp &&
+    hasExplicitFilterMutation &&
+    !currentBrand &&
+    !currentSubBrand &&
+    !currentExplicitPType &&
+    rawCurrentEntities.length === 1 &&
+    !/^\d+$/.test(rawCurrentEntities[0]) &&
+    Boolean(prior.subjectQuery || prior.productType || prior.brand)
+  ) {
+    rawCurrentEntities = [];
+  }
   // Digit-only model version follow-up (e.g. "Garmin Forerunner" -> "165" or "Garmin HRM" -> "200")
   const isDigitOnlyRefinement = isFollowUp &&
     !categorySwitched &&
@@ -776,6 +879,9 @@ export function resolveFollowUpTransition(opts: {
     (sameGroupPTypeRefinement ? currentSinglePType : null) ??
     (!categorySwitched ? prevPTypeRaw : null) ??
     currentSinglePType;
+
+  const currentUseCase = detectUseCase(normalizedQ, detProductType);
+  const useCase: UseCase | null = currentUseCase ?? (!categorySwitched ? prior.useCase : null);
 
   // Preserve clean subject query across pure filter/reset/brand-switch/activity/Q&A follow-ups!
   let effectiveSubjectQuery: string;
@@ -809,12 +915,6 @@ export function resolveFollowUpTransition(opts: {
   }
 
   const allQueryBrands = extractAllBrands(normalizedQ);
-  const hasExplicitFilterMutation = Boolean(
-    local.max_price != null || local.min_price != null || local.size || local.asksMySize ||
-    local.gender || local.color || local.store || local.free_shipping || local.on_sale ||
-    local.excluded_brands.length > 0 || local.excluded_stores.length > 0 || local.excluded_features.length > 0 ||
-    local.sort_by != null || isAnyFilterReset(local),
-  );
 
   return {
     normalizedQ,
@@ -835,6 +935,7 @@ export function resolveFollowUpTransition(opts: {
     prevEntities,
     effectiveSubBrand,
     detProductType,
+    useCase,
     effectiveSubjectQuery,
     allQueryBrands,
     hasExplicitFilterMutation,

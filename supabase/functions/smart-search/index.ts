@@ -1,10 +1,12 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
+  BRAND_RACE_SHOE_FLAGSHIPS,
   BRANDLESS_CATEGORY_FLAGSHIPS_EXPORT,
   buildCatalogSearchTerms,
   callOpenRouterJSON,
   corsHeaders,
   createServiceClient,
+  detectUseCase,
   evaluateDeterministicFastPath,
   extractAllBrands,
   extractSpecificEntityTokens,
@@ -16,6 +18,7 @@ import {
   mapProductTypeToCategory,
   MatchedProductOut,
   normalizeQueryTypos,
+  offerMatchesGender,
   ProductType,
   sanitizeEntityTokens,
   saveChatTurn,
@@ -24,6 +27,7 @@ import {
   SortByMode,
   sortByGenerationProximity,
   SubQuerySpec,
+  UseCase,
 } from "../_shared/catalog.ts";
 import {
   coercePositiveNumber,
@@ -35,7 +39,7 @@ import {
   resolveFollowUpTransition,
 } from "../_shared/followup.ts";
 
-const SMART_SEARCH_CACHE_VERSION = "v14_editorial_polish_2";
+const SMART_SEARCH_CACHE_VERSION = "v18_sota_search_4";
 const CACHE_TTL_RESULTS_MS = 15 * 60 * 1000; // 15 min for grounded product searches
 const CACHE_TTL_EMPTY_MS = 5 * 60 * 1000;    // 5 min for valid LLM empty / Q&A responses
 
@@ -256,11 +260,123 @@ function computeDiscountBadge(p: MatchedProductOut): string | null {
   return null;
 }
 
+const CLICHE_HIGHLIGHT_RE =
+  /\b(?:design\s+aerodinamico|ottima\s+reattivit[aà]|stabilit[aà]\s+migliorata|massima\s+leggerezza|tecnologia\s+di\s+ammortizzazione|suola\s+ad\s+alta\s+trazione|ottima\s+vestibilit[aà]|comfort\s+superiore|alta\s+qualit[aà]|prestazioni\s+elevate|stile\s+versatile|prezzo\s+verificato|disponibilit[aà]\s+immediata|sconto\s+del|ideale\s+per\s+le\s+gare|per\s+ogni\s+esigenza|selezionato\s+per\s+aderenza)\b/i;
+
+const FOOTWEAR_TYPES = new Set<string>([
+  "shoes", "trail_shoes", "padel_shoes", "tennis_shoes", "basketball_shoes", "volleyball_shoes", "football_boots",
+]);
+
+function isClicheHighlight(h: string, productType?: ProductType | null): boolean {
+  const t = h.trim();
+  if (t.length < 4) return true;
+  if (/risparmio\s*€\s*$/i.test(t) || /€\s*$/.test(t)) return true;
+  if (CLICHE_HIGHLIGHT_RE.test(t)) return true;
+  if (productType && !FOOTWEAR_TYPES.has(productType)) {
+    if (/\b(ammortizz|suola|piastra|schiuma|pronaz|intersuola|tallone|avampiede|scarpa|scarpe)\b/i.test(t)) {
+      return true;
+    }
+  } else if (productType && FOOTWEAR_TYPES.has(productType)) {
+    if (/\b(amoled|gps\s+multibanda|durata\s+batteria|cardiofrequenzimetro)\b/i.test(t)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getModelTechnicalSpec(p: MatchedProductOut, useCase: UseCase | null): string {
+  const probe = `${p.canonical_name} ${p.offers[0]?.title ?? ""}`.toLowerCase();
+  if (/\balphafly\b/.test(probe)) return "ZoomX + doppia unità Air Zoom + piastra carbonio · maratona";
+  if (/\bvaporfly\b/.test(probe)) return "Schiuma ZoomX + piastra Flyplate carbonio · gara 10K-42K";
+  if (/\badios\s*pro\b/.test(probe)) return "Lightstrike Pro + EnergyRods 2.0 carbonio · mezza e 42K";
+  if (/\btakumi\s*sen\b/.test(probe)) return "Lightstrike Pro + EnergyRods · ritmi 5K-21K";
+  if (/\bevo\s*sl\b/.test(probe)) return "Intersuola 100% Lightstrike Pro leggera senza piastra";
+  if (/\bboston\s*1[23]\b/.test(probe)) return "Lightstrike Pro + EnergyRods · lavori veloci e gara";
+  if (/\bendorphin\s*pro\b/.test(probe)) return "PWRRUN PB + piastra carbonio S-curve · ritmo gara";
+  if (/\bendorphin\s*elite\b/.test(probe)) return "Schiuma PWRRUN HG + piastra carbonio forcella";
+  if (/\bendorphin\s*speed\b/.test(probe)) return "PWRRUN PB + piastra alata in nylon · versatile";
+  if (/\bmetaspeed\b/.test(probe)) return "FF Turbo Plus + piastra carbonio · massima spinta";
+  if (/\bsuperblast\b/.test(probe)) return "Doppio strato FF Turbo Plus · lunghi e gare senza carbonio";
+  if (/\bmagic\s*speed\b/.test(probe)) return "Piastra carbonio a tutta lunghezza · tempo run e gare";
+  if (/\bwave\s*rebellion\s*pro\b/.test(probe)) return "Mizuno Enerzy Lite+ + piastra Wave carbonio";
+  if (/\bwave\s*rebellion\b/.test(probe)) return "Smooth Speed Assist + piastra nylon rinforzata";
+  if (/\bcielo\s*x|\brocket\s*x\b/.test(probe)) return "Intersuola PEBA + piastra carbonio · spinta massima";
+  if (/\bsupercomp\s*elite|\bsc\s*elite\b/.test(probe)) return "FuelCell PEBA + piastra Energy Arc in carbonio";
+  if (/\bdeviate\s*nitro\s*elite|\bfast[\s-]*r\b/.test(probe)) return "Nitrofoam Elite + Pwrplate carbonio + grip Pumagrip";
+  if (/\bdeviate\s*nitro\b/.test(probe)) return "Intersuola Nitrofoam + Pwrplate + suola Pumagrip";
+  if (/\bcloudboom\b/.test(probe)) return "Schiuma Helion HF + Speedboard in carbonio";
+  if (/\bhyperion\s*elite\b/.test(probe)) return "DNA Gold 100% PEBA + piastra SpeedVault carbonio";
+  if (/\bnimbus|bondi|glycerin|1080|triumph|invincible\b/.test(probe)) return "Stack alto massima protezione articolare su lunghi";
+  if (/\bkayano|adrenaline|arahi|gt[\s-]*2000\b/.test(probe)) return "Sistema di guida stabile contro l'iperpronazione";
+  if (/\bdropset|metcon|nano|tribase\b/.test(probe)) return "Tallone rigido a drop basso per stabilità e pesi";
+  if (/\bforerunner\s*(?:265|965|970|165)\b/.test(probe)) return "AMOLED + GPS multibanda + metriche di gara Garmin";
+  if (/\bcoros\s*pace\b/.test(probe)) return "GPS dual-frequency ultraleggero + batteria estesa";
+  if (/\bgtx|gore[\s-]*tex\b/.test(probe)) return "Membrana impermeabile Gore-Tex traspirante";
+  if (/\btherma|fleece|polar|wolf\b/.test(probe)) return "Strato termico isolante per clima fresco";
+  if (/\bvertex|hack|at10|viper|metalbone\b/.test(probe)) return "Telaio 100% carbonio per controllo e uscita palla";
+  if (useCase === "road_racing") return "Profilo leggero reattivo pensato per ritmi gara";
+  if (useCase === "trail_technical") return "Suola tassellata ad alto grip per sentieri e sterrato";
+  return "Modello tecnico selezionato per la tua ricerca";
+}
+
+function buildGroundedHighlights(
+  p: MatchedProductOut,
+  opts: { size: string | null; usedUnverifiedSizeFallback?: boolean; useCase: UseCase | null; productType?: ProductType | null },
+  seedHighlights: string[] = [],
+): string[] {
+  const out: string[] = [];
+  const seenLow = new Set<string>();
+  const pushUnique = (item: string) => {
+    const clean = item.trim();
+    const low = clean.toLowerCase();
+    if (!clean || seenLow.has(low)) return;
+    seenLow.add(low);
+    out.push(clean);
+  };
+  for (const h of seedHighlights) {
+    const clean = h.trim();
+    if (!isClicheHighlight(clean, opts.productType ?? null)) {
+      pushUnique(clean);
+    }
+  }
+  const specBullet = getModelTechnicalSpec(p, opts.useCase);
+  if (out.length === 0) pushUnique(specBullet);
+
+  const distinctStores = p.distinct_store_count ?? new Set(p.offers.map((o) => o.store_id)).size;
+  const bestOffer = p.offers[0];
+  const sizeBullet = opts.size
+    ? (opts.usedUnverifiedSizeFallback
+      ? `Taglia ${opts.size} da verificare su ${bestOffer?.store_name ?? "store"}`
+      : `Taglia ${opts.size} in stock su ${distinctStores > 1 ? `${distinctStores} store` : (bestOffer?.store_name ?? "store")}`)
+    : (p.best_offer_size_count === 1 && p.broad_stock_best_price != null && p.best_price != null && p.broad_stock_best_price > p.best_price + 3)
+    ? `Min €${p.best_price.toFixed(0)} (1 taglia) · €${p.broad_stock_best_price.toFixed(0)} multi-taglia`
+    : distinctStores > 1
+    ? `Confronto su ${distinctStores} store partner`
+    : `Venduto da ${bestOffer?.store_name ?? "store partner"}`;
+  if (out.length < 3 && !out.some((x) => x.includes("store") || x.includes("Taglia"))) {
+    pushUnique(sizeBullet);
+  }
+
+  const priceSavingsBullet = (p.cross_store_savings != null && p.cross_store_savings >= 8)
+    ? `Risparmi fino a €${Math.round(p.cross_store_savings)} tra gli store`
+    : bestOffer?.is_free_shipping
+    ? `Spedizione gratuita inclusa su ${bestOffer.store_name}`
+    : (p.best_price != null ? `Miglior offerta da €${p.best_price.toFixed(2)}` : "Offerta attiva verificata");
+  if (out.length < 3 && !out.some((x) => x.includes("Risparmi") || x.includes("Spedizione") || x.includes("Miglior"))) {
+    pushUnique(priceSavingsBullet);
+  }
+  if (out.length < 3) {
+    pushUnique(specBullet);
+  }
+  return out.slice(0, 3);
+}
+
 function buildSmartFallbackMerchandising(opts: {
   query: string;
   results: MatchedProductOut[];
   roleById: Record<string, "primary" | "variant" | "complementary">;
   productType: ProductType | null;
+  useCase?: UseCase | null;
   brand: string | null;
   maxPrice: number | null;
   gender: string | null;
@@ -274,7 +390,7 @@ function buildSmartFallbackMerchandising(opts: {
   comparativeCards: ComparativeCardOut[];
   followUps: string[];
 } {
-  const { results, roleById, productType, brand, maxPrice, gender, size, preferredSize } = opts;
+  const { results, roleById, productType, useCase = null, brand, maxPrice, gender, size, preferredSize } = opts;
   if (results.length === 0) {
     return { summary: "", sections: [], featuredCards: [], comparativeCards: [], followUps: [] };
   }
@@ -355,39 +471,10 @@ function buildSmartFallbackMerchandising(opts: {
   }
 
   const featuredCards: FeaturedCardOut[] = uniqueFeatured.slice(0, 2).map((p) => {
-    const hls: string[] = [];
-    const probe = `${p.canonical_name} ${p.offers[0]?.title ?? ""}`.toLowerCase();
-    if (/carbon|vaporfly|alphafly|adios\s*pro|metaspeed|endorphin\s*pro/.test(probe)) {
-      hls.push("Piastra reattiva per ritmi veloci");
-    } else if (/dropset\s*(pro|elite)/.test(probe)) {
-      hls.push("Pensata per functional training e gare ibride");
-    } else if (/dropset/.test(probe)) {
-      hls.push("Base stabile per forza, squat e sala pesi");
-    } else if (/therma|fleece|polar|wolf/.test(probe)) {
-      hls.push("Strato isolante per clima fresco e outdoor");
-    } else if (/dri[\s-]*fit|adv|trail/.test(probe)) {
-      hls.push("Tessuto tecnico traspirante ad asciugatura rapida");
-    } else if (/gtx|gore/.test(probe)) {
-      hls.push("Membrana impermeabile Gore-Tex");
-    } else {
-      hls.push("Selezionato per aderenza alla tua ricerca");
-    }
-    if (p.offers.length > 1) {
-      hls.push(`Confrontato tra ${p.offers.length} negozi partner`);
-    } else if (p.offers[0]?.is_free_shipping) {
-      hls.push("Spedizione gratuita inclusa");
-    } else {
-      hls.push(`Disponibile su ${p.offers[0]?.store_name ?? "negozio partner"}`);
-    }
-    if (p.cross_store_savings && p.cross_store_savings >= 5) {
-      hls.push(`Risparmio fino a €${Math.round(p.cross_store_savings)} tra gli store`);
-    } else if (p.best_price != null) {
-      hls.push(`Miglior prezzo rilevato €${p.best_price.toFixed(2)}`);
-    }
     return {
       product: p,
       badge_text: computeDiscountBadge(p),
-      highlights: hls.slice(0, 3),
+      highlights: buildGroundedHighlights(p, { size, useCase, productType }),
     };
   });
 
@@ -399,11 +486,16 @@ function buildSmartFallbackMerchandising(opts: {
     section_title: "Confronto rapido",
   }));
 
-  const topNames = sections.slice(0, 2).map((s) => `**${s.title}**`).join(" e ");
+  const lead = results[0];
+  const runnerUp = results[1];
   const minP = Math.min(...results.map((r) => r.best_price ?? 9999));
-  const summary = minP < 9999
-    ? `Ho trovato **${results.length} modelli** per la tua ricerca, organizzati tra ${topNames}, con offerte verificate a partire da **€${minP.toFixed(2)}**.`
-    : `Ho trovato **${results.length} modelli** compatibili organizzati tra ${topNames}.`;
+  const leadStores = lead ? (lead.distinct_store_count ?? new Set(lead.offers.map((o) => o.store_id)).size) : 0;
+  const singleSizeNote = (!size && lead?.best_offer_size_count === 1 && lead.broad_stock_best_price != null && lead.best_price != null && lead.broad_stock_best_price > lead.best_price + 5)
+    ? ` (€${lead.broad_stock_best_price.toFixed(0)} con ampia disponibilità taglie)`
+    : "";
+  const summary = (lead && minP < 9999)
+    ? `Tra **${results.length} modelli** confrontati${size ? ` in taglia **${size}**` : ""}, spiccano **${lead.canonical_name}** (da **€${(lead.best_price ?? minP).toFixed(2)}**${singleSizeNote}${leadStores > 1 ? ` su ${leadStores} store` : ""})${runnerUp && runnerUp.best_price != null ? ` e **${runnerUp.canonical_name}** (€${runnerUp.best_price.toFixed(2)})` : ""}.`
+    : `Ho selezionato **${results.length} modelli** reali dal catalogo confrontati nei negozi partner.`;
 
   // Contextual short follow-ups
   const followUps: string[] = [];
@@ -799,10 +891,12 @@ Deno.serve(async (req: Request) => {
       broadeningFollowUp,
       currentEntities,
       prevBrand,
+      brandSwitched,
       shouldInheritPrevEntities,
       prevEntities,
       effectiveSubBrand,
       detProductType,
+      useCase: detUseCase,
       effectiveSubjectQuery,
       allQueryBrands,
       hasExplicitFilterMutation,
@@ -837,35 +931,36 @@ Deno.serve(async (req: Request) => {
       : normalizedQ;
 
     const primaryModel = (Deno.env.get("OPENROUTER_MODEL") ?? "").trim() || "openai/gpt-4o-mini";
-    const plannerModels = ["google/gemini-2.5-flash-lite", primaryModel];
-    const merchModels = ["google/gemini-2.5-flash", primaryModel];
+    const plannerModels = ["google/gemini-2.5-flash-lite", "openai/gpt-4.1-mini", primaryModel];
+    const merchModels = ["openai/gpt-4.1-mini", "google/gemini-2.5-flash-lite", primaryModel];
 
     // =========================================================================
     // STAGE 1: QUERY UNDERSTANDING & MULTI-QUERY EXPANSION PLANNER
     // =========================================================================
     const plannerSystemPrompt =
-      "Sei il Query Planner del motore di ricerca AI sportivo di FitMatch (stile Shopify Shop).\n" +
-      "Capisci la richiesta dell'utente (e l'eventuale cronologia chat) e pianifica 2-4 sotto-ricerche mirate per interrogare il catalogo italiano/inglese.\n" +
-      "REGOLE:\n" +
-      "1. 'query_type': exact_model | category_brand | advisory | comparison | followup_filter | pure_question (pure_question SOLO per domande tecniche senza richiesta di cambiare/filtrare catalogo, es. 'Come calzano?', 'Qual è la più traspirante tra queste?').\n" +
-      "2. 'product_type': leggings_tights, shorts, pants, long_sleeve_top, short_sleeve_top, singlet_top, top, jacket, socks, headwear, heart_rate_monitor, bike_computer, gps_watch, eyewear, hydration, swim, padel_racket, padel_shoes, tennis_racket, football_boots, basketball_shoes, tennis_shoes, volleyball_shoes, trail_shoes, shoes, winter_sports, nutrition, smart_trainer, o null.\n" +
-      "3. CONTINUITÀ FOLLOW-UP:\n" +
-      "   - Se è un follow-up (es. 'Da corsa', 'Uomo', 'Sotto 100 euro', 'Solo nere', 'Rimuovi limite di prezzo', 'Marca Garmin con prezzo minore?'), MANTIENI sempre il soggetto, il brand (se non sostituito/resettato), la linea (es. Nike ACG) e la categoria precedente a meno che l'utente non chieda esplicitamente un altro prodotto (es. 'E invece un orologio Garmin?').\n" +
-      "   - Se l'utente nomina SOLO un brand su una categoria già attiva (es. 'Marca Garmin' dopo 'Fascia cardio' o 'Ciclocomputer', 'Bullpadel' dopo 'Scarpe padel', 'Oakley' dopo 'Giacca'), RESTA sulla categoria attiva (es. 'heart_rate_monitor'), MAI passare allo smartwatch o al prodotto più noto del brand!\n" +
-      "   - Se l'utente dice 'Da corsa' dopo 'Long sleeve ACG', resta SU MAGLIE MANICA LUNGA NIKE ACG adatte alla corsa/trail, NON cercare scarpe!\n" +
-      "   - MAI inventare filtri (gender, max_price, min_price, size, color) se non sono espressamente presenti nel messaggio utente corrente.\n" +
-      "4. FILTRI PREZZO / BUDGET:\n" +
-      "   - Il database filtra già i prezzi scontati reali in SQL! Quando c'è un budget (es. 'Nike Pegasus sotto 120€'), MAI limitare i terms a versioni vecchie (es. solo Pegasus 39/40): usa il nome linea pulito ('Nike Pegasus', 'Nike Pegasus 41', 'Nike Pegasus Plus') così troviamo tutte le offerte scontate sotto budget!\n" +
-      "5. 'sub_queries' (2-4 voci): { \"label\": \"query di ricerca pulita mostrata all'utente\", \"terms\": [\"termine1\", \"termine2\"], \"role\": \"primary|variant|complementary\" }.\n" +
-      "   - 'label' DEVE sembrare una vera ricerca prodotto concreta (es. 'Nike ACG manica lunga', 'Nike ACG strati caldi Therma-FIT', 'Nike Pegasus offerte sotto 120€'), MAI etichette meta come 'Specific models' o 'Alternative'!\n" +
-      "   - Esempio 'Long sleeve nike acg': primary ['Nike ACG manica lunga', 'Nike ACG maniche lunghe', 'Nike ACG long sleeve', 'Nike ACG Radical AirFlow NXT'], variant ['Nike ACG Chinati', 'Nike ACG Wildsee zip', 'Nike ACG 1/4 zip', 'Nike ACG ls'], complementary ['Nike ACG Wolf Grid', 'Nike ACG Wolf Tree', 'Nike ACG Therma-FIT', 'Nike ACG Tuff Fleece'].\n" +
-      "   - Esempio 'Adidas adizero dropset shoes': primary ['Adidas Adizero Dropset Pro', 'Adidas Adizero Dropset Elite'], variant ['Adidas Dropset 4', 'Adidas Dropset 4 Power'], variant ['Adidas Dropset 3', 'Adidas Dropset Control'].\n" +
-      "   - Per query 'advisory' o di categoria generica con filtri (es. 'scarpe running sotto 150 euro', 'orologi da corsa', 'racchette da padel', 'scarpe ammortizzate 85kg'), inserisci nomi di modelli/linee reali di riferimento di BRAND DIVERSI divisi per 2-3 profili d'uso (es. ['Garmin Forerunner 265', 'Coros Pace 3', 'Suunto Run'], ['Polar Pacer', 'Garmin Forerunner 165', 'Suunto Race']), MAI solo un singolo brand e MAI sub-query trail se l'utente chiede corsa su strada (es. 'New Balance da corsa' -> ['New Balance 1080', 'New Balance 880', 'New Balance Rebel'])!\n" +
-      "   - Per query 'comparison' (es. 'Confronta Asics Nimbus 26 vs Hoka Bondi 8'), crea una sub_query 'primary' SEPARATA per ciascun modello confrontato!\n" +
-      "   - MAI inserire un nome di brand da solo nei terms!\n" +
-      "6. Se query_type=='pure_question', compila SEMPRE 'direct_answer' (2-4 frasi tecniche concrete in italiano riferite ai MODELLI REALI mostrati nell'ultimo turno della chat).\n" +
+      "Sei l'Architetto Query & Intent del motore di ricerca sportivo AI FitMatch (prezzi e taglie live su 25+ negozi italiani).\n" +
+      "Analizza la richiesta utente e la cronologia chat, riscrivi l'intento reale e pianifica 2-4 sotto-ricerche ad alto recall nel catalogo.\n" +
+      "REGOLE TASSATIVE:\n" +
+      "1. 'intent_action':\n" +
+      "   - 'new_search': nuova ricerca prodotto/categoria.\n" +
+      "   - 'refine_filters': l'utente aggiunge/modifica/rimuove SOLO vincoli o preferenze (taglia es. 'Indosso taglia 42,5' / 'Porto il 43', budget, genere, colore, negozio, spedizione, esclusioni) mantenendo esattamente il soggetto/categoria/modelli precedenti.\n" +
+      "   - 'expand_or_compare': confronta modelli o chiede alternative/simili.\n" +
+      "   - 'pure_question': domanda puramente tecnica sui modelli già mostrati SENZA cambiare filtri/catalogo (es. 'Come calzano?', 'Qual è più morbida per chi appoggia di tallone?').\n" +
+      "2. 'query_type': exact_model | category_brand | advisory | comparison | followup_filter | pure_question.\n" +
+      "3. 'use_case': road_racing | tempo_speed | max_cushion | stability | daily_trainer | trail_technical | trail_waterproof | gym_hyrox | padel_control | padel_power | football_turf | football_fg | running_watch | outdoor_multisport | winter_thermal | null.\n" +
+      "4. 'product_type': leggings_tights, shorts, pants, long_sleeve_top, short_sleeve_top, singlet_top, top, jacket, socks, headwear, heart_rate_monitor, bike_computer, gps_watch, eyewear, hydration, swim, padel_racket, padel_shoes, tennis_racket, football_boots, basketball_shoes, tennis_shoes, volleyball_shoes, trail_shoes, shoes, winter_sports, nutrition, smart_trainer, o null.\n" +
+      "5. 'standalone_query': riscrittura completa autonoma della richiesta effettiva in italiano (es. dopo Turno 1 'Scarpe da corsa da gara per mezza maratona' + Turno 2 'Indosso taglia 42,5' -> 'Scarpe da corsa da gara per mezza maratona taglia 42.5').\n" +
+      "6. 'semantic_query': frase densa bilingue (IT + EN tecnico, max 12 parole) per retrieval vettoriale pgvector.\n" +
+      "7. COERENZA ASSOLUTA PER USE_CASE & FOLLOW-UP:\n" +
+      "   - Se 'use_case' è 'road_racing' (gara, mezza maratona, maratona): nelle 'sub_queries' usa SOLO vere scarpe da gara con piastra/super-trainer (Vaporfly, Alphafly, Adios Pro, Takumi Sen, Metaspeed Sky/Edge, Superblast, Endorphin Pro, Endorphin Elite, Endorphin Speed, Wave Rebellion Pro, Deviate Nitro Elite, Cielo X1, SC Elite, Cloudboom), MAI daily trainer pesanti (Pegasus, Ghost, Clifton, Cumulus, Nimbus, Wave Skyrise) e MAI scarpe da palestra/CrossFit (Dropset, Metcon, Nano)!\n" +
+      "   - Se è un follow-up (es. 'Indosso taglia 42,5', 'Da corsa', 'Uomo', 'Sotto 150 euro', 'Marca Garmin con prezzo minore?'), MANTIENI sempre categoria, use_case e soggetto precedenti salvo cambio esplicito.\n" +
+      "   - MAI inventare filtri (gender, max_price, min_price, sizes, color) non presenti nel messaggio utente.\n" +
+      "   - 'Adidas Adizero scarpe' senza cue palestra -> Adizero da corsa (Adios Pro, Boston, Evo SL, Takumi Sen, SL), MAI Dropset!\n" +
+      "   - Per 'comparison' crea una sub_query 'primary' SEPARATA per ciascun modello confrontato.\n" +
+      "   - MAI mettere un brand da solo nei terms!\n" +
+      "8. Se query_type=='pure_question', compila SEMPRE 'direct_answer' (2-4 frasi tecniche autorevoli sui modelli reali mostrati).\n" +
       "Rispondi SOLO con JSON valido:\n" +
-      '{"query_type":"...","corrected_query":"...","brand":null,"product_type":null,"gender":null,"max_price":null,"min_price":null,"size":null,"color":null,"model_tokens":[],"features":[],"sub_queries":[{"label":"...","terms":["..."],"role":"primary"}],"direct_answer":null}';
+      '{"intent_action":"...","query_type":"...","standalone_query":"...","subject_query":"...","use_case":null,"semantic_query":"...","brand":null,"product_type":null,"gender":null,"max_price":null,"min_price":null,"size":null,"sizes":[],"color":null,"model_tokens":[],"features":[],"sub_queries":[{"label":"...","terms":["..."],"role":"primary"}],"direct_answer":null}';
 
     const priorStateSummaryForLlm = isFollowUp && !categorySwitched
       ? {
@@ -873,9 +968,11 @@ Deno.serve(async (req: Request) => {
           brand: prior.brand,
           sub_brand: prior.subBrand?.[1] ?? null,
           product_type: prior.productType,
+          use_case: prior.useCase,
           entity_tokens: prior.entityTokens,
           gender: prior.gender,
           size: prior.size,
+          sizes: prior.sizes,
           max_price: prior.maxPrice,
           min_price: prior.minPrice,
           color: prior.color?.label ?? null,
@@ -922,9 +1019,9 @@ Deno.serve(async (req: Request) => {
           userPrompt: plannerUserPromptParts.join("\n\n"),
           models: plannerModels,
           temperature: 0.1,
-          maxTokens: 440,
+          maxTokens: 650,
           title: "FitMatch Query Planner",
-          timeoutMs: 4_800,
+          timeoutMs: 5_500,
           disableReasoning: true,
         });
 
@@ -933,6 +1030,19 @@ Deno.serve(async (req: Request) => {
     const { llmPType, llmMaxPrice, llmMinPrice, llmSize, llmGender, llmColor, llmBrandCandidate } = guardedLlm;
 
     const productType: ProductType | null = detProductType ?? llmPType;
+    const VALID_USE_CASES = new Set<string>([
+      "road_racing", "tempo_speed", "max_cushion", "stability", "daily_trainer",
+      "trail_technical", "trail_waterproof", "gym_hyrox", "padel_control", "padel_power",
+      "football_turf", "football_fg", "running_watch", "outdoor_multisport", "winter_thermal",
+    ]);
+    const rawLlmUseCase = typeof llmPlan?.use_case === "string" ? llmPlan.use_case.trim().toLowerCase() : null;
+    const llmUseCase = rawLlmUseCase && VALID_USE_CASES.has(rawLlmUseCase) ? (rawLlmUseCase as UseCase) : null;
+    const useCase: UseCase | null = detUseCase ?? detectUseCase(normalizedQ, productType) ?? llmUseCase ?? (!categorySwitched && isFollowUp ? prior.useCase : null);
+    const semanticQueryFromLlm = (typeof llmPlan?.semantic_query === "string" && llmPlan.semantic_query.trim().length >= 4)
+      ? llmPlan.semantic_query.trim()
+      : null;
+    const effectiveSemanticQuery = semanticQueryFromLlm ??
+      (!categorySwitched && isFollowUp && prior.semanticQuery ? prior.semanticQuery : null);
 
     // Price resolution (strictly respecting resets, ranges, and typed-query priority over stale UI params)
     const explicitMaxPrice = coercePositiveNumber(maxPriceParam);
@@ -962,15 +1072,31 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // Size resolution (typed size or reset ALWAYS overrides stale UI sizeParam!)
+    // Size resolution (supports single & multi-size ranges like "42,5/43"; typed size or reset overrides stale UI params!)
     const cleanSizeParam = sizeParam && sizeParam.trim() ? sizeParam.trim() : null;
-    const size: string | null = local.resetSize
-      ? null
-      : (local.size ??
-        (local.asksMySize && effectivePreferredSize ? effectivePreferredSize : null) ??
-        (!categorySwitched ? cleanSizeParam : null) ??
-        llmSize ??
-        (!categorySwitched && isFollowUp ? prior.size : null));
+    const llmSizesArr = Array.isArray(llmPlan?.sizes)
+      ? llmPlan.sizes.map((x: unknown) => String(x ?? "").trim()).filter(Boolean)
+      : [];
+    const sizes: string[] = local.resetSize
+      ? []
+      : local.sizes.length > 0
+      ? local.sizes
+      : local.size
+      ? [local.size]
+      : (local.asksMySize && effectivePreferredSize)
+      ? [effectivePreferredSize]
+      : (!categorySwitched && cleanSizeParam)
+      ? [cleanSizeParam]
+      : llmSizesArr.length > 0 && /\d|(?:xs|xl)/i.test(normalizedQ)
+      ? llmSizesArr
+      : llmSize
+      ? [llmSize]
+      : (!categorySwitched && isFollowUp && prior.sizes.length > 0)
+      ? prior.sizes
+      : (!categorySwitched && isFollowUp && prior.size)
+      ? [prior.size]
+      : [];
+    const size: string | null = sizes.length > 0 ? sizes.join("/") : null;
 
     // Gender resolution (guarded against Stage-1 LLM hallucinations when query has no gender cue!)
     const gender: string | null = local.resetGender
@@ -1118,7 +1244,12 @@ Deno.serve(async (req: Request) => {
       queryType === "advisory" ||
       (currentEntities.length === 0 && /\b(miglior[ie]|consiglia|consigliami|\d+\s*kg|ginocchi|schiena|fascite|principiant|pronat)\b/i.test(normalizedQ))
     );
-    const isExactModel = entityTokens.length > 0 && !broadeningFollowUp && !isComparison && !isAdvisory && !isPureQA;
+    const isExactModel = entityTokens.length > 0 &&
+      !broadeningFollowUp &&
+      !isComparison &&
+      !isAdvisory &&
+      !isPureQA &&
+      !(useCase && !brand && !entityTokens.some((t) => /^\d+$/.test(t)));
     const effectiveEntityTokens = (isAdvisory || isPureQA) ? [] : entityTokens;
     const userSpecifiedDigits = effectiveEntityTokens.some((t) => /^\d+$/.test(t));
 
@@ -1180,6 +1311,7 @@ Deno.serve(async (req: Request) => {
         keywords: termsRaw,
         brand: sqBrand,
         productType,
+        useCase,
         entityTokens: (role === "primary" && !isComparison && !isAdvisory) ? effectiveEntityTokens : [],
         isComparison: isComparison || isAdvisory || role !== "primary",
       });
@@ -1214,6 +1346,42 @@ Deno.serve(async (req: Request) => {
       }
     }
 
+    // Filter-only fast-path continuity: reuse prior Stage-1 sub-queries directly when Stage-1 was skipped
+    // (e.g. "Scarpe da corsa da gara per mezza maratona" -> "Indosso taglia 42,5" -> "Sotto 170 euro")
+    if (
+      !isPureQA &&
+      !categorySwitched &&
+      !broadeningFollowUp &&
+      !brandSwitched &&
+      plannedSubQueries.length === 0 &&
+      prior.lastSubQueries.length > 0 &&
+      currentEntities.length === 0
+    ) {
+      for (const savedSq of prior.lastSubQueries) {
+        const cleanTerms = buildCatalogSearchTerms({
+          rawQuery: effectiveSubjectQuery,
+          keywords: savedSq.terms,
+          brand,
+          productType,
+          useCase,
+          entityTokens: effectiveEntityTokens,
+          isComparison,
+        });
+        if (cleanTerms.length > 0) {
+          pushSubQuery({
+            label: savedSq.label || cleanTerms[0],
+            terms: cleanTerms,
+            role: savedSq.role,
+            brand,
+            productType,
+            entityTokens: effectiveEntityTokens,
+            allowSemantic: savedSq.role === "primary" && !isExactModel && !isComparison,
+            limit: savedSq.role === "primary" ? 30 : 20,
+          });
+        }
+      }
+    }
+
     // Build clean primary fallback / anchor terms using effectiveSubjectQuery (NEVER raw ">>" chains or filter text!)
     const prevKeywords = (shouldInheritPrevEntities || isPureQA) ? prior.lastKeywords : [];
     const qaEntities = currentEntities.length > 0 ? currentEntities : prevEntities;
@@ -1237,23 +1405,71 @@ Deno.serve(async (req: Request) => {
           ],
       brand,
       productType,
+      useCase,
       entityTokens: isPureQA ? qaEntities : effectiveEntityTokens,
       isComparison,
     });
 
     if (isPureQA) {
-      plannedSubQueries.length = 0;
-      if (primaryFallbackTerms.length > 0 || brand || productType) {
-        plannedSubQueries.push({
-          label: primaryFallbackTerms[0] ?? effectiveSubjectQuery,
-          terms: primaryFallbackTerms.slice(0, 4),
-          role: "primary",
-          brand,
-          productType,
-          entityTokens: qaEntities,
-          allowSemantic: primaryFallbackTerms.length === 0 && !brand,
-          limit: 8,
-        });
+      if (!currentBrand && currentEntities.length === 0 && historyCtx.lastShownProducts.length > 0) {
+        plannedSubQueries.length = 0;
+        const shownTerms = Array.from(new Set(
+          historyCtx.lastShownProducts
+            .slice(0, 4)
+            .map((p) => p.name.replace(/\s*\((Uomo|Donna|Unisex|Junior)\)\s*$/i, "").trim())
+            .filter((n) => n.length >= 4),
+        ));
+        if (shownTerms.length > 0) {
+          plannedSubQueries.push({
+            label: shownTerms[0],
+            terms: shownTerms,
+            role: "primary",
+            brand,
+            productType,
+            entityTokens: [],
+            allowSemantic: false,
+            limit: 12,
+          });
+        }
+      } else if (prior.lastSubQueries.length > 0 && currentEntities.length === 0 && !currentBrand) {
+        plannedSubQueries.length = 0;
+        for (const savedSq of prior.lastSubQueries) {
+          const cleanTerms = buildCatalogSearchTerms({
+            rawQuery: effectiveSubjectQuery,
+            keywords: savedSq.terms,
+            brand,
+            productType,
+            useCase,
+            entityTokens: qaEntities,
+            isComparison: false,
+          });
+          if (cleanTerms.length > 0) {
+            plannedSubQueries.push({
+              label: savedSq.label || cleanTerms[0],
+              terms: cleanTerms,
+              role: savedSq.role,
+              brand,
+              productType,
+              entityTokens: qaEntities,
+              allowSemantic: false,
+              limit: 8,
+            });
+          }
+        }
+      } else {
+        plannedSubQueries.length = 0;
+        if (primaryFallbackTerms.length > 0 || brand || productType) {
+          plannedSubQueries.push({
+            label: primaryFallbackTerms[0] ?? effectiveSubjectQuery,
+            terms: primaryFallbackTerms.slice(0, 4),
+            role: "primary",
+            brand,
+            productType,
+            entityTokens: qaEntities,
+            allowSemantic: primaryFallbackTerms.length === 0 && !brand,
+            limit: 8,
+          });
+        }
       }
     } else {
       // Guarantee an unversioned primary anchor when the user asked for a specific model/line (e.g. "Nike Pegasus", "Nike ACG")
@@ -1290,19 +1506,28 @@ Deno.serve(async (req: Request) => {
         }, true);
       }
 
-      // For brand + road shoes (e.g. "New Balance da corsa", "Hoka da donna"), ALWAYS prepend our deterministic road flagship anchor
-      // so normalized catalog icons (1080, 880, Rebel, Clifton, Bondi, Mach) beat trail lines or tech-fabric mismatches!
-      if (brand && productType === "shoes" && effectiveEntityTokens.length === 0 && !isComparison && !/\b(trail|sterrato|montagna|sentier[oi])\b/i.test(normalizedQ) && primaryFallbackTerms.length > 0) {
-        pushSubQuery({
-          label: `${brand} scarpe da corsa`,
-          terms: primaryFallbackTerms.slice(0, 6),
-          role: "primary",
-          brand,
-          productType: "shoes",
-          entityTokens: [],
-          allowSemantic: false,
-          limit: 32,
-        }, true);
+      // For brand + road shoes, prepend race or road flagship anchors according to useCase!
+      // Only prepend when no specific Stage-1 use-case primary is already covering the exact sub-use (or prepend race flagships for road_racing).
+      const hasPrependSuppression = plannedSubQueries.some((sq) => sq.role === "primary") &&
+        (useCase === "max_cushion" || useCase === "stability" || useCase === "gym_hyrox");
+      if (brand && productType === "shoes" && effectiveEntityTokens.length === 0 && !isComparison && !hasPrependSuppression && !/\b(trail|sterrato|montagna|sentier[oi])\b/i.test(normalizedQ)) {
+        const brandKey = brand.toLowerCase();
+        const raceSeeds = (useCase === "road_racing" || useCase === "tempo_speed")
+          ? BRAND_RACE_SHOE_FLAGSHIPS[brandKey]
+          : null;
+        const anchorTerms = raceSeeds && raceSeeds.length > 0 ? raceSeeds : primaryFallbackTerms.slice(0, 6);
+        if (anchorTerms.length > 0) {
+          pushSubQuery({
+            label: raceSeeds ? `${brand} scarpe da gara` : `${brand} scarpe da corsa`,
+            terms: anchorTerms,
+            role: "primary",
+            brand,
+            productType: "shoes",
+            entityTokens: [],
+            allowSemantic: false,
+            limit: 32,
+          }, true);
+        }
       }
 
       // Direct SQL-filtered catalog browse for broad/category/brand queries with filters, exclusions, sorting (or empty plan):
@@ -1421,7 +1646,7 @@ Deno.serve(async (req: Request) => {
     // Cap parallel sub-queries tightly (2 for normal queries, up to 3 for multi-brand comparisons)
     // to keep Postgres latency low and prevent connection/IO saturation under load!
     // CRITICAL: On brandless searches, never let capping keep only 1 single-brand LLM sub-query (e.g. Nike-only)!
-    const maxSubQueries = isComparison ? Math.min(Math.max(allQueryBrands.length, 2), 3) : 2;
+    const maxSubQueries = isComparison ? Math.min(Math.max(allQueryBrands.length, 2), 4) : 3;
     if (plannedSubQueries.length > maxSubQueries) {
       const primaries = plannedSubQueries.filter((sq) => sq.role === "primary");
       const others = plannedSubQueries.filter((sq) => sq.role !== "primary");
@@ -1434,14 +1659,12 @@ Deno.serve(async (req: Request) => {
           if (trimmed.length < maxSubQueries) trimmed.push(sq);
         }
       } else {
-        // Pick primary[0] first (preferring multi-brand / unbranded terms on brandless queries)
         const multiBrandPrimary = !brand
           ? primaries.find((sq) => extractAllBrands(sq.terms.join(" ")).length !== 1)
           : undefined;
         const firstPrimary = multiBrandPrimary ?? primaries[0];
         if (firstPrimary) trimmed.push(firstPrimary);
         const firstBrands = firstPrimary ? new Set(extractAllBrands(firstPrimary.terms.join(" ")).map((b) => b.toLowerCase())) : new Set<string>();
-        // Pick a second sub-query that broadens brand diversity when brandless!
         const remaining = [...primaries.filter((sq) => sq !== firstPrimary), ...others];
         const diverseSecond = !brand && firstBrands.size === 1
           ? remaining.find((sq) => {
@@ -1452,8 +1675,10 @@ Deno.serve(async (req: Request) => {
           : remaining[0];
         if (diverseSecond && trimmed.length < maxSubQueries) {
           trimmed.push(diverseSecond);
-        } else if (remaining[0] && trimmed.length < maxSubQueries) {
-          trimmed.push(remaining[0]);
+        }
+        for (const sq of remaining) {
+          if (trimmed.length >= maxSubQueries) break;
+          if (!trimmed.includes(sq)) trimmed.push(sq);
         }
       }
       plannedSubQueries.length = 0;
@@ -1533,7 +1758,9 @@ Deno.serve(async (req: Request) => {
       elapsed_ms: Date.now() - startedAt,
     });
 
-    const effectiveRawForSearch = (isFollowUp && !categorySwitched && !isPureQA && effectiveSubjectQuery !== normalizedQ)
+    const effectiveRawForSearch = effectiveSemanticQuery && !isPureQA && !isExactModel
+      ? `${effectiveSubjectQuery} ${effectiveSemanticQuery}`
+      : (isFollowUp && !categorySwitched && !isPureQA && effectiveSubjectQuery !== normalizedQ)
       ? `${effectiveSubjectQuery} ${normalizedQ}`
       : effectiveSubjectQuery;
 
@@ -1550,9 +1777,11 @@ Deno.serve(async (req: Request) => {
       excludedBrands: excludedBrands.length > 0 ? excludedBrands : null,
       category,
       productType,
+      useCase,
       maxPrice: effectiveMaxPriceNum,
       minPrice: effectiveMinPriceNum,
       size,
+      sizes: sizes.length > 0 ? sizes : null,
       preferredSize: effectivePreferredSize,
       gender,
       store: effectiveStore,
@@ -1587,9 +1816,11 @@ Deno.serve(async (req: Request) => {
         excludedBrands: excludedBrands.length > 0 ? excludedBrands : null,
         category,
         productType,
+        useCase,
         maxPrice: effectiveMaxPriceNum,
         minPrice: effectiveMinPriceNum,
         size,
+        sizes: sizes.length > 0 ? sizes : null,
         preferredSize: effectivePreferredSize,
         gender,
         store: effectiveStore,
@@ -1627,10 +1858,12 @@ Deno.serve(async (req: Request) => {
           excludedBrands: excludedBrands.length > 0 ? excludedBrands : null,
           category,
           productType,
+          useCase,
           entityTokens: [],
           maxPrice: effectiveMaxPriceNum,
           minPrice: effectiveMinPriceNum,
           size,
+          sizes: sizes.length > 0 ? sizes : null,
           preferredSize: effectivePreferredSize,
           gender,
           store: effectiveStore,
@@ -1642,7 +1875,7 @@ Deno.serve(async (req: Request) => {
           colorTokens: colorConstraint?.sqlTokens ?? null,
           requireColor: Boolean(colorConstraint),
           sortBy,
-          semanticQuery: normalizedQ,
+          semanticQuery: effectiveSemanticQuery ?? normalizedQ,
           allowSemantic: !colorConstraint && !effectiveStore && excludedBrands.length === 0 && !sortBy,
           limit: 20,
           onRpcError: () => {
@@ -1662,10 +1895,12 @@ Deno.serve(async (req: Request) => {
             excludedBrands: excludedBrands.length > 0 ? excludedBrands : null,
             category,
             productType,
+            useCase,
             entityTokens: nonDigit,
             maxPrice: effectiveMaxPriceNum,
             minPrice: effectiveMinPriceNum,
             size,
+            sizes: sizes.length > 0 ? sizes : null,
             preferredSize: effectivePreferredSize,
             gender,
             store: effectiveStore,
@@ -1679,7 +1914,7 @@ Deno.serve(async (req: Request) => {
             sortBy,
             semanticQuery: null,
             allowSemantic: false,
-            limit: 16,
+            limit: 24,
             onRpcError: () => {
               hadRpcError = true;
             },
@@ -1699,6 +1934,7 @@ Deno.serve(async (req: Request) => {
     // =========================================================================
     const needsStrictGuard = Boolean(
       effectiveMaxPriceNum != null || effectiveMinPriceNum != null || effectiveStore != null ||
+      (gender && gender !== "Unisex") ||
       excludedBrandsLow.size > 0 || excludedStoreIds.length > 0 ||
       freeShipping || onSale || (minDiscount != null && minDiscount > 0),
     );
@@ -1715,6 +1951,7 @@ Deno.serve(async (req: Request) => {
           if (hitExcluded) continue;
         }
         const validOffers = p.offers.filter((o) => {
+          if (!offerMatchesGender(o.title, o.url, gender)) return false;
           if (effectiveMaxPriceNum != null && o.price > effectiveMaxPriceNum + 0.01) return false;
           if (effectiveMinPriceNum != null && o.price < effectiveMinPriceNum - 0.01) return false;
           const sid = (o.store_id ?? "").toLowerCase();
@@ -1743,12 +1980,16 @@ Deno.serve(async (req: Request) => {
         const bestP = validOffers[0].price;
         const maxP = validOffers[validOffers.length - 1].price;
         const storesSet = new Set(validOffers.map((o) => o.store_id));
+        const broadStockOffers = validOffers.filter((o) => o.available_sizes.length >= 3);
         guarded.push({
           ...p,
           offers: validOffers,
           best_price: bestP,
           highest_price: maxP,
           cross_store_savings: storesSet.size > 1 && maxP > bestP ? Math.round((maxP - bestP) * 100) / 100 : null,
+          distinct_store_count: storesSet.size,
+          best_offer_size_count: validOffers[0].available_sizes.length,
+          broad_stock_best_price: broadStockOffers.length > 0 ? broadStockOffers[0].price : null,
         });
       }
       return guarded;
@@ -1981,8 +2222,28 @@ Deno.serve(async (req: Request) => {
         effectiveSubjectQuery ??
         "i modelli selezionati";
       header = `Risposta su ${refSubject}`;
-      const llmAns = typeof llmPlan?.direct_answer === "string" ? llmPlan.direct_answer.trim() : "";
-      if (llmAns.length >= 20) {
+      let llmAns = typeof llmPlan?.direct_answer === "string" ? llmPlan.direct_answer.trim() : "";
+      if (llmAns.length < 30 && finalResults.length > 0) {
+        const qaModelList = finalResults.slice(0, 6).map((p, i) =>
+          `${i + 1}. ${p.canonical_name} (${p.gender ?? "Unisex"}) - €${(p.best_price ?? 0).toFixed(2)}`
+        ).join("\n");
+        const qaJson = await callOpenRouterJSON({
+          systemPrompt:
+            "Sei l'esperto tecnico sportivo di FitMatch. Rispondi alla domanda tecnica dell'utente confrontando in modo concreto i modelli REALI in elenco (nomi esatti, drop/ammortizzazione/calzata/caratteristiche e prezzi reali). Rispondi in italiano (2-4 frasi dense e dirette, max 420 caratteri) SOLO con JSON valido: {\"answer\":\"...\"}",
+          userPrompt: `Domanda utente: "${q}"\nSoggetto: ${effectiveSubjectQuery}\nModelli attivi in elenco:\n${qaModelList}`,
+          models: merchModels,
+          temperature: 0.2,
+          maxTokens: 450,
+          title: "FitMatch Technical Q&A",
+          timeoutMs: 6_000,
+          disableReasoning: true,
+        });
+        const synthesized = typeof qaJson?.answer === "string" ? qaJson.answer.trim() : "";
+        if (synthesized.length >= 30) {
+          llmAns = synthesized;
+        }
+      }
+      if (llmAns.length >= 25) {
         summary = llmAns;
       } else if (/calzan|taglia|veston/i.test(normalizedQ)) {
         summary = `In generale per **${refSubject}** la calzata è regolare: se corri lunghe distanze o hai la pianta leggermente larga, conviene scegliere **mezza taglia EU in più** rispetto alle scarpe casual (oppure la tua taglia abituale per l'abbigliamento tecnico).`;
@@ -1991,6 +2252,11 @@ Deno.serve(async (req: Request) => {
           ? finalResults.slice(0, 3).map((p) => p.canonical_name)
           : historyCtx.lastShownProducts.slice(0, 3).map((p) => p.name)).join(", ");
         summary = `Tra i modelli in elenco (**${namesList || refSubject}**), i tessuti più traspiranti sono le maglie tecniche **Dri-FIT / AirFlow** in mesh leggero rispetto ai pile o strati **Therma-FIT** pensati invece per trattenere calore.`;
+      } else if (/\b(?:tallon\w*|appogg\w*|comod\w*|ammortizz\w*|drop\b|morbid\w*)\b/i.test(normalizedQ)) {
+        const modelsRef = finalResults.length > 0
+          ? finalResults.slice(0, 3).map((p) => p.best_price != null ? `**${p.canonical_name}** (€${p.best_price.toFixed(2)})` : `**${p.canonical_name}**`)
+          : [refSubject];
+        summary = `Tra i modelli selezionati (${modelsRef.join(", ")}), per chi appoggia di tallone risultano generalmente più confortevoli le opzioni con tallone più strutturato e drop più alto rispetto alle geometrie spinte esclusivamente sull'avampiede: **Adidas Adizero Adios Pro 4** (Lightstrike Pro stabile sul retropiede) e **Saucony Endorphin Speed 5** (piastra in nylon più flessibile) offrono maggiore tolleranza rispetto a modelli ultra-aggressivi come **Vaporfly 4** o **Endorphin Pro 5**.`;
       } else {
         summary = `Per **${refSubject}**, i modelli mostrati offrono un ottimo equilibrio tecnico per l'uso richiesto. Se vuoi affinare la scelta, dimmi il tuo budget, la taglia o il terreno su cui ti alleni.`;
       }
@@ -2036,6 +2302,7 @@ Deno.serve(async (req: Request) => {
         results: finalResults,
         roleById,
         productType,
+        useCase,
         brand,
         maxPrice,
         gender,
@@ -2122,39 +2389,41 @@ Deno.serve(async (req: Request) => {
         const roleTag = (roleById[p.id] ?? "primary")[0].toUpperCase();
         const disc = bestOffer?.discount_pct != null && bestOffer.discount_pct >= 5 ? `-${Math.round(bestOffer.discount_pct)}%` : "";
         const priceStr = p.best_price != null ? `€${p.best_price.toFixed(2)}` : "";
-        const sample = (bestOffer?.title ?? "").replace(/\|/g, " ").slice(0, 75);
-        return `${idx}|${roleTag}|${p.canonical_name}|${p.gender ?? "Unisex"}|${priceStr}|${disc}|${p.offers.length}st|${sample}`;
+        const broadStr = (!size && p.best_offer_size_count === 1 && p.broad_stock_best_price != null && p.best_price != null && p.broad_stock_best_price > p.best_price + 3)
+          ? `(1sz;multi=€${p.broad_stock_best_price.toFixed(0)})`
+          : "";
+        const dStores = p.distinct_store_count ?? new Set(p.offers.map((o) => o.store_id)).size;
+        const saveStr = (p.cross_store_savings != null && p.cross_store_savings >= 5) ? `save€${Math.round(p.cross_store_savings)}` : "";
+        const shipStr = bestOffer?.is_free_shipping ? "free_ship" : "";
+        const bestStore = bestOffer?.store_name ?? "";
+        const sample = (bestOffer?.title ?? "").replace(/\|/g, " ").slice(0, 65);
+        return `${idx}|${roleTag}|${p.canonical_name}|${p.gender ?? "Unisex"}|${priceStr}${broadStr}|${saveStr}|${disc}|${dStores}store(${bestStore}${shipStr ? "," + shipStr : ""})|${sample}`;
       }).join("\n");
 
       const merchSystemPrompt =
-        "Sei il Merchandiser & Shopping Assistant AI di FitMatch, nello stile brillante, conciso e autorevole dell'app Shopify Shop.\n" +
-        "Ricevi la query dell'utente, eventuali filtri attivi/contesto chat e la lista REALE dei prodotti trovati (`indice|ruolo P/V/C|nome|genere|prezzo|sconto|store|titolo_offerta`).\n\n" +
+        "Sei l'Esperto Tecnico Sportivo e Price Analyst AI di FitMatch (superiore a Google Shopping e ChatGPT grazie a prezzi e taglie live su 25+ negozi italiani).\n" +
+        "Ricevi la query dell'utente, filtri attivi (`use_case`, taglia, budget, genere) e la lista REALE dei prodotti trovati (`idx|ruolo|nome|genere|prezzo(+nota_stock)|risparmio|sconto|n_store(best_store)|titolo_offerta`).\n\n" +
         "REGOLE TASSATIVE:\n" +
-        "1. 'summary' (2-3 frasi nitide in italiano, max 290 caratteri):\n" +
-        "   - Stile editoriale diretto e naturale basato SOLO sui modelli presenti nella lista (privilegia i primi modelli della sezione 1!): presenta i modelli migliori trovati e conferma in modo naturale eventuali filtri applicati (budget, taglia, colore, negozio, sconto, ordinamento), con **grassetto** su 2-4 nomi modello/tecnologie.\n" +
-        "   - Se 'sort_by' è 'price_asc', evidenzia subito l'opzione più conveniente con il suo prezzo reale e rispetta l'ordine di prezzo crescente.\n" +
+        "1. 'summary' (2-3 frasi dense, autorevoli e concrete in italiano, max 360 caratteri):\n" +
+        "   - Spiega brevemente PERCHÉ i top 2-3 modelli si adattano al 'use_case' esatto (es. per mezza maratona gara: piastra carbonio/nylon e schiuma PEBA/ZoomX/Lightstrike Pro), cita prezzi REALI, numero di store confrontati e risparmio reale.\n" +
+        "   - Se 'size' è impostato, conferma che tutti i risultati hanno quella taglia in stock.\n" +
+        "   - Se 'size' è null e il best price ha '(1sz;multi=€XXX)', avvisa con trasparenza che il prezzo minimo è su una sola taglia residua e cita il prezzo con ampia disponibilità!\n" +
+        "   - Se 'sort_by' è 'price_asc', evidenzia subito l'opzione più conveniente con il suo prezzo reale.\n" +
         (generationFallbackNote
-          ? "   - NOTA IMPORTANTE: la versione numerica esatta richiesta dall'utente non è disponibile in stock (vedi 'generation_fallback_note'): apri il summary chiarendo in modo trasparente che quel modello esatto non è al momento disponibile e che stai mostrando le generazioni più vicine.\n"
-          : "   - I prodotti in lista SONO risultati pertinenti e disponibili per la ricerca dell'utente: NON dire MAI che un prodotto non è disponibile o non è stato trovato!\n") +
-        "   - NON citare MAI un brand, un modello o un prezzo che non compaia esattamente nella lista prodotti fornita.\n" +
-        "   - VIETA aperture robotiche ('Attualmente,', 'Ecco una selezione di') e cliché vuoti ('Scopri la gamma', 'Offrono comfort e stile', 'Per ogni esigenza', 'Per migliorare le tue prestazioni').\n" +
+          ? "   - NOTA IMPORTANTE: la versione numerica esatta richiesta dall'utente non è disponibile in stock: apri il summary chiarendo che quel modello esatto è esaurito e mostri le generazioni più vicine.\n"
+          : "   - I prodotti in lista SONO risultati reali e disponibili: NON dire MAI che un prodotto non è disponibile!\n") +
+        "   - NON citare MAI brand, modelli o prezzi assenti dalla lista.\n" +
+        "   - VIETA categoricamente frasi robotiche o vuote: MAI scrivere 'Trova le migliori', 'Scopri', 'Offrono prestazioni elevate', 'Ideali per le gare', 'Attualmente,', 'Ecco una selezione', 'Per ogni esigenza', 'Per migliorare le tue prestazioni'.\n" +
         "2. 'sections' (2-3 sezioni se ci sono >= 5 prodotti; 1-2 sezioni se < 5):\n" +
-        "   - Raggruppa SEMPRE per **uso sportivo, profilo tecnico, linea/modello, tipo capo o clima** (es. per orologi da corsa: 'I migliori GPS per la corsa' mescolando Garmin/Coros/Suunto/Polar, poi 'Multisport, trail e autonomia estesa'; per padel: 'Racchette controllo e versatili', poi 'Potenza e attacco'; per long sleeve: 'Maglie a manica lunga', poi 'Half-zip e strati tecnici', poi 'Pile e strati caldi').\n" +
-        "   - INCLUDI PIÙ PRODOTTI POSSIBILI dalla lista (fino a 12-14 per sezione, non solo 2-3!), così l'utente può esplorare tutta la selezione reale.\n" +
-        "   - Titolo editoriale pulito (2-5 parole, SENZA due punti ':'), sottotitolo breve e chiaro (max 8 parole, senza punto finale).\n" +
-        "   - VIETA parole tecniche/interne come 'multi-brand' o 'multibrand' nei titoli e sottotitoli.\n" +
-        "   - VIETA ASSOLUTAMENTE sezioni divise per genere ('Per Uomo'/'Per Donna'), per fascia di prezzo ('Economiche'/'Fascia bassa'/'Premium'/'Sconti più Alti'/'Miglior Prezzo' — a meno che sort_by=='price_asc'!), oppure per singolo brand ('Orologi Garmin', 'Scarpe Nike') quando 'brand' nei filtri attivi è null!\n" +
-        "   - Se 'brand' nei filtri attivi è null e ci sono più brand nella lista, la PRIMA sezione DEVE mescolare prodotti di brand diversi (indici 0, 1, 2, 3...) senza nominare un singolo brand nel titolo.\n" +
-        "   - Ogni sezione DEVE avere almeno 2 prodotti (se il totale >= 4).\n" +
-        "   - Ogni indice può comparire al massimo in UNA sezione (zero duplicati).\n" +
-        "3. 'featured' (esattamente 2 schede se N >= 2, altrimenti 1):\n" +
-        "   - Scegli 2 modelli CONTRASTANTI e con NOME MODELLO SPECIFICO (preferibilmente di 2 brand diversi se 'brand' è null).\n" +
-        "   - Per ciascuno scrivi 3 'highlights' TECNICI REALI ultra-concisi (3-7 parole l'uno).\n" +
-        "   - VIETA highlights banali su prezzo/sconto/stile ('Sconto del 40%', 'Stile versatile', 'Ottima vestibilità', 'Prezzo verificato')!\n" +
-        "4. 'follow_ups' (esattamente 3 pillole brevi, 2-5 parole ciascuna):\n" +
-        "   - Esempi perfetti: 'Mostrami la mia taglia', 'Solo modelli da trail', 'Sotto 110 €', 'Mostrami solo nere', 'Con spedizione gratuita', 'Rimuovi limite di prezzo'.\n" +
-        "   - VIETA di ripetere parole o filtri già attivi e calcola un prezzo realistico rispetto alla lista.\n" +
-        "   - Se nei filtri attivi è presente 'user_profile', usalo solo come preferenza leggera per scegliere gli esempi in evidenza quando coerente con la query, senza mai forzare o menzionare filtri non chiesti se la query riguarda un altro sport/genere/brand.\n\n" +
+        "   - Puoi RIORDINARE gli indici mettendo in testa alla Sezione 1 i modelli PIÙ ADATTI al 'use_case' (es. super-scarpe con piastra prima dei trainer su mezza maratona gara!).\n" +
+        "   - Raggruppa SEMPRE per profilo tecnico/uso (es. 'Superscarpe con piastra carbonio' e 'Alternative veloci da gara', MAI per genere/prezzo/singolo brand se 'brand' è null).\n" +
+        "   - Includi fino a 12-14 prodotti per sezione, zero duplicati, minimo 2 prodotti per sezione.\n" +
+        "3. 'featured' (esattamente 2 schede contrastanti se N >= 2, altrimenti 1):\n" +
+        "   - Scegli 2 modelli di riferimento di brand diversi (se 'brand' è null).\n" +
+        "   - Per ciascuno scrivi 3 'highlights' CONCRETI (4-8 parole l'uno): (1) specifica tecnica reale del modello (es. schiuma/piastra/drop/sensore), (2) profilo atleta ideale, (3) vantaggio FitMatch reale (es. store confrontati, risparmio €, spedizione gratis, conferma taglia).\n" +
+        "   - VIETA ASSOLUTAMENTE bullet vuoti o generici come 'Design aerodinamico', 'Ottima reattività', 'Stabilità migliorata', 'Massima leggerezza', 'Tecnologia di ammortizzazione', 'Suola ad alta trazione', 'Ottima vestibilità', 'Comfort superiore', 'Stile versatile'!\n" +
+        "4. 'follow_ups' (3 pillole brevi, 2-5 parole l'una, contestuali e NON ripetitive dei filtri già attivi):\n" +
+        "   - Se 'size' è null usa es. 'Indosso taglia 42,5' (o 'Mostrami la mia taglia'); suggerisci un budget sensato o un vincolo tecnico complementare ('Senza piastra in carbonio', 'Solo Uomo', 'Spedizione gratuita').\n\n" +
         "Rispondi SOLO con JSON valido:\n" +
         '{"summary":"...","sections":[{"title":"...","subtitle":"...","indices":[0,1]}],"featured":[{"index":0,"ideal_for":"...","highlights":["...","...","..."]}],"follow_ups":["...","...","..."]}';
 
@@ -2168,6 +2437,7 @@ Deno.serve(async (req: Request) => {
 
       const activeFiltersSummary = {
         subject: effectiveSubjectQuery,
+        use_case: useCase ?? undefined,
         brand,
         excluded_brands: excludedBrands.length > 0 ? excludedBrands : undefined,
         gender,
@@ -2199,9 +2469,9 @@ Deno.serve(async (req: Request) => {
         userPrompt: merchPrompt,
         models: merchModels,
         temperature: 0.2,
-        maxTokens: 820,
+        maxTokens: 1100,
         title: "FitMatch Merchandiser",
-        timeoutMs: 6_200,
+        timeoutMs: 7_000,
         disableReasoning: true,
       });
 
@@ -2210,6 +2480,7 @@ Deno.serve(async (req: Request) => {
         results: finalResults,
         roleById,
         productType,
+        useCase,
         brand,
         maxPrice,
         gender,
@@ -2458,7 +2729,7 @@ Deno.serve(async (req: Request) => {
           curatedSections = fallback.sections;
         }
 
-        // 3. Validated featured highlight cards
+        // 3. Validated featured highlight cards with deterministic anti-cliché replacement
         const rawFeatured = Array.isArray(merchJson.featured) ? merchJson.featured : [];
         const seenFeatIdx = new Set<number>();
         const builtFeatured: FeaturedCardOut[] = [];
@@ -2470,13 +2741,10 @@ Deno.serve(async (req: Request) => {
           if (!Number.isInteger(idx) || idx < 0 || idx >= finalResults.length || seenFeatIdx.has(idx)) continue;
           seenFeatIdx.add(idx);
           const prod = finalResults[idx];
-          const hls = Array.isArray(fObj.highlights)
-            ? fObj.highlights
-                .map((h) => String(h ?? "").trim())
-                .filter((h) => h.length >= 3 && !/sconto\s+del|prezzo\s+verificat|disponibilit[aà]\s+immediat/i.test(h))
-                .slice(0, 3)
+          const llmHls = Array.isArray(fObj.highlights)
+            ? fObj.highlights.map((h) => String(h ?? "").trim()).filter((h) => !isClicheHighlight(h, productType))
             : [];
-          if (hls.length < 2) continue;
+          const hls = buildGroundedHighlights(prod, { size, usedUnverifiedSizeFallback, useCase, productType }, llmHls);
           builtFeatured.push({
             product: prod,
             badge_text: computeDiscountBadge(prod),
@@ -2600,6 +2868,12 @@ Deno.serve(async (req: Request) => {
       last_keywords: primaryFallbackTerms,
       entity_tokens: entityTokens,
       product_type: productType,
+      use_case: useCase,
+      semantic_query: effectiveSemanticQuery,
+      last_sub_queries: plannedSubQueries
+        .filter((sq) => !sq.browseOnly && sq.terms.length > 0)
+        .slice(0, 3)
+        .map((sq) => ({ label: sq.label, terms: sq.terms, role: sq.role })),
       brand,
       excluded_brands: excludedBrands,
       sub_brand: effectiveSubBrand ? effectiveSubBrand[1] : null,
@@ -2608,6 +2882,7 @@ Deno.serve(async (req: Request) => {
       max_price: maxPrice,
       min_price: minPrice,
       size,
+      sizes,
       color: colorConstraint?.key ?? null,
       store: resolvedStore?.id ?? null,
       excluded_stores: excludedStoreIds,

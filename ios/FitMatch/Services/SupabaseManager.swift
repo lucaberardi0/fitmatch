@@ -4161,12 +4161,14 @@ class SupabaseManager: ObservableObject {
         let previewUrl = response.spotlight?.product.image_url ?? response.results.first?.image_url ?? effImage ?? existing?.preview_image_url
 
         let prevCtx = existing?.context_state
-        let ctx = ChatSessionContextState(
+        let ctx = response.context_state ?? ChatSessionContextState(
             subject_query: prevCtx?.subject_query ?? (isFollowUp ? existing?.title : query),
             last_query: query,
             last_keywords: response.intent?.target_keywords ?? prevCtx?.last_keywords,
             entity_tokens: prevCtx?.entity_tokens,
             product_type: prevCtx?.product_type,
+            use_case: prevCtx?.use_case,
+            semantic_query: prevCtx?.semantic_query,
             brand: response.intent?.brand ?? prevCtx?.brand,
             excluded_brands: prevCtx?.excluded_brands,
             sub_brand: prevCtx?.sub_brand,
@@ -4175,6 +4177,7 @@ class SupabaseManager: ObservableObject {
             max_price: response.intent?.max_price ?? prevCtx?.max_price,
             min_price: response.intent?.min_price ?? prevCtx?.min_price,
             size: response.intent?.size ?? prevCtx?.size,
+            sizes: prevCtx?.sizes,
             color: prevCtx?.color,
             store: prevCtx?.store,
             excluded_stores: prevCtx?.excluded_stores,
@@ -4183,7 +4186,8 @@ class SupabaseManager: ObservableObject {
             free_shipping: prevCtx?.free_shipping,
             on_sale: prevCtx?.on_sale,
             min_discount: prevCtx?.min_discount,
-            features: response.intent?.features ?? prevCtx?.features
+            features: response.intent?.features ?? prevCtx?.features,
+            last_sub_queries: prevCtx?.last_sub_queries
         )
 
         let resolvedTitle = existing?.title ?? query

@@ -653,14 +653,6 @@ struct SearchView: View {
                     .font(.system(size: 19, weight: .bold))
                     .foregroundColor(.shopDark)
 
-                Text("\(min(savedChatSessions.count, 5))")
-                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.shopPurple)
-                    .padding(.horizontal, 7.5)
-                    .padding(.vertical, 2.5)
-                    .background(Color.shopPurple.opacity(0.10))
-                    .clipShape(Capsule())
-
                 Spacer()
             }
             .padding(.horizontal, ShopLayout.screenPadding)
@@ -762,22 +754,10 @@ struct SearchView: View {
                             .lineLimit(1)
                     }
 
-                    HStack(spacing: 6) {
-                        if turnsCount > 1 {
-                            Text("\(turnsCount) messaggi")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(.shopPurple)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(Color.shopPurple.opacity(0.08))
-                                .clipShape(Capsule())
-                        }
-
-                        Text(session.formattedUpdatedDate)
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundColor(Color(red: 145/255, green: 145/255, blue: 158/255))
-                            .lineLimit(1)
-                    }
+                    Text(turnsCount > 1 ? "\(turnsCount) messaggi · \(session.formattedUpdatedDate)" : session.formattedUpdatedDate)
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundColor(Color(red: 145/255, green: 145/255, blue: 158/255))
+                        .lineLimit(1)
                 }
 
                 Spacer(minLength: 6)
@@ -2347,16 +2327,16 @@ struct SearchView: View {
                     }
                     .foregroundColor(.shopPurple)
                     .padding(.horizontal, 10)
-                    .frame(height: 42)
+                    .frame(height: 40)
                     .background(Color.shopPurpleLight)
-                    .cornerRadius(21)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 10)
 
-            // Horizontal Filter Strip (Screenshot 4)
+            // Compact Utility Filter Strip
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     // Sliders Filter Icon Button -> Opens real Classic Filters Sheet
@@ -2366,7 +2346,7 @@ struct SearchView: View {
                     }) {
                         HStack(spacing: 4) {
                             Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 14, weight: .bold))
+                                .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundColor(activeClassicFilterCount > 0 ? .shopPurple : .shopDark)
                             if activeClassicFilterCount > 0 {
                                 Text("\(activeClassicFilterCount)")
@@ -2375,48 +2355,48 @@ struct SearchView: View {
                             }
                         }
                         .padding(.horizontal, activeClassicFilterCount > 0 ? 11 : 0)
-                        .frame(minWidth: 40, minHeight: 36, maxHeight: 36)
-                        .background(activeClassicFilterCount > 0 ? Color.shopPurpleLight : Color.white)
-                        .cornerRadius(18)
+                        .frame(minWidth: 38, minHeight: 34, maxHeight: 34)
+                        .background(activeClassicFilterCount > 0 ? Color.shopPurpleLight : Color.shopSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 18)
-                                .stroke(activeClassicFilterCount > 0 ? Color.shopPurple : Color.black.opacity(0.12), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(activeClassicFilterCount > 0 ? Color.shopPurple.opacity(0.4) : Color.shopBorder, lineWidth: 1)
                         )
                     }
 
-                    // "Vende da 🇪🇺" Filter Pill
+                    // "Vende da 🇪🇺" Filter Button
                     let isEUSelected = (selectedFilterCountry == "EU")
                     Button(action: {
                         withAnimation { selectedFilterCountry = isEUSelected ? nil : "EU" }
                     }) {
                         Text("Vende da 🇪🇺")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.shopDark)
-                            .padding(.horizontal, 14)
-                            .frame(height: 36)
-                            .background(isEUSelected ? Color.shopPurpleLight : Color.white)
-                            .cornerRadius(18)
+                            .font(.system(size: 13, weight: isEUSelected ? .bold : .medium))
+                            .foregroundColor(isEUSelected ? .shopPurple : .shopDark)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .background(isEUSelected ? Color.shopPurpleLight : Color.shopSurface)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 18)
-                                    .stroke(isEUSelected ? Color.shopPurple : Color.black.opacity(0.12), lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(isEUSelected ? Color.shopPurple.opacity(0.4) : Color.shopBorder, lineWidth: 1)
                             )
                     }
 
-                    // "Vende da 🇮🇹" Filter Pill
+                    // "Vende da 🇮🇹" Filter Button
                     let isITSelected = (selectedFilterCountry == "IT")
                     Button(action: {
                         withAnimation { selectedFilterCountry = isITSelected ? nil : "IT" }
                     }) {
                         Text("Vende da 🇮🇹")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.shopDark)
-                            .padding(.horizontal, 14)
-                            .frame(height: 36)
-                            .background(isITSelected ? Color.shopPurpleLight : Color.white)
-                            .cornerRadius(18)
+                            .font(.system(size: 13, weight: isITSelected ? .bold : .medium))
+                            .foregroundColor(isITSelected ? .shopPurple : .shopDark)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .background(isITSelected ? Color.shopPurpleLight : Color.shopSurface)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 18)
-                                    .stroke(isITSelected ? Color.shopPurple : Color.black.opacity(0.12), lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(isITSelected ? Color.shopPurple.opacity(0.4) : Color.shopBorder, lineWidth: 1)
                             )
                     }
 
@@ -2455,19 +2435,19 @@ struct SearchView: View {
                         let isCustomSort = sortMode != .relevance
                         HStack(spacing: 5) {
                             Text(isCustomSort ? sortMode.rawValue : "Ordina")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.shopDark)
+                                .font(.system(size: 13, weight: isCustomSort ? .bold : .medium))
+                                .foregroundColor(isCustomSort ? .shopPurple : .shopDark)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(.shopDark)
+                                .foregroundColor(isCustomSort ? .shopPurple : .shopTextMuted)
                         }
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(isCustomSort ? Color.shopPurpleLight : Color.white)
-                        .cornerRadius(18)
+                        .padding(.horizontal, 12)
+                        .frame(height: 34)
+                        .background(isCustomSort ? Color.shopPurpleLight : Color.shopSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 18)
-                                .stroke(isCustomSort ? Color.shopPurple : Color.black.opacity(0.12), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(isCustomSort ? Color.shopPurple.opacity(0.4) : Color.shopBorder, lineWidth: 1)
                         )
                     }
 
@@ -2512,19 +2492,19 @@ struct SearchView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Text(selectedSize == nil ? "Taglia" : "Tg. \(selectedSize!)")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.shopDark)
+                                .font(.system(size: 13, weight: selectedSize != nil ? .bold : .medium))
+                                .foregroundColor(selectedSize != nil ? .shopPurple : .shopDark)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(.shopDark)
+                                .foregroundColor(selectedSize != nil ? .shopPurple : .shopTextMuted)
                         }
-                        .padding(.horizontal, 14)
-                        .frame(height: 36)
-                        .background(selectedSize != nil ? Color.shopPurpleLight : Color.white)
-                        .cornerRadius(18)
+                        .padding(.horizontal, 12)
+                        .frame(height: 34)
+                        .background(selectedSize != nil ? Color.shopPurpleLight : Color.shopSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
-                            RoundedRectangle(cornerRadius: 18)
-                                .stroke(selectedSize != nil ? Color.shopPurple : Color.black.opacity(0.12), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(selectedSize != nil ? Color.shopPurple.opacity(0.4) : Color.shopBorder, lineWidth: 1)
                         )
                     }
                     }
@@ -3408,6 +3388,7 @@ struct SearchView: View {
                     size: selectedSize,
                     store: selectedStore,
                     contextQuery: activeContext,
+                    contextState: (isFollowUp && !ignorePriorContext) ? activeContextState : nil,
                     sessionId: activeSid,
                     deviceId: SupabaseManager.shared.deviceId,
                     preferredSize: prefSize.isEmpty ? nil : prefSize,
@@ -3719,13 +3700,9 @@ struct ShopSearchChipView: View {
         }
         .padding(.leading, 10)
         .padding(.trailing, onRemove != nil ? 7 : 10)
-        .padding(.vertical, 6)
-        .background(Color(red: 243/255, green: 243/255, blue: 245/255))
-        .cornerRadius(14)
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(Color.black.opacity(0.08), lineWidth: 1)
-        )
+        .padding(.vertical, 5.5)
+        .background(Color.shopSurfaceElevated)
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 }
 
@@ -3774,7 +3751,7 @@ struct ShopClassicFiltersSheet: View {
                                         .padding(.horizontal, 13)
                                         .padding(.vertical, 8)
                                         .background(draftMaxPrice == nil ? Color.shopDark : Color(red: 243/255, green: 243/255, blue: 245/255))
-                                        .clipShape(Capsule())
+                                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
 
@@ -3787,7 +3764,7 @@ struct ShopClassicFiltersSheet: View {
                                             .padding(.horizontal, 13)
                                             .padding(.vertical, 8)
                                             .background(sel ? Color.shopPurple : Color(red: 243/255, green: 243/255, blue: 245/255))
-                                            .clipShape(Capsule())
+                                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -3826,7 +3803,7 @@ struct ShopClassicFiltersSheet: View {
                                             .padding(.horizontal, 13)
                                             .padding(.vertical, 8)
                                             .background(draftStore == nil ? Color.shopDark : Color(red: 243/255, green: 243/255, blue: 245/255))
-                                            .clipShape(Capsule())
+                                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     }
                                     .buttonStyle(.plain)
 
@@ -3839,7 +3816,7 @@ struct ShopClassicFiltersSheet: View {
                                                 .padding(.horizontal, 13)
                                                 .padding(.vertical, 8)
                                                 .background(sel ? Color.shopPurple : Color(red: 243/255, green: 243/255, blue: 245/255))
-                                                .clipShape(Capsule())
+                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                         }
                                         .buttonStyle(.plain)
                                     }
@@ -4946,8 +4923,8 @@ struct RecentlyViewedCard: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
                     .background(
-                        Capsule()
-                            .fill(Color.black.opacity(0.26))
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Color.black.opacity(0.45))
                     )
                     .padding(.top, 10)
                     .padding(.leading, 10)

@@ -1,8 +1,12 @@
 import {
+  BRAND_RACE_SHOE_FLAGSHIPS,
   buildCatalogSearchTerms,
   detectExplicitProductType,
   detectProductType,
   detectSingleProductType,
+  detectUseCase,
+  evaluateDeterministicFastPath,
+  extractBrand,
   extractSpecificEntityTokens,
   isProductCompatible,
   normalizeQueryTypos,
@@ -390,4 +394,128 @@ Deno.test("Regression: 'New balance 1906' -> 'Altri' broadens away from '1906' w
   assertEq(tr.currentEntities, [], "Drops narrow '1906' entity token");
   assertEq(tr.prevEntities, [], "Does NOT re-inherit '1906'");
   assert(!/\b1906\b/.test(tr.effectiveSubjectQuery), `Subject must drop '1906', got: '${tr.effectiveSubjectQuery}'`);
+});
+
+Deno.test("User Bug Regression: 'Scarpe da corsa da gara per mezza maratona' -> 'Indosso taglia 42,5' preserves race shoes and skips Stage-1", () => {
+  const q1 = "Scarpe da corsa da gara per mezza maratona";
+  const pt1 = detectSingleProductType(q1);
+  const uc1 = detectUseCase(q1, pt1);
+  assertEq(pt1, "shoes", "Turn 1 resolves shoes");
+  assertEq(uc1, "road_racing", "Turn 1 resolves road_racing use_case");
+
+  const prior = reconstructPriorContext({
+    prevContext: {
+      subject_query: q1,
+      product_type: pt1,
+      use_case: uc1,
+      brand: null,
+      entity_tokens: [],
+    },
+    contextQuery: q1,
+    recentTurns: [{ query: q1 }],
+    preferredSize: null,
+  });
+
+  const q2 = "Indosso taglia 42,5";
+  const local = parseLocalConstraints(q2);
+  assertEq(local.size, "42.5", "Turn 2 parses size 42.5");
+  assertEq(local.sizes, ["42.5"], "Turn 2 parses sizes array ['42.5']");
+  assertEq(extractSpecificEntityTokens(q2, null), [], "'Indosso taglia 42,5' produces 0 stray entities");
+
+  const tr = resolveFollowUpTransition({ local, isFollowUp: true, prior });
+  assertEq(tr.effectiveSubjectQuery, q1, "Subject query preserved across follow-up");
+  assertEq(tr.detProductType, "shoes", "Product type stays shoes");
+  assertEq(tr.useCase, "road_racing", "Use case stays road_racing");
+  assertEq(tr.currentEntities, [], "Transition currentEntities is []");
+  assertEq(tr.categorySwitched, false, "No category switch");
+
+  const fp = evaluateDeterministicFastPath({
+    normalizedQuery: normalizeQueryTypos(q2),
+    mode: null,
+    isFollowUp: true,
+    categorySwitched: tr.categorySwitched,
+    pureQuestion: tr.pureQuestion,
+    broadeningFollowUp: tr.broadeningFollowUp,
+    currentBrand: tr.currentBrand,
+    allQueryBrandsCount: 0,
+    currentEntities: tr.currentEntities,
+    currentExplicitPType: tr.currentExplicitPType,
+    detProductType: tr.detProductType,
+    hasExplicitFilterMutation: true,
+    hasPriorSubject: true,
+  });
+  assertEq(fp.skipStage1, true, "Pure size follow-up 'Indosso taglia 42,5' skips Stage-1 via deterministic fast-path");
+});
+
+Deno.test("Wear-verb sizes without 'taglia', multi-size ranges, anti-contamination guardrail, and brand-switch follow-ups", () => {
+  // 1. 'Porto il 43' & 'Calzo 42,5'
+  const porto = parseLocalConstraints("Porto il 43");
+  assertEq(porto.size, "43", "'Porto il 43' -> size 43");
+  assertEq(extractSpecificEntityTokens("Porto il 43", null), [], "'Porto il 43' -> 0 entities");
+
+  const calzo = parseLocalConstraints("Calzo 42,5");
+  assertEq(calzo.size, "42.5", "'Calzo 42,5' -> size 42.5");
+  assertEq(extractSpecificEntityTokens("Calzo 42,5", null), [], "'Calzo 42,5' -> 0 entities");
+
+  // 2. Multi-size range: 'Puma x hyrox scarpe da uomo taglia 42,5/43'
+  const qMulti = "Puma x hyrox scarpe da uomo taglia 42,5/43";
+  const multi = parseLocalConstraints(qMulti);
+  assertEq(multi.sizes, ["42.5", "43"], "Multi-size range includes both 42.5 and 43");
+  assertEq(extractBrand(qMulti, null), "Puma", "Multi-size query detects Puma");
+  assertEq(multi.gender, "Uomo", "Multi-size query detects Uomo");
+
+  // 3. Anti-contamination guardrail on 'Calzerei taglia 44'
+  const shoePrior = reconstructPriorContext({
+    prevContext: {
+      subject_query: "Scarpe da corsa per maratona",
+      product_type: "shoes",
+      use_case: "road_racing",
+      brand: null,
+      entity_tokens: [],
+    },
+    contextQuery: "Scarpe da corsa per maratona",
+    recentTurns: [{ query: "Scarpe da corsa per maratona" }],
+    preferredSize: null,
+  });
+  const tr44 = resolveFollowUpTransition({
+    local: parseLocalConstraints("Calzerei taglia 44"),
+    isFollowUp: true,
+    prior: shoePrior,
+  });
+  assertEq(tr44.effectiveSubjectQuery, "Scarpe da corsa per maratona", "Anti-contamination keeps prior subject");
+  assertEq(tr44.detProductType, "shoes", "Anti-contamination keeps shoes");
+  assertEq(tr44.currentEntities, [], "Stray conjugated wear verb never wipes subject");
+
+  // 4. 'Maglia manica lunga da corsa uomo' -> 'Il brand che voglio è on running'
+  const topPrior = reconstructPriorContext({
+    prevContext: {
+      subject_query: "Maglia manica lunga da corsa uomo",
+      product_type: "long_sleeve_top",
+      brand: null,
+      gender: "Uomo",
+      entity_tokens: [],
+    },
+    contextQuery: "Maglia manica lunga da corsa uomo",
+    recentTurns: [{ query: "Maglia manica lunga da corsa uomo" }],
+    preferredSize: null,
+  });
+  const onFollowUp = resolveFollowUpTransition({
+    local: parseLocalConstraints("Il brand che voglio è on running"),
+    isFollowUp: true,
+    prior: topPrior,
+  });
+  assertEq(onFollowUp.categorySwitched, false, "Brand switch stays long_sleeve_top");
+  assertEq(onFollowUp.detProductType, "long_sleeve_top", "detProductType stays long_sleeve_top");
+  assertEq(onFollowUp.currentBrand, "On", "Resolves 'on running' to On");
+  assertEq(onFollowUp.currentEntities, [], "Zero stray conversational tokens");
+  assertEq(
+    BRAND_RACE_SHOE_FLAGSHIPS["mizuno"]?.some((m) => /wave rebellion/i.test(m)),
+    true,
+    "Mizuno racing flagships include Wave Rebellion",
+  );
+
+  // 5. Pure Q&A heel-striker follow-up keeps subject & produces 0 stray entities
+  const qQa = "Quale tra queste è più comoda per chi appoggia di tallone?";
+  assertEq(extractSpecificEntityTokens(qQa, null), [], "'appoggia' and 'tallone' produce 0 entity tokens");
+  assertEq(isPureAdviceQuestion(qQa, true), true, "Heel-striker question is pure Q&A");
 });

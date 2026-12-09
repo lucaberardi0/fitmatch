@@ -77,13 +77,13 @@ struct AccountFollowedStoresDestinationView: View {
                                         Button(action: {
                                             followedManager.unfollowStore(storeId: store.store_id)
                                         }) {
-                                            Text("Segui già")
+                                            Text("Seguito")
                                                 .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                                                .foregroundColor(.shopDark)
+                                                .foregroundColor(.shopTextMuted)
                                                 .padding(.horizontal, 12)
                                                 .padding(.vertical, 6)
                                                 .background(Color.shopSurfaceElevated)
-                                                .clipShape(Capsule())
+                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                         }
                                         .buttonStyle(.plain)
                                     }
@@ -154,8 +154,8 @@ struct AccountFollowedStoresDestinationView: View {
                         .padding(.horizontal, 13)
                         .frame(height: 40)
                         .background(Color.white)
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(Color.shopBorder.opacity(0.8), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.shopBorder.opacity(0.8), lineWidth: 1))
 
                         if filteredPartnerStores.isEmpty {
                             Text("Nessun negozio trovato per \"\(searchQuery)\".")
@@ -187,13 +187,13 @@ struct AccountFollowedStoresDestinationView: View {
                                         Button(action: {
                                             followedManager.toggleFollow(storeId: store.id, storeName: store.name, storeLogo: store.logoURL)
                                         }) {
-                                            Text(isFollowed ? "Segui già" : "Segui")
+                                            Text(isFollowed ? "Seguito" : "Segui")
                                                 .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                                                .foregroundColor(isFollowed ? .shopDark : .white)
-                                                .padding(.horizontal, 14)
+                                                .foregroundColor(isFollowed ? .shopTextMuted : .white)
+                                                .padding(.horizontal, 13)
                                                 .padding(.vertical, 6)
                                                 .background(isFollowed ? Color.shopSurfaceElevated : Color.shopDark)
-                                                .clipShape(Capsule())
+                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                         }
                                         .buttonStyle(.plain)
                                     }
@@ -296,7 +296,7 @@ struct AccountHiddenStoresView: View {
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 6)
                                             .background(Color.shopPurpleLight)
-                                            .clipShape(Capsule())
+                                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     }
                                     .buttonStyle(.plain)
                                 }
@@ -326,7 +326,7 @@ struct AccountHiddenStoresView: View {
                                     .frame(maxWidth: .infinity)
                                     .frame(height: 46)
                                     .background(Color.shopPurpleLight)
-                                    .clipShape(Capsule())
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             }
                             .buttonStyle(ShopCardPressStyle(scale: 0.98))
                         }
@@ -546,19 +546,39 @@ struct AccountPriceMonitorView: View {
                                 .lineLimit(1)
                         }
 
-                        // Live metadata chips (Target reached / Price drop / Target / Monitored size)
-                        HStack(spacing: 6) {
+                        // Live inline metadata (Target reached / Price drop / Target / Monitored size)
+                        let statusPart: (text: String, color: Color)? = {
                             if item.isTargetReachedEffective {
-                                miniBadge(text: "Soglia raggiunta", fg: .shopGreen, bg: .shopGreenLight)
+                                return ("Soglia raggiunta", .shopGreen)
                             } else if let dropText = item.formattedPriceDropSinceSaved {
-                                miniBadge(text: dropText, fg: .shopGreen, bg: .shopGreenLight)
+                                return (dropText, .shopGreen)
                             } else if let target = item.targetAlertPrice {
-                                miniBadge(text: "Soglia ≤ \(WishlistItem.formatEuro(target))", fg: .shopPurple, bg: .shopPurpleLight)
+                                return ("Soglia ≤ \(WishlistItem.formatEuro(target))", .shopPurple)
                             }
+                            return nil
+                        }()
+                        let sizePart: String? = {
+                            guard let sz = item.monitoredSize ?? item.selectedSize, !sz.isEmpty else { return nil }
+                            return item.isFootwearCategory ? "EU \(sz)" : "Tg. \(sz)"
+                        }()
 
-                            if let sz = item.monitoredSize ?? item.selectedSize, !sz.isEmpty {
-                                let sizePrefix = item.isFootwearCategory ? "EU \(sz)" : "Tg. \(sz)"
-                                miniBadge(text: sizePrefix, fg: .shopDark, bg: .shopSurfaceElevated)
+                        if statusPart != nil || sizePart != nil {
+                            HStack(spacing: 4) {
+                                if let status = statusPart {
+                                    Text(status.text)
+                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                        .foregroundColor(status.color)
+                                }
+                                if statusPart != nil && sizePart != nil {
+                                    Text("·")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(.shopTextMuted)
+                                }
+                                if let sz = sizePart {
+                                    Text(sz)
+                                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                                        .foregroundColor(.shopTextMuted)
+                                }
                             }
                         }
                     }
@@ -585,16 +605,6 @@ struct AccountPriceMonitorView: View {
             .accessibilityLabel("Modifica alert prezzo per \(item.canonical_name)")
         }
         .padding(.vertical, 4)
-    }
-
-    private func miniBadge(text: String, fg: Color, bg: Color) -> some View {
-        Text(text)
-            .font(.system(size: 10.5, weight: .bold, design: .rounded))
-            .foregroundColor(fg)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2.5)
-            .background(bg)
-            .clipShape(Capsule())
     }
 
     private func statCard(icon: String, color: Color, label: String, value: String) -> some View {

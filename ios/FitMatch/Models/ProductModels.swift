@@ -2142,12 +2142,20 @@ struct CategoryFilterMatcher {
 
 // MARK: - Persistent AI Chat Sessions & Messages
 
+struct ChatSavedSubQuery: Codable, Hashable {
+    let label: String
+    let terms: [String]
+    let role: String?
+}
+
 struct ChatSessionContextState: Codable, Hashable {
     let subject_query: String?
     let last_query: String?
     let last_keywords: [String]?
     let entity_tokens: [String]?
     let product_type: String?
+    let use_case: String?
+    let semantic_query: String?
     let brand: String?
     let excluded_brands: [String]?
     let sub_brand: String?
@@ -2156,6 +2164,7 @@ struct ChatSessionContextState: Codable, Hashable {
     let max_price: Double?
     let min_price: Double?
     let size: String?
+    let sizes: [String]?
     let color: String?
     let store: String?
     let excluded_stores: [String]?
@@ -2165,6 +2174,63 @@ struct ChatSessionContextState: Codable, Hashable {
     let on_sale: Bool?
     let min_discount: Double?
     let features: [String]?
+    let last_sub_queries: [ChatSavedSubQuery]?
+
+    init(
+        subject_query: String?,
+        last_query: String?,
+        last_keywords: [String]?,
+        entity_tokens: [String]?,
+        product_type: String?,
+        use_case: String? = nil,
+        semantic_query: String? = nil,
+        brand: String?,
+        excluded_brands: [String]?,
+        sub_brand: String?,
+        category: String?,
+        gender: String?,
+        max_price: Double?,
+        min_price: Double?,
+        size: String?,
+        sizes: [String]? = nil,
+        color: String?,
+        store: String?,
+        excluded_stores: [String]?,
+        excluded_features: [String]?,
+        sort_by: String?,
+        free_shipping: Bool?,
+        on_sale: Bool?,
+        min_discount: Double?,
+        features: [String]?,
+        last_sub_queries: [ChatSavedSubQuery]? = nil
+    ) {
+        self.subject_query = subject_query
+        self.last_query = last_query
+        self.last_keywords = last_keywords
+        self.entity_tokens = entity_tokens
+        self.product_type = product_type
+        self.use_case = use_case
+        self.semantic_query = semantic_query
+        self.brand = brand
+        self.excluded_brands = excluded_brands
+        self.sub_brand = sub_brand
+        self.category = category
+        self.gender = gender
+        self.max_price = max_price
+        self.min_price = min_price
+        self.size = size
+        self.sizes = sizes
+        self.color = color
+        self.store = store
+        self.excluded_stores = excluded_stores
+        self.excluded_features = excluded_features
+        self.sort_by = sort_by
+        self.free_shipping = free_shipping
+        self.on_sale = on_sale
+        self.min_discount = min_discount
+        self.features = features
+        self.last_sub_queries = last_sub_queries
+    }
 }
 
 struct ChatSessionSummary: Identifiable, Codable, Hashable {

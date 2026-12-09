@@ -331,6 +331,63 @@ class APIService: ObservableObject {
         return await MainActor.run { SupabaseManager.shared.validCurrentUserId }
     }
 
+    private func buildSmartSearchPostRequest(
+        query: String,
+        mode: String?,
+        maxPrice: Double?,
+        size: String?,
+        category: String?,
+        store: String?,
+        contextQuery: String?,
+        contextState: ChatSessionContextState,
+        sessionId: String?,
+        deviceId: String?,
+        userId: String?,
+        preferredSize: String?,
+        preferredGender: String? = nil,
+        userSports: [String] = [],
+        userBrands: [String] = [],
+        userImageURL: String? = nil,
+        stream: Bool = false,
+        timeout: TimeInterval = 25.0
+    ) throws -> URLRequest {
+        guard let url = URL(string: "\(edgeFunctionsBaseURL)/smart-search\(stream ? "?stream=1" : "")") else {
+            throw URLError(.badURL)
+        }
+        var payload: [String: Any] = ["q": query]
+        if let mode = mode, !mode.isEmpty { payload["mode"] = mode }
+        if let maxPrice = maxPrice { payload["max_price"] = maxPrice }
+        if let size = size, !size.isEmpty && size != "Tutte" { payload["size"] = size }
+        if let category = category, !category.isEmpty && category != "all" && category != "tutti" {
+            payload["category"] = category
+        }
+        if let store = store, !store.isEmpty && store != "Tutti" { payload["store"] = store }
+        if let contextQuery = contextQuery, !contextQuery.isEmpty { payload["context_query"] = contextQuery }
+        if let sessionId = sessionId, !sessionId.isEmpty { payload["session_id"] = sessionId }
+        if let deviceId = deviceId, !deviceId.isEmpty { payload["device_id"] = deviceId }
+        if let userId = userId, !userId.isEmpty { payload["user_id"] = userId }
+        if let preferredSize = preferredSize, !preferredSize.isEmpty { payload["preferred_size"] = preferredSize }
+        if let preferredGender = preferredGender?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           preferredGender == "uomo" || preferredGender == "donna" {
+            payload["preferred_gender"] = preferredGender
+        }
+        if !userSports.isEmpty { payload["user_sports"] = Array(userSports.prefix(8)) }
+        if !userBrands.isEmpty { payload["user_brands"] = Array(userBrands.prefix(12)) }
+        if let userImageURL = userImageURL, !userImageURL.isEmpty { payload["user_image_url"] = userImageURL }
+        if let ctxData = try? JSONEncoder().encode(contextState),
+           let ctxObj = try? JSONSerialization.jsonObject(with: ctxData) as? [String: Any] {
+            payload["context_state"] = ctxObj
+        }
+        var req = makeEdgeRequest(url: url, method: "POST", timeout: timeout)
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if stream {
+            req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+            req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        }
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        return req
+    }
+
     func smartSearch(
         query: String,
         mode: String? = nil,
@@ -339,6 +396,7 @@ class APIService: ObservableObject {
         category: String? = nil,
         store: String? = nil,
         contextQuery: String? = nil,
+        contextState: ChatSessionContextState? = nil,
         sessionId: String? = nil,
         deviceId: String? = nil,
         userId: String? = nil,
@@ -380,28 +438,51 @@ class APIService: ObservableObject {
             return cached.response
         }
 
-        let url = try buildSmartSearchURL(
-            path: "/smart-search",
-            query: query,
-            mode: mode,
-            maxPrice: maxPrice,
-            size: size,
-            category: category,
-            store: store,
-            contextQuery: contextQuery,
-            sessionId: sessionId,
-            deviceId: deviceId,
-            userId: resolvedUserId,
-            preferredSize: preferredSize,
-            preferredGender: preferredGender,
-            userSports: userSports,
-            userBrands: userBrands,
-            userImageURL: userImageURL,
-            stream: false
-        )
-
         do {
-            let edgeReq = makeEdgeRequest(url: url, method: "GET", timeout: 25.0)
+            let edgeReq: URLRequest
+            if let ctx = contextState {
+                edgeReq = try buildSmartSearchPostRequest(
+                    query: query,
+                    mode: mode,
+                    maxPrice: maxPrice,
+                    size: size,
+                    category: category,
+                    store: store,
+                    contextQuery: contextQuery,
+                    contextState: ctx,
+                    sessionId: sessionId,
+                    deviceId: deviceId,
+                    userId: resolvedUserId,
+                    preferredSize: preferredSize,
+                    preferredGender: preferredGender,
+                    userSports: userSports,
+                    userBrands: userBrands,
+                    userImageURL: userImageURL,
+                    stream: false,
+                    timeout: 25.0
+                )
+            } else {
+                let url = try buildSmartSearchURL(
+                    path: "/smart-search",
+                    query: query,
+                    mode: mode,
+                    maxPrice: maxPrice,
+                    size: size,
+                    category: category,
+                    store: store,
+                    contextQuery: contextQuery,
+                    sessionId: sessionId,
+                    deviceId: deviceId,
+                    userId: resolvedUserId,
+                    preferredSize: preferredSize,
+                    preferredGender: preferredGender,
+                    userSports: userSports,
+                    userBrands: userBrands,
+                    userImageURL: userImageURL,
+                    stream: false
+                )
+                edgeReq = makeEdgeRequest(url: url, method: "GET", timeout: 25.0)
+            }
             let (data, response) = try await session.data(for: edgeReq)
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 throw URLError(.badServerResponse)
@@ -505,6 +586,7 @@ class APIService: ObservableObject {
         category: String? = nil,
         store: String? = nil,
         contextQuery: String? = nil,
+        contextState: ChatSessionContextState? = nil,
         sessionId: String? = nil,
         deviceId: String? = nil,
         userId: String? = nil,
@@ -555,29 +637,52 @@ class APIService: ObservableObject {
             return cached.response
         }
 
-        let streamURL = try buildSmartSearchURL(
-            path: "/smart-search",
-            query: query,
-            mode: mode,
-            maxPrice: maxPrice,
-            size: size,
-            category: category,
-            store: store,
-            contextQuery: contextQuery,
-            sessionId: sessionId,
-            deviceId: deviceId,
-            userId: resolvedUserId,
-            preferredSize: preferredSize,
-            preferredGender: preferredGender,
-            userSports: userSports,
-            userBrands: userBrands,
-            userImageURL: userImageURL,
-            stream: true
-        )
-
-        var request = makeEdgeRequest(url: streamURL, method: "GET", timeout: 30.0)
-        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        var request: URLRequest
+        if let ctx = contextState {
+            request = try buildSmartSearchPostRequest(
+                query: query,
+                mode: mode,
+                maxPrice: maxPrice,
+                size: size,
+                category: category,
+                store: store,
+                contextQuery: contextQuery,
+                contextState: ctx,
+                sessionId: sessionId,
+                deviceId: deviceId,
+                userId: resolvedUserId,
+                preferredSize: preferredSize,
+                preferredGender: preferredGender,
+                userSports: userSports,
+                userBrands: userBrands,
+                userImageURL: userImageURL,
+                stream: true,
+                timeout: 30.0
+            )
+        } else {
+            let streamURL = try buildSmartSearchURL(
+                path: "/smart-search",
+                query: query,
+                mode: mode,
+                maxPrice: maxPrice,
+                size: size,
+                category: category,
+                store: store,
+                contextQuery: contextQuery,
+                sessionId: sessionId,
+                deviceId: deviceId,
+                userId: resolvedUserId,
+                preferredSize: preferredSize,
+                preferredGender: preferredGender,
+                userSports: userSports,
+                userBrands: userBrands,
+                userImageURL: userImageURL,
+                stream: true
+            )
+            request = makeEdgeRequest(url: streamURL, method: "GET", timeout: 30.0)
+            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        }
 
         do {
             let (bytes, response) = try await URLSession.shared.bytes(for: request)
@@ -597,6 +702,7 @@ class APIService: ObservableObject {
                     category: category,
                     store: store,
                     contextQuery: contextQuery,
+                    contextState: contextState,
                     sessionId: sessionId,
                     deviceId: deviceId,
                     userId: resolvedUserId,
@@ -668,6 +774,7 @@ class APIService: ObservableObject {
             category: category,
             store: store,
             contextQuery: contextQuery,
+            contextState: contextState,
             sessionId: sessionId,
             deviceId: deviceId,
             userId: resolvedUserId,
@@ -704,11 +811,11 @@ class APIService: ObservableObject {
             }
         }
 
-        // Extract size constraint if embedded in query (e.g. "44,5", "taglia 42.5")
+        // Extract size constraint if embedded in query (e.g. "44,5", "taglia 42.5", "porto il 43")
         var effectiveSize = size
         let combined = "\(qLower) \(contextQuery?.lowercased() ?? "")"
         if effectiveSize == nil {
-            if let regex = try? NSRegularExpression(pattern: #"\b(?:tagli[ae]|misur[ae]|size|numero|num|eu)\s*(\d{2}(?:[.,]5)?|\b(?:xs|s|m|l|xl|xxl)\b)"#, options: .caseInsensitive),
+            if let regex = try? NSRegularExpression(pattern: #"\b(?:tagli[ae]|misur[ae]|size|numero|num|eu|(?:indosso|porto|calzo|calzerei|uso|vesto)\s+(?:il|la|le|un)?)\s*(\d{2}(?:[.,]5)?|\b(?:xs|s|m|l|xl|xxl)\b)"#, options: .caseInsensitive),
                let match = regex.firstMatch(in: combined, options: [], range: NSRange(location: 0, length: combined.utf16.count)),
                let range = Range(match.range(at: 1), in: combined) {
                 effectiveSize = String(combined[range]).replacingOccurrences(of: ",", with: ".").uppercased()
@@ -793,7 +900,8 @@ class APIService: ObservableObject {
             "meglio", "cosa", "quale", "quali", "quelle", "quelli", "queste", "questi", "perche", "perché", "è", "e", "tu", "consigli",
             "mi", "consigliami", "iniziare", "correre", "nuotare", "nuoto", "piscina",
             "fammi", "vedere", "più", "piu", "esempi", "altri", "altre", "opzioni", "scarpini",
-            "quindi", "allora", "mentre", "mente", "solo", "sconto", "sconti", "mostrami", "mostrane", "mostramele", "mostrameli"
+            "quindi", "allora", "mentre", "mente", "solo", "sconto", "sconti", "mostrami", "mostrane", "mostramele", "mostrameli",
+            "indosso", "porto", "calzo", "calzerei", "uso", "ho", "preferisco", "peso", "corro", "faccio", "cerco", "vorrei", "voglio"
         ]
         let genericBrandTokens: Set<String> = [
             "nike", "adidas", "asics", "hoka", "brooks", "saucony", "new", "balance", "under", "armour",

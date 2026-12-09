@@ -562,7 +562,7 @@ struct FollowingView: View {
                             ZStack {
                                 Circle()
                                     .fill(isAllSelected ? Color.shopDark : Color.white)
-                                    .frame(width: 58, height: 58)
+                                    .frame(width: 54, height: 54)
                                     .overlay(
                                         Circle()
                                             .strokeBorder(isAllSelected ? Color.shopDark : Color.shopBorder, lineWidth: isAllSelected ? 2 : 1)
@@ -570,7 +570,7 @@ struct FollowingView: View {
                                     .shadow(color: Color.black.opacity(isAllSelected ? 0.10 : 0.03), radius: 5, x: 0, y: 2)
 
                                 Image(systemName: "square.grid.2x2.fill")
-                                    .font(.system(size: 18, weight: .semibold))
+                                    .font(.system(size: 17, weight: .semibold))
                                     .foregroundColor(isAllSelected ? .white : .shopDark)
                             }
 
@@ -578,7 +578,7 @@ struct FollowingView: View {
                                 .font(.system(size: 11, weight: isAllSelected ? .bold : .medium, design: .rounded))
                                 .foregroundColor(isAllSelected ? .shopDark : .shopTextMuted)
                                 .lineLimit(1)
-                                .frame(width: 60)
+                                .frame(width: 56)
                         }
                     }
                     .buttonStyle(ShopCardPressStyle(scale: 0.94, pressedOpacity: 0.9))
@@ -608,7 +608,7 @@ struct FollowingView: View {
                                     storeName: store.store_name,
                                     showVerified: false,
                                     showLabel: false,
-                                    size: 54,
+                                    size: 50,
                                     logoURL: logoUrl
                                 )
                                 .padding(2)
@@ -651,14 +651,14 @@ struct FollowingView: View {
                         ZStack {
                             Circle()
                                 .fill(Color.white.opacity(0.75))
-                                .frame(width: 58, height: 58)
+                                .frame(width: 54, height: 54)
                                 .overlay(
                                     Circle()
                                         .strokeBorder(Color(red: 205/255, green: 207/255, blue: 214/255), style: StrokeStyle(lineWidth: 1.4, dash: [4, 4]))
                                 )
 
                             Image(systemName: unfollowedPartnerStores.isEmpty ? "slider.horizontal.3" : "plus")
-                                .font(.system(size: 18, weight: .bold))
+                                .font(.system(size: 17, weight: .bold))
                                 .foregroundColor(.shopDark)
                         }
 
@@ -666,7 +666,7 @@ struct FollowingView: View {
                             .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundColor(.shopTextMuted)
                             .lineLimit(1)
-                            .frame(width: 60)
+                            .frame(width: 56)
                     }
                 }
                 .buttonStyle(ShopCardPressStyle(scale: 0.94, pressedOpacity: 0.9))
@@ -678,99 +678,89 @@ struct FollowingView: View {
         .scrollClipDisabled()
     }
 
-    // MARK: - 2. Mode & Preferred Size Filter Chips
+    // MARK: - 2. Borderless Mode & Preferred Size Filter Strip
+
+    private func shortModeTitle(_ mode: FollowingFeedMode) -> String {
+        switch mode {
+        case .all: return "Tutti"
+        case .drops: return "Ribassi"
+        case .newArrivals: return "Novità"
+        case .deals: return "Sconti"
+        }
+    }
 
     private var filterChipsBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(FollowingFeedMode.allCases) { mode in
-                    let active = selectedMode == mode
-                    Button(action: {
-                        ShopHaptics.tap()
-                        withAnimation(ShopMotion.pillSlide) {
-                            selectedMode = mode
-                        }
-                    }) {
-                        HStack(spacing: 5) {
-                            Image(systemName: mode.icon)
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(mode.title)
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        }
-                        .foregroundColor(active ? .white : .shopDark)
-                        .padding(.horizontal, 12.5)
-                        .frame(height: 33)
-                        .background(
-                            ZStack {
-                                Capsule().fill(Color.white)
-                                if active {
-                                    Capsule()
-                                        .fill(Color.shopDark)
-                                        .matchedGeometryEffect(id: "following_mode_pill", in: modeFilterNamespace)
-                                }
+        VStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(FollowingFeedMode.allCases) { mode in
+                        ShopInlineFilterTab(
+                            title: shortModeTitle(mode),
+                            isSelected: selectedMode == mode,
+                            namespace: modeFilterNamespace,
+                            matchedId: "following_mode_tab"
+                        ) {
+                            ShopHaptics.tap()
+                            withAnimation(ShopMotion.pillSlide) {
+                                selectedMode = mode
                             }
-                        )
-                        .overlay(
-                            Capsule()
-                                .stroke(active ? Color.clear : Color.shopBorder, lineWidth: 1)
-                        )
+                        }
                     }
-                    .buttonStyle(ShopCardPressStyle.pill)
-                }
 
-                if hasPreferredSize {
-                    Button(action: {
-                        ShopHaptics.tap()
-                        withAnimation(ShopMotion.pillSlide) {
-                            onlyMySize.toggle()
+                    if hasPreferredSize {
+                        Button(action: {
+                            ShopHaptics.tap()
+                            withAnimation(ShopMotion.pillSlide) {
+                                onlyMySize.toggle()
+                            }
+                        }) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "ruler")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text(preferredSizeChipLabel)
+                                    .font(.system(size: 13, weight: onlyMySize ? .bold : .medium, design: .rounded))
+                                    .lineLimit(1)
+                            }
+                            .foregroundColor(onlyMySize ? .shopPurple : .shopTextMuted)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6.5)
+                            .background(
+                                onlyMySize
+                                    ? RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.shopPurpleLight)
+                                    : nil
+                            )
+                            .contentShape(Rectangle())
                         }
-                    }) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "ruler")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(preferredSizeChipLabel)
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        }
-                        .foregroundColor(onlyMySize ? .white : .shopDark)
-                        .padding(.horizontal, 12.5)
-                        .frame(height: 33)
-                        .background(onlyMySize ? Color.shopPurple : Color.white)
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule()
-                                .stroke(onlyMySize ? Color.clear : Color.shopBorder, lineWidth: 1)
-                        )
+                        .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.88))
                     }
-                    .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.92))
-                }
 
-                if hasActiveFilters {
-                    Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(ShopMotion.pillSlide) {
-                            selectedMode = .all
-                            onlyMySize = false
-                            selectedStoreId = nil
-                        }
-                    }) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .bold))
+                    if hasActiveFilters {
+                        Button(action: {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(ShopMotion.pillSlide) {
+                                selectedMode = .all
+                                onlyMySize = false
+                                selectedStoreId = nil
+                            }
+                        }) {
                             Text("Azzera")
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                .foregroundColor(.shopTextMuted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6.5)
                         }
-                        .foregroundColor(.shopTextMuted)
-                        .padding(.horizontal, 10)
-                        .frame(height: 33)
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, ShopLayout.screenPadding)
             }
-            .padding(.horizontal, ShopLayout.screenPadding)
-            .padding(.top, 4)
-            .padding(.bottom, 6)
+            .scrollClipDisabled()
+
+            Rectangle()
+                .fill(Color.shopBorder.opacity(0.6))
+                .frame(height: 1)
+                .padding(.horizontal, ShopLayout.screenPadding)
         }
-        .scrollClipDisabled()
     }
 
     // MARK: - 3. Cross-Followed-Stores Highlights Section
@@ -844,18 +834,16 @@ struct FollowingView: View {
                     navigatingStore = StoreNavTarget(id: sid, name: section.store_name)
                 }) {
                     HStack(spacing: 4) {
-                        Text("Negozio")
-                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                        Image(systemName: "arrow.right")
+                        Text("Catalogo")
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        Image(systemName: "chevron.right")
                             .font(.system(size: 10.5, weight: .bold))
                     }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7.5)
-                    .background(Color.shopDark)
-                    .clipShape(Capsule())
+                    .foregroundColor(.shopPurple)
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 4)
                 }
-                .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.9))
+                .buttonStyle(ShopCardPressStyle.row)
 
                 storeActionsMenu(section: section)
             }
@@ -913,8 +901,8 @@ struct FollowingView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
                     .background(Color.white)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(Color.shopBorder, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.shopBorder, lineWidth: 1))
                 }
                 .buttonStyle(ShopCardPressStyle(scale: 0.98, pressedOpacity: 0.92))
                 .padding(.horizontal, ShopLayout.screenPadding)
@@ -948,10 +936,16 @@ struct FollowingView: View {
                                 )
 
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(section.store_name)
-                                        .font(.system(size: 16.5, weight: .bold, design: .rounded))
-                                        .foregroundColor(.shopDark)
-                                        .lineLimit(1)
+                                    HStack(spacing: 5) {
+                                        Text(section.store_name)
+                                            .font(.system(size: 16.5, weight: .bold, design: .rounded))
+                                            .foregroundColor(.shopDark)
+                                            .lineLimit(1)
+
+                                        Image(systemName: "chevron.right")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(.shopTextMuted.opacity(0.7))
+                                    }
 
                                     Text(truthfulSubtitle(for: section))
                                         .font(.system(size: 12, weight: .medium, design: .rounded))
@@ -963,20 +957,6 @@ struct FollowingView: View {
                         .buttonStyle(.plain)
 
                         Spacer(minLength: 4)
-
-                        Button(action: {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            navigatingStore = StoreNavTarget(id: sid, name: section.store_name)
-                        }) {
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(.shopTextMuted)
-                                .frame(width: 30, height: 30)
-                                .background(Color.white)
-                                .clipShape(Circle())
-                                .overlay(Circle().stroke(Color.shopBorder, lineWidth: 1))
-                        }
-                        .buttonStyle(ShopCardPressStyle(scale: 0.94, pressedOpacity: 0.9))
 
                         storeActionsMenu(section: section)
                     }
@@ -1063,12 +1043,10 @@ struct FollowingView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 14, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundColor(.shopTextMuted)
-                .frame(width: 30, height: 30)
-                .background(Color.white)
-                .clipShape(Circle())
-                .overlay(Circle().stroke(Color.shopBorder, lineWidth: 1))
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
         }
     }
 
@@ -1173,13 +1151,13 @@ struct FollowingView: View {
                                 )
                             }
                         }) {
-                            Text(isFollowed ? "Segui già" : "Segui")
+                            Text(isFollowed ? "Seguito" : "Segui")
                                 .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                                .foregroundColor(isFollowed ? .shopDark : .white)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
+                                .foregroundColor(isFollowed ? .shopTextMuted : .white)
+                                .padding(.horizontal, 13)
+                                .padding(.vertical, 6.5)
                                 .background(isFollowed ? Color.shopSurfaceElevated : Color.shopDark)
-                                .clipShape(Capsule())
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         .buttonStyle(ShopCardPressStyle(scale: 0.95, pressedOpacity: 0.9))
                     }
@@ -1649,13 +1627,13 @@ private struct ManageFollowedStoresSheet: View {
                                             storeLogo: store.logoURL
                                         )
                                     }) {
-                                        Text(isFollowed ? "Segui già" : "Segui")
+                                        Text(isFollowed ? "Seguito" : "Segui")
                                             .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                                            .foregroundColor(isFollowed ? .shopDark : .white)
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 7)
+                                            .foregroundColor(isFollowed ? .shopTextMuted : .white)
+                                            .padding(.horizontal, 13)
+                                            .padding(.vertical, 6.5)
                                             .background(isFollowed ? Color.shopSurfaceElevated : Color.shopDark)
-                                            .clipShape(Capsule())
+                                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                     }
                                     .buttonStyle(ShopCardPressStyle(scale: 0.95, pressedOpacity: 0.9))
                                 }

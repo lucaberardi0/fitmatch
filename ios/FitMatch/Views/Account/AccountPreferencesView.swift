@@ -92,12 +92,8 @@ struct AccountPreferencesDetailView: View {
                     .buttonStyle(.plain)
                 } else {
                     Text("Facoltative")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundColor(.shopTextMuted)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.shopSurface)
-                        .clipShape(Capsule())
                 }
             }
 
@@ -242,12 +238,8 @@ struct AccountPreferencesDetailView: View {
                 Spacer()
                 if !prefs.preferences.selectedSports.isEmpty {
                     Text("\(prefs.preferences.selectedSports.count) scelti")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                         .foregroundColor(.shopPurple)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.shopPurpleLight)
-                        .clipShape(Capsule())
                 }
             }
 
@@ -303,12 +295,8 @@ struct AccountPreferencesDetailView: View {
                 Spacer()
                 if !prefs.preferences.favoriteBrands.isEmpty {
                     Text("\(prefs.preferences.favoriteBrands.count) scelti")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                         .foregroundColor(.shopPurple)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.shopPurpleLight)
-                        .clipShape(Capsule())
                 }
             }
 
@@ -370,12 +358,12 @@ struct AccountPreferencesDetailView: View {
                                     .lineLimit(1)
                             }
                             .foregroundColor(isSelected ? .white : .shopDark)
-                            .padding(.horizontal, 13)
+                            .padding(.horizontal, 12)
                             .frame(height: 36)
                             .background(isSelected ? Color.shopPurple : Color.shopSurface)
-                            .clipShape(Capsule())
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .overlay(
-                                Capsule()
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: 1)
                             )
                         }

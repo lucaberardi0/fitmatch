@@ -16,8 +16,8 @@ enum DealsViewMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .topDeals: return "Top Offerte"
-        case .byStore: return "Per Negozio"
+        case .topDeals: return "Prodotti"
+        case .byStore: return "Negozi"
         }
     }
 }
@@ -48,7 +48,6 @@ struct DealsView: View {
     @State private var activeLoadTask: Task<Void, Never>? = nil
 
     @Namespace private var dealsCatNamespace
-    @Namespace private var dealsModeNamespace
 
     init(embedded: Bool = false, isActiveTab: Bool = true, onSelectPerTe: (() -> Void)? = nil) {
         self.embedded = embedded
@@ -171,68 +170,63 @@ struct DealsView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            ScrollViewReader { scrollProxy in
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 12) {
-                        // MARK: - 1. Single Clean Category Row
-                        categoryPillsBar
-                            .padding(.top, 2)
+        ScrollViewReader { scrollProxy in
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 10) {
+                    // MARK: - 1. Single Clean Borderless Category Row
+                    categoryPillsBar
+                        .padding(.top, 2)
 
-                        // MARK: - 2. Quiet Mode Switcher + Inline Sort Text Menu
-                        modeAndSortBar
+                    // MARK: - 2. Quiet Utility Toolbar (View Mode + Sort + Filtra)
+                    modeAndSortBar
 
-                        // MARK: - 3. Active Filters Summary (Shown ONLY when filters are applied)
-                        if !activeFilterChips.isEmpty {
-                            activeFiltersBar
-                        }
+                    // MARK: - 3. Active Filters Summary (Shown ONLY when filters are applied)
+                    if !activeFilterChips.isEmpty {
+                        activeFiltersBar
+                    }
 
-                        // MARK: - 4. Products Grid or Clean Store Cards
-                        Group {
-                            if isSwitchingQuery || (isLoading && isCurrentViewEmpty) {
-                                ShopDealsSkeletonView(showStoreHeaders: viewMode == .byStore)
-                                    .shopFadeScaleTransition()
-                            } else if let err = loadError, isCurrentViewEmpty {
-                                errorStateView(message: err)
-                                    .shopFadeScaleTransition()
-                            } else if isCurrentViewEmpty {
-                                emptyStateView
-                                    .shopFadeScaleTransition()
-                            } else if viewMode == .topDeals {
-                                topDealsGridSection
-                                    .shopFadeScaleTransition()
-                            } else {
-                                LazyVStack(spacing: ShopLayout.sectionSpacing) {
-                                    ForEach(displayedShowcases) { showcase in
-                                        storeDealsCard(showcase: showcase)
-                                    }
-                                }
-                                .padding(.top, 2)
+                    // MARK: - 4. Products Grid or Clean Store Cards
+                    Group {
+                        if isSwitchingQuery || (isLoading && isCurrentViewEmpty) {
+                            ShopDealsSkeletonView(showStoreHeaders: viewMode == .byStore)
                                 .shopFadeScaleTransition()
+                        } else if let err = loadError, isCurrentViewEmpty {
+                            errorStateView(message: err)
+                                .shopFadeScaleTransition()
+                        } else if isCurrentViewEmpty {
+                            emptyStateView
+                                .shopFadeScaleTransition()
+                        } else if viewMode == .topDeals {
+                            topDealsGridSection
+                                .shopFadeScaleTransition()
+                        } else {
+                            LazyVStack(spacing: ShopLayout.sectionSpacing) {
+                                ForEach(displayedShowcases) { showcase in
+                                    storeDealsCard(showcase: showcase)
+                                }
                             }
+                            .padding(.top, 2)
+                            .shopFadeScaleTransition()
                         }
-                        .animation(
-                            ShopMotion.gridReflow,
-                            value: "\(selectedCategory)|\(viewMode.rawValue)|\(filters.cacheKeySuffix)|\(isSwitchingQuery)"
-                        )
+                    }
+                    .animation(
+                        ShopMotion.gridReflow,
+                        value: "\(selectedCategory)|\(viewMode.rawValue)|\(filters.cacheKeySuffix)|\(isSwitchingQuery)"
+                    )
 
-                        Color.clear.frame(height: ShopLayout.bottomFilterDockClearance)
-                    }
-                    .id("deals_top")
+                    Color.clear.frame(height: ShopLayout.bottomDockClearance)
                 }
-                .refreshable {
-                    await loadCurrentMode(category: selectedCategory, filters: filters, mode: viewMode, forceRefresh: true)
-                }
-                .onReceive(TabCoordinator.shared.$scrollToTopEvent) { event in
-                    guard let event, event.tab == 0, isActiveTab else { return }
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                        scrollProxy.scrollTo("deals_top", anchor: .top)
-                    }
+                .id("deals_top")
+            }
+            .refreshable {
+                await loadCurrentMode(category: selectedCategory, filters: filters, mode: viewMode, forceRefresh: true)
+            }
+            .onReceive(TabCoordinator.shared.$scrollToTopEvent) { event in
+                guard let event, event.tab == 0, isActiveTab else { return }
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                    scrollProxy.scrollTo("deals_top", anchor: .top)
                 }
             }
-
-            // MARK: - 5. Single Floating "Filtra" Pill
-            floatingFilterButton
         }
         .sheet(isPresented: $showingFilterSheet) {
             DealsFilterSheetView(
@@ -282,45 +276,28 @@ struct DealsView: View {
         }
     }
 
-    // MARK: - 1. Clean Category Pills Bar
+    // MARK: - 1. Clean Borderless Category Strip
 
     private var categoryPillsBar: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: 4) {
                     ForEach(categories) { cat in
                         let isSelected = selectedCategory == cat.id
 
-                        Button(action: {
+                        ShopInlineFilterTab(
+                            title: cat.name,
+                            isSelected: isSelected,
+                            namespace: dealsCatNamespace,
+                            matchedId: "deals_cat_tab"
+                        ) {
                             ShopHaptics.tap()
                             var nextFilters = filters
                             if cat.id == "uomo" || cat.id == "donna" {
                                 nextFilters.gender = nil
                             }
                             applyQuery(category: cat.id, filters: nextFilters)
-                        }) {
-                            Text(cat.name)
-                                .font(.system(size: 13.5, weight: isSelected ? .bold : .medium, design: .rounded))
-                                .foregroundColor(isSelected ? .white : .shopDark)
-                                .lineLimit(1)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(
-                                    ZStack {
-                                        Capsule().fill(Color.white)
-                                        if isSelected {
-                                            Capsule()
-                                                .fill(Color.shopDark)
-                                                .matchedGeometryEffect(id: "deals_cat_pill", in: dealsCatNamespace)
-                                        }
-                                    }
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .stroke(isSelected ? Color.clear : Color.shopBorder, lineWidth: 1)
-                                )
                         }
-                        .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.92))
                         .id(cat.id)
                     }
                 }
@@ -346,69 +323,79 @@ struct DealsView: View {
         }
     }
 
-    // MARK: - 2. Quiet Mode Switcher + Clean Text Sort Menu
+    // MARK: - 2. Quiet Utility Toolbar (View Mode + Sort + Filter)
 
     private var modeAndSortBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 2) {
-                ForEach(DealsViewMode.allCases) { mode in
-                    let isSelected = viewMode == mode
-                    Button(action: {
-                        guard viewMode != mode else { return }
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        switchViewMode(to: mode)
-                    }) {
-                        Text(mode.title)
-                            .font(.system(size: 12.5, weight: isSelected ? .bold : .medium, design: .rounded))
-                            .foregroundColor(isSelected ? .shopDark : .shopTextMuted)
-                            .lineLimit(1)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6.5)
-                            .background(
-                                ZStack {
-                                    if isSelected {
-                                        Capsule()
-                                            .fill(Color.white)
-                                            .shadow(color: Color.black.opacity(0.06), radius: 3, x: 0, y: 1)
-                                            .matchedGeometryEffect(id: "deals_mode_pill", in: dealsModeNamespace)
-                                    }
-                                }
-                            )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(3)
-            .background(Color.shopSurfaceElevated)
-            .clipShape(Capsule())
+        let nonSortFilterCount = max(0, filters.activeFilterCount - (filters.sort != .quality ? 1 : 0))
 
-            Spacer(minLength: 4)
-
-            Menu {
-                ForEach(DealsSortOption.allCases) { option in
-                    Button(action: {
-                        guard filters.sort != option else { return }
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        var next = filters
-                        next.sort = option
-                        applyQuery(category: selectedCategory, filters: next)
-                    }) {
-                        Label(option.title, systemImage: filters.sort == option ? "checkmark" : option.icon)
+        return VStack(spacing: 8) {
+            HStack(spacing: 12) {
+                HStack(spacing: 14) {
+                    ForEach(DealsViewMode.allCases) { mode in
+                        let isSelected = viewMode == mode
+                        Button(action: {
+                            guard viewMode != mode else { return }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            switchViewMode(to: mode)
+                        }) {
+                            Text(mode.title)
+                                .font(.system(size: 13.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                                .foregroundColor(isSelected ? .shopDark : .shopTextMuted)
+                                .lineLimit(1)
+                                .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(filters.sort.shortTitle)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(DealsSortOption.allCases) { option in
+                            Button(action: {
+                                guard filters.sort != option else { return }
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                var next = filters
+                                next.sort = option
+                                applyQuery(category: selectedCategory, filters: next)
+                            }) {
+                                Label(option.title, systemImage: filters.sort == option ? "checkmark" : option.icon)
+                            }
+                        }
+                    } label: {
+                        ShopUtilityControlLabel(
+                            title: filters.sort.shortTitle,
+                            trailingChevron: true,
+                            isActive: filters.sort != .quality
+                        )
+                    }
+
+                    Rectangle()
+                        .fill(Color.shopBorder)
+                        .frame(width: 1, height: 14)
+
+                    Button(action: {
+                        ShopHaptics.tap()
+                        showingFilterSheet = true
+                    }) {
+                        ShopUtilityControlLabel(
+                            icon: "slider.horizontal.3",
+                            title: "Filtra",
+                            isActive: nonSortFilterCount > 0,
+                            badgeCount: nonSortFilterCount
+                        )
+                    }
+                    .buttonStyle(ShopCardPressStyle.row)
                 }
-                .foregroundColor(filters.sort == .quality ? .shopTextMuted : .shopPurple)
-                .padding(.vertical, 6)
-                .padding(.horizontal, 4)
             }
+            .padding(.horizontal, ShopLayout.screenPadding)
+
+            Rectangle()
+                .fill(Color.shopBorder.opacity(0.6))
+                .frame(height: 1)
+                .padding(.horizontal, ShopLayout.screenPadding)
         }
-        .padding(.horizontal, ShopLayout.screenPadding)
     }
 
     // MARK: - 3. Active Filters Bar (Only Rendered When Filters Are Active)
@@ -428,10 +415,10 @@ struct DealsView: View {
                                 .font(.system(size: 8.5, weight: .bold))
                         }
                         .foregroundColor(.shopPurple)
-                        .padding(.horizontal, 10.5)
-                        .padding(.vertical, 5.5)
-                        .background(Color.shopPurpleLight)
-                        .clipShape(Capsule())
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.shopPurpleLight.opacity(0.85))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
@@ -440,11 +427,11 @@ struct DealsView: View {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     applyQuery(category: selectedCategory, filters: DealsFilterOptions())
                 }) {
-                    Text("Cancella")
+                    Text("Azzera")
                         .font(.system(size: 12, weight: .medium, design: .rounded))
                         .foregroundColor(.shopTextMuted)
                         .padding(.horizontal, 6)
-                        .padding(.vertical, 5.5)
+                        .padding(.vertical, 5)
                 }
                 .buttonStyle(.plain)
             }
@@ -527,20 +514,16 @@ struct DealsView: View {
                         )
 
                         VStack(alignment: .leading, spacing: 2.5) {
-                            HStack(spacing: 6) {
+                            HStack(spacing: 5) {
                                 Text(showcase.store_name)
                                     .font(.system(size: 16.5, weight: .bold, design: .rounded))
                                     .foregroundColor(.shopDark)
                                     .lineLimit(1)
 
                                 if isFollowed {
-                                    Text("Segui già")
-                                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 12, weight: .semibold))
                                         .foregroundColor(.shopPurple)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.shopPurpleLight)
-                                        .clipShape(Capsule())
                                 }
                             }
 
@@ -635,49 +618,6 @@ struct DealsView: View {
         }
         .shopCard(padding: ShopLayout.cardPadding, cornerRadius: ShopLayout.largeCardRadius, shadowOpacity: 0.03, shadowRadius: 8, shadowY: 2)
         .padding(.horizontal, ShopLayout.screenPadding)
-    }
-
-    // MARK: - 6. Floating "Filtra" Pill
-
-    private var floatingFilterButton: some View {
-        let activeCount = filters.activeFilterCount
-        return VStack {
-            Spacer()
-            Button(action: {
-                ShopHaptics.tap()
-                showingFilterSheet = true
-            }) {
-                HStack(spacing: 7) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 13, weight: .bold))
-
-                    Text("Filtra")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-
-                    if activeCount > 0 {
-                        Text("\(activeCount)")
-                            .font(.system(size: 11, weight: .heavy, design: .rounded))
-                            .foregroundColor(.white)
-                            .contentTransition(.numericText())
-                            .frame(minWidth: 19, minHeight: 19)
-                            .padding(.horizontal, 4)
-                            .background(Color.shopPurple)
-                            .clipShape(Capsule())
-                    }
-                }
-                .foregroundColor(activeCount > 0 ? .white : .shopDark)
-                .padding(.horizontal, activeCount > 0 ? 18 : 20)
-                .padding(.vertical, 11.5)
-                .background(activeCount > 0 ? Color.shopDark : Color.white)
-                .clipShape(Capsule())
-                .shadow(color: Color.black.opacity(activeCount > 0 ? 0.18 : 0.10), radius: 10, x: 0, y: 4)
-                .overlay(
-                    Capsule().stroke(activeCount > 0 ? Color.clear : Color.shopBorder, lineWidth: 1)
-                )
-            }
-            .buttonStyle(ShopCardPressStyle.pill)
-            .padding(.bottom, ShopLayout.toastBottomOffset)
-        }
     }
 
     // MARK: - Error & Empty States
@@ -1350,7 +1290,7 @@ struct DealsFilterSheetView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 50)
                             .background(Color.shopDark)
-                            .clipShape(Capsule())
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, 16)

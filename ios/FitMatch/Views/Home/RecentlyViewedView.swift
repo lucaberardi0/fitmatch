@@ -216,8 +216,8 @@ struct RecentlyViewedView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4.5)
                 .background(
-                    Capsule()
-                        .fill(Color.black.opacity(0.32))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.black.opacity(0.45))
                 )
                 .padding([.top, .leading], 10)
             }
@@ -316,7 +316,7 @@ struct RecentlyViewedView: View {
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(
-                    Capsule()
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(Color.black.opacity(0.45))
                 )
                 .padding(.bottom, 12)

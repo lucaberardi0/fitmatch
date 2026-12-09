@@ -265,20 +265,31 @@ struct AccountView: View {
                     }
                 }
 
-                // Interactive Athlete Profile Quick Pills (taps straight to Preferences)
-                if prefs.preferences.hasAnySize || !prefs.preferences.selectedSports.isEmpty || !prefs.preferences.favoriteBrands.isEmpty {
+                // Inline Athlete Profile Summary Link (taps straight to Preferences)
+                let summaryParts: [String] = {
+                    var parts: [String] = []
+                    if prefs.preferences.hasShoeSize {
+                        parts.append("EU \(prefs.preferences.preferredShoeSize)")
+                    }
+                    if prefs.preferences.hasApparelSize {
+                        parts.append(prefs.preferences.preferredApparelSize)
+                    }
+                    if !prefs.preferences.selectedSports.isEmpty {
+                        let cnt = prefs.preferences.selectedSports.count
+                        parts.append(cnt == 1 ? prefs.preferences.selectedSports[0] : "\(cnt) sport")
+                    }
+                    return parts
+                }()
+                if !summaryParts.isEmpty {
                     NavigationLink(destination: AccountPreferencesDetailView()) {
-                        HStack(spacing: 6) {
-                            if prefs.preferences.hasShoeSize {
-                                profileMetaChip(icon: "shoeprints.fill", text: "EU \(prefs.preferences.preferredShoeSize)")
-                            }
-                            if prefs.preferences.hasApparelSize {
-                                profileMetaChip(icon: "tshirt.fill", text: prefs.preferences.preferredApparelSize)
-                            }
-                            if !prefs.preferences.selectedSports.isEmpty {
-                                let cnt = prefs.preferences.selectedSports.count
-                                profileMetaChip(icon: "figure.run", text: cnt == 1 ? prefs.preferences.selectedSports[0] : "\(cnt) sport")
-                            }
+                        HStack(spacing: 4) {
+                            Text(summaryParts.joined(separator: " · "))
+                                .font(.system(size: 13, weight: .medium, design: .rounded))
+                                .foregroundColor(.shopTextMuted)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(.shopTextMuted.opacity(0.7))
                         }
                         .padding(.top, 2)
                     }
@@ -326,23 +337,6 @@ struct AccountView: View {
         }
     }
 
-    private func profileMetaChip(icon: String, text: String) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundColor(.shopPurple)
-            Text(text)
-                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                .foregroundColor(.shopDark)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
-        .background(Color.white)
-        .clipShape(Capsule())
-        .overlay(Capsule().stroke(Color.shopBorder.opacity(0.8), lineWidth: 1))
-    }
-
     // MARK: - 2. Quick Actions Grid (Salvati | Segui già)
 
     private var quickActionsGrid: some View {
@@ -352,8 +346,7 @@ struct AccountView: View {
                     icon: "heart.fill",
                     iconColor: wishlist.items.isEmpty ? .shopDark : .shopPurple,
                     title: "Salvati",
-                    subtitle: wishlist.items.isEmpty ? "Nessun articolo" : (wishlist.items.count == 1 ? "1 articolo" : "\(wishlist.items.count) articoli"),
-                    count: wishlist.items.count
+                    subtitle: wishlist.items.isEmpty ? "Nessun articolo" : (wishlist.items.count == 1 ? "1 articolo" : "\(wishlist.items.count) articoli")
                 )
             }
             .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.94))
@@ -363,38 +356,23 @@ struct AccountView: View {
                     icon: "storefront.fill",
                     iconColor: followedManager.followedStores.isEmpty ? .shopDark : .shopPurple,
                     title: "Segui già",
-                    subtitle: followedManager.followedStores.isEmpty ? "Esplora \(partnerStores.count) store" : (followedManager.followedStores.count == 1 ? "1 negozio" : "\(followedManager.followedStores.count) negozi"),
-                    count: followedManager.followedStores.count
+                    subtitle: followedManager.followedStores.isEmpty ? "Esplora \(partnerStores.count) store" : (followedManager.followedStores.count == 1 ? "1 negozio" : "\(followedManager.followedStores.count) negozi")
                 )
             }
             .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.94))
         }
     }
 
-    private func quickActionCard(icon: String, iconColor: Color, title: String, subtitle: String, count: Int) -> some View {
+    private func quickActionCard(icon: String, iconColor: Color, title: String, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                ZStack {
-                    Circle()
-                        .fill(Color.shopSurfaceElevated)
-                        .frame(width: 42, height: 42)
+            ZStack {
+                Circle()
+                    .fill(Color.shopSurfaceElevated)
+                    .frame(width: 42, height: 42)
 
-                    Image(systemName: icon)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundColor(iconColor)
-                }
-
-                Spacer()
-
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundColor(.shopPurple)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.shopPurpleLight)
-                        .clipShape(Capsule())
-                }
+                Image(systemName: icon)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(iconColor)
             }
 
             VStack(alignment: .leading, spacing: 2) {

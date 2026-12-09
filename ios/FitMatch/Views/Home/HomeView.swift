@@ -130,9 +130,9 @@ struct HomeView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .transition(.opacity)
                     } else {
-                        // MARK: - 2. Sub-Navigation Pills: Per te | Offerte | Segui già | Salvati
+                        // MARK: - 2. Editorial Underline Sub-Navigation: Per te | Offerte | Segui già | Salvati
                         subNavigationPills
-                            .padding(.bottom, ShopLayout.compactSpacing)
+                            .padding(.bottom, 4)
 
                         // MARK: - 3. Kept-Alive Sub-Tabs for 0ms Switching
                         ZStack {
@@ -355,91 +355,58 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Sub-Navigation Pills (Per te | Offerte | Segui già | Salvati)
+    // MARK: - Sub-Navigation Tabs (Per te | Offerte | Segui già | Salvati)
 
     private var subNavigationPills: some View {
-        ScrollViewReader { scrollProxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(HomeSubTab.allCases) { tab in
-                        let isSelected = activeSubTab == tab
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(HomeSubTab.allCases) { tab in
+                    let isSelected = activeSubTab == tab
 
-                        Button(action: {
-                            ShopHaptics.tap()
-                            if tab == .salvati {
-                                TabCoordinator.shared.selectTab(2, focusSearch: false, fromSource: "home_pill", haptic: false)
-                            } else if activeSubTab == tab {
-                                TabCoordinator.shared.triggerScrollToTop(for: 0)
-                            } else {
-                                mountedSubTabs.insert(tab)
-                                withAnimation(ShopMotion.pillSlide) {
-                                    activeSubTab = tab
-                                    scrollProxy.scrollTo(tab.id, anchor: .center)
-                                }
+                    Button(action: {
+                        ShopHaptics.tap()
+                        if tab == .salvati {
+                            TabCoordinator.shared.selectTab(2, focusSearch: false, fromSource: "home_pill", haptic: false)
+                        } else if activeSubTab == tab {
+                            TabCoordinator.shared.triggerScrollToTop(for: 0)
+                        } else {
+                            mountedSubTabs.insert(tab)
+                            withAnimation(ShopMotion.pillSlide) {
+                                activeSubTab = tab
                             }
-                        }) {
-                            HStack(spacing: 6) {
-                                if tab == .offerte {
-                                    Image(systemName: "flame.fill")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundColor(Color(red: 245/255, green: 75/255, blue: 45/255))
-                                }
-
-                                Text(tab.title)
-                                    .font(.system(size: 13.5, weight: isSelected ? .bold : .semibold, design: .rounded))
-                                    .foregroundColor(isSelected ? Color(red: 18/255, green: 18/255, blue: 24/255) : Color(red: 95/255, green: 98/255, blue: 110/255))
-
-                                if tab == .salvati {
-                                    HomeSalvatiPillCountBadge(isSelected: isSelected)
-                                }
-
-                                if tab == .seguiGia && followedManager.followedStores.count > 0 {
-                                    Text("\(followedManager.followedStores.count)")
-                                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                        .foregroundColor(isSelected ? .white : Color(red: 95/255, green: 98/255, blue: 110/255))
-                                        .contentTransition(.numericText())
-                                        .padding(.horizontal, 5.5)
-                                        .padding(.vertical, 1.5)
-                                        .background(
-                                            isSelected ?
-                                                Color.shopDark :
-                                                Color.black.opacity(0.08)
-                                        )
-                                        .clipShape(Capsule())
-                                }
-                            }
-                            .padding(.horizontal, 15)
-                            .padding(.vertical, 8.5)
-                            .background(
-                                ZStack {
-                                    Capsule()
-                                        .fill(Color.white.opacity(0.68))
-
-                                    if isSelected {
-                                        Capsule()
-                                            .fill(Color.white)
-                                            .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 2)
-                                            .matchedGeometryEffect(id: "home_subtab_pill", in: subTabNamespace)
-                                    }
-                                }
-                            )
-                            .overlay(
-                                Capsule()
-                                    .stroke(
-                                        isSelected ?
-                                            Color(red: 226/255, green: 228/255, blue: 236/255) :
-                                            Color(red: 234/255, green: 235/255, blue: 240/255),
-                                        lineWidth: 1
-                                    )
-                            )
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(ShopCardPressStyle.pill)
-                        .id(tab.id)
+                    }) {
+                        VStack(spacing: 8) {
+                            Text(tab.title)
+                                .font(.system(size: 14.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                                .foregroundColor(isSelected ? .shopDark : .shopTextMuted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.9)
+                                .padding(.top, 4)
+
+                            ZStack {
+                                Color.clear.frame(height: 2.5)
+                                if isSelected {
+                                    Capsule()
+                                        .fill(Color.shopDark)
+                                        .frame(height: 2.5)
+                                        .padding(.horizontal, 12)
+                                        .matchedGeometryEffect(id: "home_subtab_underline", in: subTabNamespace)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.85))
+                    .id(tab.id)
                 }
-                .padding(.horizontal, 16)
             }
+            .padding(.horizontal, ShopLayout.screenPadding)
+
+            Rectangle()
+                .fill(Color.shopBorder.opacity(0.75))
+                .frame(height: 1)
         }
     }
 
@@ -703,23 +670,23 @@ struct HomeView: View {
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .foregroundColor(.shopDark)
 
+                Spacer()
+
                 if isSizeBased {
                     Button(action: {
                         ShopHaptics.tap()
                         showingAccountSheet = true
                     }) {
-                        Text(prefsManager.preferences.formattedSizeSummary)
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .foregroundColor(.shopGreen)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color.shopGreenLight)
-                            .clipShape(Capsule())
+                        HStack(spacing: 3) {
+                            Text(prefsManager.preferences.formattedSizeSummary)
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10.5, weight: .bold))
+                        }
+                        .foregroundColor(.shopPurple)
                     }
-                    .buttonStyle(ShopCardPressStyle.pill)
+                    .buttonStyle(ShopCardPressStyle.row)
                 }
-
-                Spacer()
             }
             .padding(.horizontal, ShopLayout.screenPadding)
 
@@ -908,20 +875,16 @@ struct HomeView: View {
                     ShopStoreLogo(storeName: showcase.store_name, showVerified: false, showLabel: false, size: 42, logoURL: showcase.logo_url)
 
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 5) {
                             Text(showcase.store_name)
                                 .font(.system(size: 16.5, weight: .bold, design: .rounded))
                                 .foregroundColor(isDarkBackground ? .white : .shopDark)
                                 .lineLimit(1)
 
                             if followedManager.isFollowing(storeId: showcase.store_id) {
-                                Text("Segui già")
-                                    .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(isDarkBackground ? Color.white.opacity(0.22) : Color.shopPurpleLight)
-                                    .foregroundColor(isDarkBackground ? .white : .shopPurple)
-                                    .clipShape(Capsule())
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundColor(isDarkBackground ? .white.opacity(0.9) : .shopPurple)
                             }
                         }
 
@@ -1202,7 +1165,7 @@ struct HomeView: View {
                 }
                 .frame(width: 138, height: 174)
 
-                // Top-Left Price Capsule
+                // Top-Left Price Tag
                 HStack(spacing: 4) {
                     Text(formatItalianPrice(product.current_price))
                         .font(.system(size: 11, weight: .bold, design: .rounded))
@@ -1218,7 +1181,7 @@ struct HomeView: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
                 .background(Color.black.opacity(0.55))
-                .clipShape(Capsule())
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .padding([.top, .leading], 8)
 
                 // Bottom Bar: Heart
@@ -1307,7 +1270,7 @@ struct HomeView: View {
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
                 .background(Color.black.opacity(0.55))
-                .clipShape(Capsule())
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .padding([.top, .leading], 8)
 
                 VStack {
@@ -1548,28 +1511,6 @@ private struct HomeNotificationBellButton: View {
         }
         .buttonStyle(ShopCardPressStyle.icon)
         .accessibilityLabel("Notifiche")
-    }
-}
-
-private struct HomeSalvatiPillCountBadge: View {
-    let isSelected: Bool
-    @ObservedObject private var wishlist = WishlistManager.shared
-
-    var body: some View {
-        if wishlist.items.count > 0 {
-            Text("\(wishlist.items.count)")
-                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                .foregroundColor(isSelected ? .white : Color(red: 95/255, green: 98/255, blue: 110/255))
-                .contentTransition(.numericText())
-                .padding(.horizontal, 5.5)
-                .padding(.vertical, 1.5)
-                .background(
-                    isSelected ?
-                        Color.shopPurple :
-                        Color.black.opacity(0.08)
-                )
-                .clipShape(Capsule())
-        }
     }
 }
 

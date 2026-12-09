@@ -2,9 +2,11 @@ import {
   buildCanonicalMergeKey,
   buildCatalogSearchTerms,
   buildSizeVariantsForSql,
+  cleanDisplayProductName,
   detectExplicitProductType,
   detectSingleProductType,
   detectSubBrand,
+  detectUseCase,
   evaluateDeterministicFastPath,
   extractAllBrands,
   extractBrand,
@@ -20,6 +22,7 @@ import {
   modelFamilyKey,
   normalizeProductTypeGroup,
   normalizeSize,
+  offerMatchesGender,
   sortByGenerationProximity,
 } from "./catalog.ts";
 
@@ -701,4 +704,228 @@ Deno.test("formatDisplayProductName normalizes card casing cleanly while preserv
   assertEq(isBroadeningFollowUp("Altre?"), true, "Standalone 'Altre?' triggers broadening");
   assertEq(isBroadeningFollowUp("Mostrane altri"), true, "'Mostrane altri' triggers broadening");
   assertEq(isBroadeningFollowUp("Sotto 150 euro"), false, "Price filter is NOT broadening");
+});
+
+Deno.test("SOTA v5: offerMatchesGender, cleanDisplayProductName, colorway/version dedup, gym/trail gating & use-case routing", () => {
+  // 1. offerMatchesGender on mixed-gender super-shoes
+  assertEq(
+    offerMatchesGender("Adidas Adizero Adios Pro 4 Uomo Lucido / Bianco", "https://store.it/adidas-adios-pro-4-uomo", "Uomo"),
+    true,
+    "Men's offer accepted for Uomo",
+  );
+  assertEq(
+    offerMatchesGender("Adidas Adizero Adios Pro 4 Donna Rosa", "https://store.it/donna/adidas-adios-pro-4", "Uomo"),
+    false,
+    "Women's offer rejected for Uomo",
+  );
+  assertEq(
+    offerMatchesGender("Nike Vaporfly 4 Unisex", "https://store.it/nike-vaporfly-4", "Uomo"),
+    true,
+    "Unisex offer accepted for Uomo",
+  );
+
+  // 2. cleanDisplayProductName strips colorway noise
+  assertEq(
+    cleanDisplayProductName("Nike Vaporfly 4 Eliud Kipchoge Pink", [
+      { title: "Nike Vaporfly 4 Eliud Kipchoge Pink" },
+      { title: "Nike Vaporfly 4 White Blue" },
+    ]),
+    "Nike Vaporfly 4",
+    "Strips Eliud Kipchoge Pink colorway suffix",
+  );
+  assertEq(
+    cleanDisplayProductName("Saucony Endorphin Speed 5 Crocus", [{ title: "Saucony Endorphin Speed 5 Crocus" }]),
+    "Saucony Endorphin Speed 5",
+    "Strips Crocus colorway suffix",
+  );
+  assertEq(
+    cleanDisplayProductName("Nike Alphafly 3 Hakone Red Blue", [{ title: "Nike Alphafly 3 Hakone Red Blue" }]),
+    "Nike Alphafly 3",
+    "Strips Hakone Red Blue colorway suffix",
+  );
+
+  // 3. buildCanonicalMergeKey unifies Alphafly/Vaporfly colorway & Next% variants
+  assertEq(
+    buildCanonicalMergeKey("Nike Alphafly Next 3 Glam", "Nike"),
+    buildCanonicalMergeKey("Nike Alphafly 3 Hakone Red Blue", "Nike"),
+    "Alphafly Next 3 Glam merges with Alphafly 3 Hakone Red Blue",
+  );
+  assertEq(
+    buildCanonicalMergeKey("Nike ZoomX Vaporfly Next 4", "Nike"),
+    buildCanonicalMergeKey("Nike Vaporfly 4 Eliud Kipchoge Pink", "Nike"),
+    "ZoomX Vaporfly Next 4 merges with Vaporfly 4 Eliud Kipchoge Pink",
+  );
+
+  // 4. Gym shoes rejected on running queries & trail shoes rejected on explicit road marathon queries
+  const dropset3 = {
+    canonical_name: "Adidas Dropset 3",
+    brand: "Adidas",
+    category: "shoes",
+    gender: "Uomo",
+    best_price: 95,
+    offers: [{ title: "Adidas Dropset 3 Scarpe Palestra Uomo", url: "https://example.com/dropset3" }],
+  };
+  const adiosPro4 = {
+    canonical_name: "Adidas Adizero Adios Pro 4",
+    brand: "Adidas",
+    category: "running_shoes",
+    gender: "Unisex",
+    best_price: 210,
+    offers: [{ title: "Adidas Adizero Adios Pro 4", url: "https://example.com/adios-pro-4" }],
+  };
+  const trailShoe = {
+    canonical_name: "Hoka Speedgoat 6",
+    brand: "Hoka",
+    category: "trail_running",
+    gender: "Donna",
+    best_price: 129,
+    offers: [{ title: "Hoka Speedgoat 6 Donna Trail Running", url: "https://example.com/speedgoat6" }],
+  };
+  assertEq(isProductCompatible(dropset3, "shoes", "Adidas adizero scarpe uomo"), false, "Dropset gym shoe rejected on running query");
+  assertEq(isProductCompatible(adiosPro4, "shoes", "Adidas adizero scarpe uomo"), true, "Adizero Adios Pro 4 accepted");
+  assertEq(isProductCompatible(trailShoe, "shoes", "Scarpe da corsa da gara per mezza maratona"), false, "Trail shoe rejected on explicit road marathon query");
+
+  // 5. detectUseCase & racing flagship query expansion
+  assertEq(detectUseCase("Mizuno scarpe da corsa per mezza maratona", "shoes"), "road_racing", "Mizuno mezza maratona -> road_racing");
+  assertEq(detectUseCase("Peso 85 kg e ho dolore alle ginocchia, cerco scarpe da corsa molto ammortizzate", "shoes"), "max_cushion", "Dolore ginocchia ammortizzate -> max_cushion");
+  assertEq(detectUseCase("Scarpe trail impermeabili Gore-Tex per fango", "trail_shoes"), "trail_waterproof", "Trail gore-tex fango -> trail_waterproof");
+  assertEq(detectUseCase("Nike Pegasus 41", "shoes"), null, "Exact daily trainer query has no racing override");
+
+  const mizunoRaceTerms = buildCatalogSearchTerms({
+    rawQuery: "Mizuno scarpe da corsa per mezza maratona",
+    keywords: [],
+    brand: "Mizuno",
+    productType: "shoes",
+    useCase: "road_racing",
+    entityTokens: [],
+  });
+  assert(
+    mizunoRaceTerms.some((t) => /wave rebellion pro|wave rebellion flash/i.test(t)),
+    `Expected Mizuno racing flagships in terms, got: ${JSON.stringify(mizunoRaceTerms)}`,
+  );
+
+  // 6. Descriptive trail GTX & padel control queries produce ZERO entityTokens and proper terms
+  assertEq(extractSpecificEntityTokens("Scarpe trail impermeabili Gore-Tex per fango", null), [], "'fango' must NOT become an entity token");
+  assertEq(
+    extractSpecificEntityTokens("Racchetta da padel per livello intermedio orientata al controllo sotto 150 euro", null),
+    [],
+    "'orientata'/'livello'/'intermedio'/'controllo' must NOT become entity tokens",
+  );
+  const gtxFangoTerms = buildCatalogSearchTerms({
+    rawQuery: "Scarpe trail impermeabili Gore-Tex per fango",
+    keywords: [],
+    brand: null,
+    productType: "trail_shoes",
+    useCase: "trail_waterproof",
+    entityTokens: [],
+  });
+  assert(
+    gtxFangoTerms.some((t) => /\bgtx\b|\bwaterproof\b/i.test(t)),
+    `Expected gtx/waterproof terms for trail_waterproof, got: ${JSON.stringify(gtxFangoTerms)}`,
+  );
+
+  // 7. Reject caps, casual VL Court & brandless 1-word "Star" on running queries
+  const snapbackInShoes = {
+    canonical_name: "Mitchell And Ness Hip Hop History Current Pro Crown Boston Celtics",
+    brand: "Mitchell And Ness",
+    category: "shoes",
+    gender: "Unisex",
+    best_price: 35,
+    offers: [{ title: "Mitchell And Ness Snapback Boston Celtics", url: "https://example.com/cap" }],
+  };
+  const vlCourt = {
+    canonical_name: "Adidas Vl Court 3 0",
+    brand: "Adidas",
+    category: "shoes",
+    gender: "Uomo",
+    best_price: 35,
+    offers: [{ title: "Adidas VL Court 3.0 Scarpe", url: "https://example.com/vlcourt" }],
+  };
+  const starJunk = {
+    canonical_name: "Star",
+    brand: null,
+    category: "shoes",
+    gender: "Donna",
+    best_price: 41.94,
+    offers: [{ title: "Star", url: "https://example.com/star" }],
+  };
+  assertEq(isProductCompatible(snapbackInShoes, "shoes", "Scarpe running non Nike"), false, "Snapback cap rejected for running shoes");
+  assertEq(isProductCompatible(vlCourt, "shoes", "Scarpe running non Nike"), false, "Adidas VL Court casual shoe rejected for running query");
+  assertEq(isProductCompatible(starJunk, "shoes", "Scarpe da corsa da gara per mezza maratona"), false, "1-word brandless 'Star' rejected");
+  const bullpadelShoe = {
+    canonical_name: "Bullpadel Padel Perf Comfort 26v Alejandra Salazar",
+    brand: "Bullpadel",
+    category: "shoes",
+    gender: "Donna",
+    best_price: 66.5,
+    offers: [{ title: "Bullpadel Comfort 26v Padel", url: "https://example.com/padel-shoe" }],
+  };
+  assertEq(
+    isProductCompatible(bullpadelShoe, "shoes", "Peso 85 kg e ho spesso dolore alle ginocchia, cerco scarpe da corsa molto ammortizzate"),
+    false,
+    "Padel court shoe rejected for running max-cushion query",
+  );
+
+  // 8. Extended colorway cleanup & On brand prefix normalization
+  assertEq(
+    cleanDisplayProductName("Asics Nimbus 28 Sunny Sizzle Sky Sun Peach", [{ title: "Asics Gel Nimbus 28 Sunny Sizzle" }]),
+    "Asics Nimbus 28",
+    "Strips Sunny Sizzle colorway",
+  );
+  assertEq(
+    cleanDisplayProductName("Hoka Clifton 11 Glm Polvere", [{ title: "Hoka Clifton 11 Women" }]),
+    "Hoka Clifton 11",
+    "Strips Glm Polvere colorway",
+  );
+  assertEq(
+    cleanDisplayProductName("Garmin Forerunner 570 42mm Bone Raspberry Mango", [{ title: "Garmin Forerunner 570 42mm" }]),
+    "Garmin Forerunner 570 42mm",
+    "Strips Bone Raspberry Mango colorway",
+  );
+  assertEq(
+    cleanDisplayProductName("Garmin Montre Connectee Forerunner 265 AMOLED", [{ title: "Garmin Forerunner 265" }]),
+    "Garmin Forerunner 265 AMOLED",
+    "Strips French Montre Connectee prefix",
+  );
+  assertEq(
+    cleanDisplayProductName("Cloudmonster 3 Limelight Seedling", [{ title: "On Cloudmonster 3" }], "On"),
+    "On Cloudmonster 3",
+    "Prepends On brand and strips Limelight Seedling",
+  );
+
+  // 9. Regressions from live benchmark v34: max cushion, bare Hoka brand -> shoes
+  assertEq(
+    extractSpecificEntityTokens("Peso 85 kg e ho spesso dolore alle ginocchia, cerco scarpe da corsa molto ammortizzate", null),
+    [],
+    "'spesso' must NOT become an entity token",
+  );
+  const mcTerms = buildCatalogSearchTerms({
+    rawQuery: "Peso 85 kg e ho spesso dolore alle ginocchia, cerco scarpe da corsa molto ammortizzate",
+    keywords: [],
+    brand: null,
+    productType: "shoes",
+    useCase: "max_cushion",
+    entityTokens: [],
+  });
+  assert(
+    mcTerms.some((t) => /nimbus|bondi|glycerin|vomero/i.test(t)),
+    `Expected max_cushion flagships in terms, got: ${JSON.stringify(mcTerms)}`,
+  );
+  assertEq(
+    detectSingleProductType("Vorrei acquistare le Hoka da donna taglia 40"),
+    "shoes",
+    "Bare running-shoe brand Hoka + size defaults to shoes",
+  );
+  const raceBrandlessTerms = buildCatalogSearchTerms({
+    rawQuery: "Scarpe da corsa da gara per mezza maratona",
+    keywords: [],
+    brand: null,
+    productType: "shoes",
+    useCase: "road_racing",
+    entityTokens: [],
+  });
+  assert(
+    raceBrandlessTerms.some((t) => /vaporfly|adios pro|endorphin pro|metaspeed/i.test(t)),
+    `Expected brandless racing flagships in terms, got: ${JSON.stringify(raceBrandlessTerms)}`,
+  );
 });

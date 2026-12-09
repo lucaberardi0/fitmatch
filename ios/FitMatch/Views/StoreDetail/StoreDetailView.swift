@@ -38,6 +38,7 @@ struct StoreDetailView: View {
     @ObservedObject private var followedManager = FollowedStoresManager.shared
     @ObservedObject private var prefsManager = UserPreferencesManager.shared
     @Namespace private var storeZoomNamespace
+    @Namespace private var storeCategoryNamespace
 
     @State private var storeDetails: StoreDetailResponse?
     @State private var products: [StoreShowcaseProduct] = []
@@ -462,9 +463,9 @@ struct StoreDetailView: View {
                     .padding(.horizontal, 22)
                     .frame(height: 38)
                     .background(isFollowed ? Color.shopSurface : Color.shopDark)
-                    .clipShape(Capsule())
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
-                        Capsule()
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .stroke(isFollowed ? Color.shopBorder : Color.clear, lineWidth: 1)
                     )
                 }
@@ -484,9 +485,10 @@ struct StoreDetailView: View {
                     .padding(.horizontal, 18)
                     .frame(height: 38)
                     .background(Color.shopSurface)
-                    .clipShape(Capsule())
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(
-                        Capsule().stroke(Color.shopBorder, lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(Color.shopBorder, lineWidth: 1)
                     )
                 }
                 .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.92))
@@ -495,186 +497,155 @@ struct StoreDetailView: View {
         }
     }
 
-    // MARK: - 3. Dynamic Category Pills
+    // MARK: - 3. Borderless Dynamic Category Strip
 
     private var categoryPillsStrip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                categoryPill(id: "tutti", label: "Tutti")
+            HStack(spacing: 4) {
+                ShopInlineFilterTab(
+                    title: "Tutti",
+                    isSelected: selectedCategory == "tutti",
+                    namespace: storeCategoryNamespace,
+                    matchedId: "store_cat_tab"
+                ) {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        selectedCategory = "tutti"
+                    }
+                }
 
                 ForEach(dynamicCategories) { cat in
-                    categoryPill(id: cat.id, label: cat.label)
+                    ShopInlineFilterTab(
+                        title: cat.label,
+                        isSelected: selectedCategory == cat.id,
+                        namespace: storeCategoryNamespace,
+                        matchedId: "store_cat_tab"
+                    ) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            selectedCategory = cat.id
+                        }
+                    }
                 }
             }
             .padding(.horizontal, ShopLayout.screenPadding)
         }
     }
 
-    private func categoryPill(id: String, label: String) -> some View {
-        let isSelected = selectedCategory == id
-        return Button(action: {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            withAnimation(.easeOut(duration: 0.18)) {
-                selectedCategory = id
-            }
-        }) {
-            Text(label)
-                .font(.system(size: 13.5, weight: isSelected ? .bold : .semibold, design: .rounded))
-                .foregroundColor(isSelected ? .white : .shopDark)
-                .padding(.horizontal, 14)
-                .frame(height: 34)
-                .background(isSelected ? Color.shopDark : Color.shopSurface)
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule().stroke(isSelected ? Color.clear : Color.shopBorder, lineWidth: 1)
-                )
-        }
-        .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.92))
-    }
-
-    // MARK: - 4. Compact Filter & Sort Strip
+    // MARK: - 4. Borderless Utility Filter & Sort Strip
 
     private var filterAndSortStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                // Sort Menu Chip
-                Menu {
-                    ForEach(StoreSortOption.allCases) { option in
-                        if option != .discount || hasDiscountsInStore {
-                            Button(action: {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                selectedSort = option
-                            }) {
-                                Label(
-                                    option.label,
-                                    systemImage: selectedSort == option ? "checkmark" : ""
-                                )
-                            }
-                        }
-                    }
-                } label: {
-                    let active = selectedSort != .recommended
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text(selectedSort.compactLabel)
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    }
-                    .foregroundColor(active ? .white : .shopDark)
-                    .padding(.horizontal, 12)
-                    .frame(height: 32)
-                    .background(active ? Color.shopDark : Color.white)
-                    .clipShape(Capsule())
-                    .overlay(
-                        Capsule().stroke(active ? Color.clear : Color.shopBorder, lineWidth: 1)
-                    )
-                }
+        VStack(spacing: 8) {
+            Rectangle()
+                .fill(Color.shopBorder.opacity(0.55))
+                .frame(height: 1)
+                .padding(.horizontal, ShopLayout.screenPadding)
 
-                // Preferred Size Quick Filter
-                if let prefSize = activePreferredSize {
-                    Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        onlyMySize.toggle()
-                    }) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "ruler")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text("Taglia \(prefSize)")
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        }
-                        .foregroundColor(onlyMySize ? .white : .shopDark)
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .background(onlyMySize ? Color.shopDark : Color.white)
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule().stroke(onlyMySize ? Color.clear : Color.shopBorder, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.92))
-                }
-
-                // On Sale Quick Toggle (only if store has discounts)
-                if hasDiscountsInStore {
-                    Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        onlyDiscounted.toggle()
-                    }) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "tag")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text("In sconto")
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        }
-                        .foregroundColor(onlyDiscounted ? .white : .shopDark)
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .background(onlyDiscounted ? Color.shopDark : Color.white)
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule().stroke(onlyDiscounted ? Color.clear : Color.shopBorder, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.92))
-                }
-
-                // Brand Picker Menu (only for multi-brand stores)
-                if isMultiBrandStore {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    // Sort Menu
                     Menu {
-                        Button(action: { selectedBrand = nil }) {
-                            Label("Tutti i brand", systemImage: selectedBrand == nil ? "checkmark" : "")
-                        }
-                        Divider()
-                        ForEach(dynamicBrands) { brand in
-                            Button(action: {
-                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                selectedBrand = brand.name
-                            }) {
-                                Label(
-                                    "\(brand.name) (\(brand.count))",
-                                    systemImage: selectedBrand?.caseInsensitiveCompare(brand.name) == .orderedSame ? "checkmark" : ""
-                                )
+                        ForEach(StoreSortOption.allCases) { option in
+                            if option != .discount || hasDiscountsInStore {
+                                Button(action: {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    selectedSort = option
+                                }) {
+                                    Label(
+                                        option.label,
+                                        systemImage: selectedSort == option ? "checkmark" : ""
+                                    )
+                                }
                             }
                         }
                     } label: {
-                        let active = selectedBrand != nil
-                        HStack(spacing: 5) {
-                            Text(selectedBrand ?? "Brand")
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 10, weight: .bold))
-                        }
-                        .foregroundColor(active ? .white : .shopDark)
-                        .padding(.horizontal, 12)
-                        .frame(height: 32)
-                        .background(active ? Color.shopDark : Color.white)
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule().stroke(active ? Color.clear : Color.shopBorder, lineWidth: 1)
+                        ShopUtilityControlLabel(
+                            icon: "arrow.up.arrow.down",
+                            title: selectedSort.compactLabel,
+                            trailingChevron: true,
+                            isActive: selectedSort != .recommended
                         )
                     }
-                }
 
-                // Quick Reset Chip when any filter is active
-                if hasActiveFilters {
-                    Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        resetFilters()
-                    }) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .bold))
-                            Text("Azzera")
-                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    // Preferred Size Quick Filter
+                    if let prefSize = activePreferredSize {
+                        Button(action: {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            onlyMySize.toggle()
+                        }) {
+                            ShopUtilityControlLabel(
+                                icon: "ruler",
+                                title: "Taglia \(prefSize)",
+                                isActive: onlyMySize
+                            )
                         }
-                        .foregroundColor(.shopTextMuted)
-                        .padding(.horizontal, 10)
-                        .frame(height: 32)
+                        .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.9))
                     }
-                    .buttonStyle(.plain)
+
+                    // On Sale Quick Toggle (only if store has discounts)
+                    if hasDiscountsInStore {
+                        Button(action: {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            onlyDiscounted.toggle()
+                        }) {
+                            ShopUtilityControlLabel(
+                                icon: "tag",
+                                title: "In sconto",
+                                isActive: onlyDiscounted
+                            )
+                        }
+                        .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.9))
+                    }
+
+                    // Brand Picker Menu (only for multi-brand stores)
+                    if isMultiBrandStore {
+                        Menu {
+                            Button(action: { selectedBrand = nil }) {
+                                Label("Tutti i brand", systemImage: selectedBrand == nil ? "checkmark" : "")
+                            }
+                            Divider()
+                            ForEach(dynamicBrands) { brand in
+                                Button(action: {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    selectedBrand = brand.name
+                                }) {
+                                    Label(
+                                        "\(brand.name) (\(brand.count))",
+                                        systemImage: selectedBrand?.caseInsensitiveCompare(brand.name) == .orderedSame ? "checkmark" : ""
+                                    )
+                                }
+                            }
+                        } label: {
+                            ShopUtilityControlLabel(
+                                title: selectedBrand ?? "Brand",
+                                trailingChevron: true,
+                                isActive: selectedBrand != nil
+                            )
+                        }
+                    }
+
+                    // Quick Reset when any filter is active
+                    if hasActiveFilters {
+                        Button(action: {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            resetFilters()
+                        }) {
+                            Text("Azzera")
+                                .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                                .foregroundColor(.shopTextMuted)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 6)
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+                .padding(.horizontal, ShopLayout.screenPadding)
             }
-            .padding(.horizontal, ShopLayout.screenPadding)
+
+            Rectangle()
+                .fill(Color.shopBorder.opacity(0.55))
+                .frame(height: 1)
+                .padding(.horizontal, ShopLayout.screenPadding)
         }
     }
 

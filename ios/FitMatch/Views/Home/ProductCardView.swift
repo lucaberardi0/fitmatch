@@ -75,10 +75,10 @@ struct ShopProductCardBadgeView: View {
         Text(label)
             .font(.system(size: 10.5, weight: .bold, design: .rounded))
             .foregroundColor(foreground)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
             .background(background)
-            .clipShape(Capsule())
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 }
 

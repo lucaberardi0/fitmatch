@@ -26,6 +26,7 @@ struct NotificationsView: View {
     @State private var selectedProduct: MatchedProduct? = nil
     @State private var navigatingStoreId: String? = nil
     @State private var navigatingStoreName: String? = nil
+    @Namespace private var notifFilterNamespace
 
     private var filteredNotifications: [AppNotification] {
         switch selectedFilter {
@@ -131,23 +132,10 @@ struct NotificationsView: View {
             }
             .buttonStyle(ShopCardPressStyle.icon)
 
-            // Title & Unread Count Pill
-            HStack(spacing: 8) {
-                Text("Notifiche")
-                    .font(.system(size: 22, weight: .bold, design: .rounded))
-                    .foregroundColor(Color.shopDark)
-
-                if notifManager.unreadCount > 0 {
-                    Text("\(notifManager.unreadCount)")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                        .contentTransition(.numericText())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.shopPurple)
-                        .clipShape(Capsule())
-                }
-            }
+            // Title
+            Text("Notifiche")
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .foregroundColor(Color.shopDark)
 
             Spacer()
 
@@ -157,74 +145,55 @@ struct NotificationsView: View {
                     ShopHaptics.tap()
                     notifManager.markAllAsRead()
                 }) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 12))
-                        Text("Lette tutte")
-                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    }
-                    .foregroundColor(Color.shopPurple)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.shopPurple.opacity(0.1))
-                    .clipShape(Capsule())
+                    Text("Segna lette")
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .foregroundColor(.shopPurple)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(ShopCardPressStyle.pill)
+                .buttonStyle(ShopCardPressStyle.row)
             }
         }
     }
 
-    // MARK: - Filter Pills Bar
+    // MARK: - Borderless Filter Bar
 
     private var filterPillsBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(NotificationFilter.allCases) { filter in
-                    let isSelected = selectedFilter == filter
-                    let count: Int = {
-                        switch filter {
-                        case .all: return notifManager.notifications.count
-                        case .priceDrop: return notifManager.notifications.filter { $0.type == .priceDrop }.count
-                        case .backInStock: return notifManager.notifications.filter { $0.type == .backInStock }.count
-                        case .promo: return notifManager.notifications.filter { $0.type == .promo }.count
-                        }
-                    }()
+        VStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(NotificationFilter.allCases) { filter in
+                        let isSelected = selectedFilter == filter
+                        let count: Int = {
+                            switch filter {
+                            case .all: return notifManager.notifications.count
+                            case .priceDrop: return notifManager.notifications.filter { $0.type == .priceDrop }.count
+                            case .backInStock: return notifManager.notifications.filter { $0.type == .backInStock }.count
+                            case .promo: return notifManager.notifications.filter { $0.type == .promo }.count
+                            }
+                        }()
 
-                    Button(action: {
-                        ShopHaptics.tap()
-                        withAnimation(ShopMotion.pillSlide) {
-                            selectedFilter = filter
-                        }
-                    }) {
-                        HStack(spacing: 5) {
-                            Image(systemName: filter.icon)
-                                .font(.system(size: 11, weight: .semibold))
-
-                            Text(filter.rawValue)
-                                .font(.system(size: 13, weight: isSelected ? .bold : .medium, design: .rounded))
-
-                            if count > 0 {
-                                Text("\(count)")
-                                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                                    .foregroundColor(isSelected ? Color.white.opacity(0.9) : Color.shopTextMuted)
+                        ShopInlineFilterTab(
+                            title: filter.rawValue,
+                            count: count > 0 ? count : nil,
+                            isSelected: isSelected,
+                            namespace: notifFilterNamespace,
+                            matchedId: "notif_filter_tab"
+                        ) {
+                            ShopHaptics.tap()
+                            withAnimation(ShopMotion.pillSlide) {
+                                selectedFilter = filter
                             }
                         }
-                        .foregroundColor(isSelected ? .white : Color(red: 60/255, green: 60/255, blue: 70/255))
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 7)
-                        .background(
-                            Capsule()
-                                .fill(isSelected ? Color(red: 25/255, green: 25/255, blue: 30/255) : Color.white)
-                                .shadow(color: Color.black.opacity(isSelected ? 0.08 : 0.03), radius: 4, x: 0, y: 1)
-                        )
-                        .overlay(
-                            isSelected ? nil : Capsule().stroke(Color.black.opacity(0.06), lineWidth: 1)
-                        )
                     }
-                    .buttonStyle(ShopCardPressStyle.pill)
                 }
+                .padding(.horizontal, ShopLayout.screenPadding)
             }
-            .padding(.horizontal, 16)
+
+            Rectangle()
+                .fill(Color.shopBorder.opacity(0.6))
+                .frame(height: 1)
+                .padding(.horizontal, ShopLayout.screenPadding)
         }
     }
 
@@ -352,22 +321,18 @@ struct NotificationCard: View {
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 10) {
-                // Top Meta Row: Badge Pill + Time Ago + Unread Indicator
-                HStack(alignment: .center) {
-                    HStack(spacing: 5) {
+                // Top Meta Row: Type Label + Store + Time Ago + Unread Indicator
+                HStack(alignment: .center, spacing: 6) {
+                    HStack(spacing: 4) {
                         Image(systemName: notification.type.iconName)
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.system(size: 10.5, weight: .bold))
                         Text(notification.type.title)
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
                     }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3.5)
-                    .background(notification.type.badgeColor)
-                    .clipShape(Capsule())
+                    .foregroundColor(notification.type.badgeColor)
 
                     if let store = notification.storeName {
-                        Text("•  \(store)")
+                        Text("· \(store)")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(Color.shopDark)
                             .lineLimit(1)
@@ -460,13 +425,9 @@ struct NotificationCard: View {
                         }
 
                         if let savings = notification.savingsAmount {
-                            Text("Risparmi €\(String(format: "%.0f", savings))")
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                                .foregroundColor(Color(red: 228/255, green: 42/255, blue: 38/255))
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(Color(red: 228/255, green: 42/255, blue: 38/255).opacity(0.1))
-                                .clipShape(Capsule())
+                            Text("−\(Int(savings.rounded())) €")
+                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                .foregroundColor(.shopGreen)
                         }
 
                         Spacer()

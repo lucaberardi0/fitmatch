@@ -579,3 +579,93 @@ struct ShopFlowLayout: Layout {
         }
     }
 }
+
+// MARK: - Shared Borderless Inline Filter & Utility Primitives
+
+/// Clean borderless horizontal filter tab used across Offerte, Segui già, Salvati, Store Detail, and Notifiche.
+/// Unselected items render as quiet muted text with zero borders; active item gets a subtle rounded tint.
+struct ShopInlineFilterTab: View {
+    let title: String
+    var count: Int? = nil
+    let isSelected: Bool
+    var accentColor: Color = .shopDark
+    var namespace: Namespace.ID? = nil
+    var matchedId: String? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                    .foregroundColor(isSelected ? accentColor : .shopTextMuted)
+                    .lineLimit(1)
+
+                if let count, count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundColor(isSelected ? accentColor.opacity(0.75) : .shopTextMuted.opacity(0.75))
+                        .contentTransition(.numericText())
+                }
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6.5)
+            .background {
+                if isSelected {
+                    if let namespace, let matchedId {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(accentColor.opacity(0.08))
+                            .matchedGeometryEffect(id: matchedId, in: namespace)
+                    } else {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(accentColor.opacity(0.08))
+                    }
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.88))
+    }
+}
+
+/// Quiet borderless inline utility control label for Sort, Filter, and Brand menus/buttons.
+struct ShopUtilityControlLabel: View {
+    var icon: String? = nil
+    let title: String
+    var trailingChevron: Bool = false
+    var isActive: Bool = false
+    var badgeCount: Int = 0
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let icon {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .semibold))
+            }
+
+            Text(title)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+
+            if badgeCount > 0 {
+                Text("(\(badgeCount))")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .contentTransition(.numericText())
+            }
+
+            if trailingChevron {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9.5, weight: .bold))
+            }
+        }
+        .foregroundColor(isActive ? .shopPurple : .shopTextMuted)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 6)
+        .background(
+            isActive
+                ? RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.shopPurpleLight.opacity(0.75))
+                : nil
+        )
+        .contentShape(Rectangle())
+    }
+}

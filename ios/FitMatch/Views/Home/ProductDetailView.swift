@@ -1303,32 +1303,22 @@ struct ProductDetailView: View {
     @ViewBuilder
     private var stockBadgeRow: some View {
         if let current = currentOffer, current.in_stock == false {
-            HStack {
+            HStack(spacing: 5) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
                 Text("Non disponibile")
-                    .font(.system(size: 11.5, weight: .bold))
-                    .foregroundColor(Color(red: 220/255, green: 38/255, blue: 38/255))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color(red: 254/255, green: 242/255, blue: 242/255))
-                    .clipShape(Capsule())
-                Spacer()
+                    .font(.system(size: 12.5, weight: .semibold))
             }
+            .foregroundColor(.shopRed)
             .padding(.bottom, 8)
         } else if hasVerifiedPriceHistoryChart, priceHistory?.is_all_time_low == true {
-            HStack {
-                HStack(spacing: 4) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 10, weight: .bold))
-                    Text("Minimo storico verificato")
-                        .font(.system(size: 11.5, weight: .bold))
-                }
-                .foregroundColor(.shopPurple)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(Color.shopPurpleLight)
-                .clipShape(Capsule())
-                Spacer()
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .bold))
+                Text("Minimo storico verificato")
+                    .font(.system(size: 12.5, weight: .semibold))
             }
+            .foregroundColor(.shopPurple)
             .padding(.bottom, 8)
         }
     }
@@ -1480,9 +1470,9 @@ struct ProductDetailView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 38)
                         .background(isSel ? Color.shopDark : (isOtherStoreOnly ? Color.shopSurface.opacity(0.65) : Color.white))
-                        .clipShape(Capsule())
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
-                            Capsule().stroke(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(
                                 isSel ? Color.shopDark : (isPref ? Color.shopPurple.opacity(0.55) : Color(red: 226/255, green: 227/255, blue: 231/255)),
                                 style: isOtherStoreOnly && !isSel ? StrokeStyle(lineWidth: 1, dash: [4, 3]) : StrokeStyle(lineWidth: 1)
                             )
@@ -1491,7 +1481,7 @@ struct ProductDetailView: View {
                     .buttonStyle(ShopCardPressStyle.pill)
                 }
 
-                // Expand / Collapse Pill Button
+                // Expand / Collapse Button
                 if allSizes.count > 6 {
                     Button(action: {
                         withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
@@ -1504,9 +1494,9 @@ struct ProductDetailView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 38)
                             .background(Color.shopSurface)
-                            .clipShape(Capsule())
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .overlay(
-                                Capsule().stroke(Color(red: 226/255, green: 227/255, blue: 231/255), lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color(red: 226/255, green: 227/255, blue: 231/255), lineWidth: 1)
                             )
                     }
                     .buttonStyle(.plain)
@@ -1616,9 +1606,9 @@ struct ProductDetailView: View {
                                 .padding(.trailing, 14)
                                 .frame(height: 40)
                                 .background(isSel ? Color.shopDark : Color.white)
-                                .clipShape(Capsule())
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .overlay(
-                                    Capsule().stroke(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
                                         isSel ? Color.shopDark : Color(red: 226/255, green: 227/255, blue: 231/255),
                                         lineWidth: isSel ? 1.5 : 1
                                     )
@@ -2060,50 +2050,79 @@ struct ProductDetailView: View {
                         }
                     }
 
-                    // Action Pill Buttons (clean full labels, zero manual truncation)
-                    HStack(spacing: 10) {
+                    // Clean Grouped Action Links (zero pills)
+                    VStack(spacing: 0) {
                         Button(action: { showingReturnPolicySheet = true }) {
-                            Text("Politica di reso")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.shopDark)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .background(Color(red: 244/255, green: 244/255, blue: 246/255))
-                                .clipShape(Capsule())
+                            HStack(spacing: 10) {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(.shopTextMuted)
+                                Text("Politica di reso")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundColor(.shopDark)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(.shopTextMuted.opacity(0.75))
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+
+                        Divider().padding(.leading, 14)
 
                         Button(action: { showingShippingInfoSheet = true }) {
-                            Text("Info spedizioni")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.shopDark)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
-                                .background(Color(red: 244/255, green: 244/255, blue: 246/255))
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    // Visit Store Pill Button
-                    if let offer = currentOffer {
-                        Button(action: {
-                            navigateToStore = true
-                        }) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "storefront")
+                            HStack(spacing: 10) {
+                                Image(systemName: "box.truck")
                                     .font(.system(size: 13, weight: .semibold))
-                                Text("Visita vetrina \(offer.store_name)")
-                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(.shopTextMuted)
+                                Text("Info spedizioni")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundColor(.shopDark)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(.shopTextMuted.opacity(0.75))
                             }
-                            .foregroundColor(.shopDark)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 44)
-                            .background(Color(red: 244/255, green: 244/255, blue: 246/255))
-                            .clipShape(Capsule())
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+
+                        if let offer = currentOffer {
+                            Divider().padding(.leading, 14)
+
+                            Button(action: {
+                                navigateToStore = true
+                            }) {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "storefront")
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(.shopPurple)
+                                    Text("Visita vetrina \(offer.store_name)")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundColor(.shopPurple)
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundColor(.shopPurple.opacity(0.75))
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
+                    .background(Color.shopSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Color.shopBorder.opacity(0.75), lineWidth: 1)
+                    )
                 }
                 .padding(.bottom, 18)
             }
@@ -2130,18 +2149,6 @@ struct ProductDetailView: View {
 
                     Spacer()
 
-                    Text(
-                        product.offers.count > distinctStoreCount
-                            ? "\(distinctStoreCount) \(distinctStoreCount == 1 ? "negozio" : "negozi") · \(product.offers.count) off."
-                            : "\(distinctStoreCount) \(distinctStoreCount == 1 ? "negozio" : "negozi")"
-                    )
-                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                    .foregroundColor(.shopPurple)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Color.shopPurpleLight)
-                    .clipShape(Capsule())
-
                     if isHydratingOffers {
                         ProgressView()
                             .scaleEffect(0.7)
@@ -2149,16 +2156,20 @@ struct ProductDetailView: View {
                     }
                 }
 
+                let storeScopeLabel = product.offers.count > distinctStoreCount
+                    ? "\(distinctStoreCount) \(distinctStoreCount == 1 ? "negozio" : "negozi") · \(product.offers.count) offerte"
+                    : "\(distinctStoreCount) \(distinctStoreCount == 1 ? "negozio" : "negozi")"
+
                 if distinctStoreCount > 1, let savings = product.cross_store_savings, savings > 1.0 {
                     HStack(spacing: 4) {
                         Image(systemName: "tag.fill")
                             .font(.system(size: 11, weight: .bold))
-                        Text("Risparmi fino a €\(String(format: "%.2f", savings)) confrontando i negozi · ordinati per prezzo totale")
+                        Text("\(storeScopeLabel) · Risparmi fino a €\(String(format: "%.2f", savings))")
                             .font(.system(size: 12.5, weight: .semibold))
                     }
                     .foregroundColor(.shopGreen)
                 } else {
-                    Text("Ordinate per prezzo totale inclusa spedizione")
+                    Text("\(storeScopeLabel) · Ordinate per prezzo totale")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(.shopTextMuted)
                 }
@@ -2175,18 +2186,9 @@ struct ProductDetailView: View {
                     Spacer()
 
                     if let sz = selectedSize {
-                        HStack(spacing: 4) {
-                            Text("Filtro:")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(.shopTextMuted)
-                            Text("Tg. \(sz)")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(.shopPurple)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.shopPurpleLight)
-                        .clipShape(Capsule())
+                        Text("Taglia \(sz)")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundColor(.shopPurple)
                     }
                 }
                 .padding(.top, 2)
@@ -2271,6 +2273,13 @@ struct ProductDetailView: View {
                                             .lineLimit(1)
                                     }
                                 }
+
+                                if let v = offer.displayVariant, !v.isEmpty {
+                                    Text(v)
+                                        .font(.system(size: 11, weight: .medium))
+                                        .foregroundColor(.shopTextMuted)
+                                        .lineLimit(1)
+                                }
                             }
 
                             Spacer()
@@ -2281,7 +2290,7 @@ struct ProductDetailView: View {
                                     .font(.system(size: 18, weight: .heavy, design: .rounded))
                                     .foregroundColor(.shopDark)
 
-                                HStack(spacing: 4) {
+                                HStack(spacing: 5) {
                                     if let orig = offer.formattedOriginalPrice {
                                         Text(orig)
                                             .font(.system(size: 11.5))
@@ -2291,12 +2300,8 @@ struct ProductDetailView: View {
 
                                     if let badge = offer.discountBadge {
                                         Text(badge)
-                                            .font(.system(size: 10, weight: .bold))
-                                            .foregroundColor(Color(red: 220/255, green: 38/255, blue: 38/255))
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1.5)
-                                            .background(Color(red: 254/255, green: 242/255, blue: 242/255))
-                                            .clipShape(Capsule())
+                                            .font(.system(size: 11.5, weight: .bold))
+                                            .foregroundColor(.shopRed)
                                     }
                                 }
                             }
@@ -2309,44 +2314,21 @@ struct ProductDetailView: View {
                                     BestPriceBadge()
                                 }
 
-                                if let v = offer.displayVariant, !v.isEmpty {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "paintpalette.fill")
-                                            .font(.system(size: 9))
-                                        Text(v)
-                                            .font(.system(size: 10.5, weight: .medium))
-                                            .lineLimit(1)
-                                    }
-                                    .foregroundColor(.shopTextMuted)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2.5)
-                                    .background(Color(red: 244/255, green: 245/255, blue: 248/255))
-                                    .clipShape(Capsule())
-                                }
-
                                 Spacer()
 
-                                // Shipping badge / total cost
+                                // Shipping & total cost (clean inline typography)
                                 HStack(spacing: 4) {
                                     if offer.isFreeShipping {
-                                        HStack(spacing: 3) {
-                                            Image(systemName: "shippingbox.fill")
-                                                .font(.system(size: 9.5))
-                                            Text("Sped. Gratis")
-                                                .font(.system(size: 10.5, weight: .bold))
-                                        }
-                                        .foregroundColor(.shopGreen)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2.5)
-                                        .background(Color.shopGreenLight)
-                                        .clipShape(Capsule())
+                                        Text("Sped. gratis")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundColor(.shopGreen)
                                     } else {
                                         Text(offer.formattedShipping)
                                             .font(.system(size: 11))
                                             .foregroundColor(.shopTextMuted)
                                     }
 
-                                    Text("• Tot. \(offer.formattedTotalPrice)")
+                                    Text("· Tot. \(offer.formattedTotalPrice)")
                                         .font(.system(size: 11, weight: .bold))
                                         .foregroundColor(.shopDark)
                                 }
@@ -2442,9 +2424,9 @@ struct ProductDetailView: View {
                             .padding(.horizontal, 14)
                             .padding(.vertical, 11)
                             .background((isBest && hasSize) ? Color.shopPurple : Color(red: 244/255, green: 245/255, blue: 248/255))
-                            .clipShape(Capsule())
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .overlay(
-                                Capsule().stroke((isBest && hasSize) ? Color.clear : Color(red: 228/255, green: 229/255, blue: 234/255), lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 12, style: .continuous).stroke((isBest && hasSize) ? Color.clear : Color(red: 228/255, green: 229/255, blue: 234/255), lineWidth: 1)
                             )
                         }
                         .buttonStyle(.plain)
@@ -2489,7 +2471,7 @@ struct ProductDetailView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
                         .background(Color.shopPurpleLight.opacity(0.5))
-                        .clipShape(Capsule())
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .buttonStyle(ShopCardPressStyle.pill)
                 }
@@ -2818,15 +2800,11 @@ struct PriceHistorySectionView: View {
                             if history.is_all_time_low {
                                 HStack(spacing: 3) {
                                     Image(systemName: "sparkles")
-                                        .font(.system(size: 9, weight: .bold))
+                                        .font(.system(size: 9.5, weight: .bold))
                                     Text("Minimo storico")
-                                        .font(.system(size: 10, weight: .bold))
+                                        .font(.system(size: 11, weight: .bold))
                                 }
                                 .foregroundColor(.shopPurple)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.shopPurpleLight)
-                                .clipShape(Capsule())
                             }
                         }
 

@@ -45,14 +45,14 @@ struct BestPriceBadge: View {
         HStack(spacing: 3.5) {
             Image(systemName: "sparkles")
                 .font(.system(size: 9, weight: .bold))
-            Text("MIGLIOR PREZZO")
-                .font(.system(size: 9, weight: .heavy, design: .rounded))
+            Text("Miglior prezzo")
+                .font(.system(size: 10.5, weight: .bold, design: .rounded))
         }
-        .foregroundColor(.white)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3.5)
-        .background(Color.shopPurple)
-        .cornerRadius(6)
+        .foregroundColor(.shopPurple)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(Color.shopPurpleLight)
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 

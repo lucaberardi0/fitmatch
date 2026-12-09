@@ -45,6 +45,7 @@ struct WishlistView: View {
     @ObservedObject private var supabase = SupabaseManager.shared
     @Environment(\.shopZoomNamespace) private var envZoomNamespace
     @Namespace private var localZoomNamespace
+    @Namespace private var wishlistFilterNamespace
 
     private var activeZoomNamespace: Namespace.ID {
         envZoomNamespace ?? localZoomNamespace
@@ -448,7 +449,7 @@ struct WishlistView: View {
                 .clipShape(RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: ShopLayout.mediumRadius, style: .continuous)
-                        .stroke(Color.shopGreen.opacity(0.28), lineWidth: 1)
+                        .stroke(Color.shopBorder, lineWidth: 1)
                 )
                 .shadow(color: Color.black.opacity(0.03), radius: 6, x: 0, y: 2)
             }
@@ -464,21 +465,9 @@ struct WishlistView: View {
 
         return VStack(alignment: .leading, spacing: 11) {
             HStack {
-                HStack(spacing: 6) {
-                    Text("Collezioni")
-                        .font(.system(size: 19, weight: .bold, design: .rounded))
-                        .foregroundColor(.shopDark)
-
-                    if !availableCollections.isEmpty {
-                        Text("\(availableCollections.count)")
-                            .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                            .foregroundColor(.shopPurple)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.shopPurpleLight)
-                            .clipShape(Capsule())
-                    }
-                }
+                Text("Collezioni")
+                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                    .foregroundColor(.shopDark)
 
                 Spacer()
 
@@ -488,17 +477,15 @@ struct WishlistView: View {
                 }) {
                     HStack(spacing: 4) {
                         Image(systemName: "plus")
-                            .font(.system(size: 11.5, weight: .bold))
+                            .font(.system(size: 12, weight: .bold))
                         Text("Nuova")
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .font(.system(size: 13.5, weight: .semibold, design: .rounded))
                     }
                     .foregroundColor(.shopPurple)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 5.5)
-                    .background(Color.shopPurpleLight)
-                    .clipShape(Capsule())
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(ShopCardPressStyle(scale: 0.95, pressedOpacity: 0.9))
+                .buttonStyle(ShopCardPressStyle.row)
                 .accessibilityLabel("Crea nuova collezione")
             }
             .padding(.horizontal, ShopLayout.screenPadding)
@@ -565,26 +552,56 @@ struct WishlistView: View {
         }
     }
 
-    // MARK: - Collection Section Header (Clean, Overflow-Safe)
+    // MARK: - Collection Section Header (Clean, Inline Sort, Overflow-Safe)
+
+    private var sortMenu: some View {
+        Menu {
+            ForEach(WishlistSortOption.allCases) { option in
+                Button(action: {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(ShopMotion.gridReflow) {
+                        sortOption = option
+                    }
+                }) {
+                    if sortOption == option {
+                        Label(option.rawValue, systemImage: "checkmark")
+                    } else {
+                        Text(option.rawValue)
+                    }
+                }
+            }
+        } label: {
+            if selectedCollectionFilter == "Tutti" {
+                ShopUtilityControlLabel(
+                    title: sortOption.shortLabel,
+                    trailingChevron: true,
+                    isActive: sortOption != .recent
+                )
+            } else {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(sortOption == .recent ? .shopTextMuted : .shopPurple)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+        }
+    }
 
     private var collectionSectionHeader: some View {
         HStack(alignment: .center, spacing: 8) {
             if selectedCollectionFilter == "Tutti" {
-                HStack(spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("Tutti gli articoli")
                         .font(.system(size: 17.5, weight: .bold, design: .rounded))
                         .foregroundColor(.shopDark)
 
                     Text("\(displayItems.count)")
-                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .foregroundColor(.shopTextMuted)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Color.shopSurfaceElevated)
-                        .clipShape(Capsule())
+                        .contentTransition(.numericText())
                 }
             } else {
-                HStack(spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Image(systemName: "folder.fill")
                         .font(.system(size: 13))
                         .foregroundColor(.shopPurple)
@@ -595,37 +612,34 @@ struct WishlistView: View {
                         .lineLimit(1)
 
                     Text("\(displayItems.count)")
-                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .foregroundColor(.shopTextMuted)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Color.shopSurfaceElevated)
-                        .clipShape(Capsule())
+                        .contentTransition(.numericText())
                 }
             }
 
             Spacer(minLength: 8)
 
-            if selectedCollectionFilter != "Tutti" {
-                HStack(spacing: 8) {
+            if selectedCollectionFilter == "Tutti" {
+                sortMenu
+            } else {
+                HStack(spacing: 10) {
                     Button(action: {
                         UIImpactFeedbackGenerator(style: .light).impactOccurred()
                         collectionForAddSheet = selectedCollectionFilter
                         showingAddToCollectionSheet = true
                     }) {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 3) {
                             Image(systemName: "plus")
                                 .font(.system(size: 11, weight: .bold))
                             Text("Aggiungi")
-                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
                         }
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(Color.shopPurple)
-                        .clipShape(Capsule())
+                        .foregroundColor(.shopPurple)
                     }
-                    .buttonStyle(ShopCardPressStyle(scale: 0.95, pressedOpacity: 0.9))
+                    .buttonStyle(ShopCardPressStyle.row)
+
+                    sortMenu
 
                     Menu {
                         Button(action: {
@@ -652,15 +666,10 @@ struct WishlistView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(.shopDark)
-                            .frame(width: 30, height: 30)
-                            .background(Color.white)
-                            .clipShape(Circle())
-                            .overlay(
-                                Circle()
-                                    .stroke(Color.shopBorder, lineWidth: 1)
-                            )
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(.shopTextMuted)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Opzioni collezione")
                 }
@@ -669,121 +678,73 @@ struct WishlistView: View {
         .padding(.horizontal, ShopLayout.screenPadding)
     }
 
-    // MARK: - Filter & Sort Bar
+    // MARK: - Borderless Filter Bar
 
     private var filterAndSortBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                // Sort Menu Pill
-                Menu {
-                    ForEach(WishlistSortOption.allCases) { option in
-                        Button(action: {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            withAnimation(ShopMotion.gridReflow) {
-                                sortOption = option
-                            }
-                        }) {
-                            if sortOption == option {
-                                Label(option.rawValue, systemImage: "checkmark")
-                            } else {
-                                Text(option.rawValue)
+        VStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ShopInlineFilterTab(
+                        title: "Tutti",
+                        isSelected: quickFilter == .all,
+                        namespace: wishlistFilterNamespace,
+                        matchedId: "wishlist_quick_tab"
+                    ) {
+                        ShopHaptics.tap()
+                        withAnimation(ShopMotion.pillSlide) {
+                            quickFilter = .all
+                        }
+                    }
+
+                    ShopInlineFilterTab(
+                        title: "In calo",
+                        count: priceDropItemsCount > 0 ? priceDropItemsCount : nil,
+                        isSelected: quickFilter == .priceDrops,
+                        namespace: wishlistFilterNamespace,
+                        matchedId: "wishlist_quick_tab"
+                    ) {
+                        ShopHaptics.tap()
+                        withAnimation(ShopMotion.pillSlide) {
+                            quickFilter = quickFilter == .priceDrops ? .all : .priceDrops
+                        }
+                    }
+
+                    if hasPreferredOrMonitoredSize {
+                        ShopInlineFilterTab(
+                            title: "Mia taglia",
+                            count: mySizeAvailableCount > 0 ? mySizeAvailableCount : nil,
+                            isSelected: quickFilter == .mySize,
+                            namespace: wishlistFilterNamespace,
+                            matchedId: "wishlist_quick_tab"
+                        ) {
+                            ShopHaptics.tap()
+                            withAnimation(ShopMotion.pillSlide) {
+                                quickFilter = quickFilter == .mySize ? .all : .mySize
                             }
                         }
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.up.arrow.down")
-                            .font(.system(size: 11, weight: .bold))
-                        Text(sortOption.shortLabel)
-                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+
+                    ShopInlineFilterTab(
+                        title: "Alert",
+                        count: activeAlertsCount > 0 ? activeAlertsCount : nil,
+                        isSelected: quickFilter == .activeAlerts,
+                        namespace: wishlistFilterNamespace,
+                        matchedId: "wishlist_quick_tab"
+                    ) {
+                        ShopHaptics.tap()
+                        withAnimation(ShopMotion.pillSlide) {
+                            quickFilter = quickFilter == .activeAlerts ? .all : .activeAlerts
+                        }
                     }
-                    .foregroundColor(sortOption == .recent ? .shopDark : .white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7.5)
-                    .background(sortOption == .recent ? Color.white : Color.shopDark)
-                    .clipShape(Capsule())
-                    .overlay(
-                        Capsule()
-                            .stroke(sortOption == .recent ? Color.shopBorder : Color.clear, lineWidth: 1)
-                    )
                 }
-
-                // Quick Filter: In calo
-                quickFilterPill(
-                    filter: .priceDrops,
-                    icon: "arrow.down.right",
-                    label: "In calo",
-                    count: priceDropItemsCount > 0 ? priceDropItemsCount : nil,
-                    accentColor: .shopGreen
-                )
-
-                // Quick Filter: La mia taglia
-                if hasPreferredOrMonitoredSize {
-                    quickFilterPill(
-                        filter: .mySize,
-                        icon: "checkmark.circle",
-                        label: "La mia taglia",
-                        count: mySizeAvailableCount > 0 ? mySizeAvailableCount : nil,
-                        accentColor: .shopPurple
-                    )
-                }
-
-                // Quick Filter: Alert attivi
-                quickFilterPill(
-                    filter: .activeAlerts,
-                    icon: "bell.fill",
-                    label: "Alert",
-                    count: activeAlertsCount > 0 ? activeAlertsCount : nil,
-                    accentColor: .shopPurple
-                )
+                .padding(.horizontal, ShopLayout.screenPadding)
             }
-            .padding(.horizontal, ShopLayout.screenPadding)
+
+            Rectangle()
+                .fill(Color.shopBorder.opacity(0.6))
+                .frame(height: 1)
+                .padding(.horizontal, ShopLayout.screenPadding)
         }
-    }
-
-    private func quickFilterPill(
-        filter: WishlistQuickFilter,
-        icon: String,
-        label: String,
-        count: Int?,
-        accentColor: Color
-    ) -> some View {
-        let isSelected = quickFilter == filter
-        return Button(action: {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            withAnimation(ShopMotion.pillSlide) {
-                quickFilter = isSelected ? .all : filter
-            }
-        }) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(isSelected ? .white : accentColor)
-
-                Text(label)
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .foregroundColor(isSelected ? .white : .shopDark)
-
-                if let count, count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                        .foregroundColor(isSelected ? .white : .shopTextMuted)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(isSelected ? Color.white.opacity(0.22) : Color.shopSurfaceElevated)
-                        .clipShape(Capsule())
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7.5)
-            .background(isSelected ? Color.shopDark : Color.white)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(isSelected ? Color.clear : Color.shopBorder, lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
     }
 
     // MARK: - Smart Empty Filtered State (Distinguishes Search vs Quick Filter vs Empty Collection)
@@ -1106,7 +1067,7 @@ struct ShopCollectionTileCard: View {
     var body: some View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 7) {
-                ZStack(alignment: .topTrailing) {
+                ZStack {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(Color.shopSurfaceElevated)
                         .frame(width: 132, height: 88)
@@ -1114,24 +1075,12 @@ struct ShopCollectionTileCard: View {
                     previewCollage
                         .frame(width: 132, height: 88)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                    Text("\(itemCount)")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundColor(isSelected ? .white : .shopDark)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule()
-                                .fill(isSelected ? Color.shopPurple : Color.white)
-                        )
-                        .shadow(color: Color.black.opacity(0.08), radius: 3, x: 0, y: 1)
-                        .padding(6)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                        .foregroundColor(isSelected ? .shopPurple : .shopDark)
+                        .foregroundColor(.shopDark)
                         .lineLimit(1)
 
                     Text(itemCount == 1 ? "1 articolo" : "\(itemCount) articoli")
@@ -1143,17 +1092,17 @@ struct ShopCollectionTileCard: View {
             .padding(6)
             .background(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(isSelected ? Color.shopPurpleLight.opacity(0.65) : Color.white)
+                    .fill(Color.white)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .stroke(
-                        isSelected ? Color.shopPurple : Color.shopBorder,
-                        lineWidth: isSelected ? 2 : 1
+                        isSelected ? Color.shopDark : Color.shopBorder,
+                        lineWidth: isSelected ? 1.5 : 1
                     )
             )
             .shadow(
-                color: isSelected ? Color.shopPurple.opacity(0.12) : Color.black.opacity(0.03),
+                color: isSelected ? Color.black.opacity(0.06) : Color.black.opacity(0.025),
                 radius: isSelected ? 6 : 2,
                 x: 0,
                 y: 2
@@ -1395,8 +1344,8 @@ struct ShopSavedProductCard: View {
                 HStack(spacing: 6) {
                     if let sz = item.monitoredSize, !sz.isEmpty {
                         let isAvail = item.isMonitoredSizeAvailable
-                        Text(isAvail == false ? "Tg. \(sz) esaurita" : "✓ Tg. \(sz)")
-                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                        Text(isAvail == false ? "Tg. \(sz) esaurita" : "Tg. \(sz)")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
                             .foregroundColor(isAvail == false ? .shopTextMuted : .shopPurple)
                             .lineLimit(1)
                     }
@@ -1407,11 +1356,11 @@ struct ShopSavedProductCard: View {
                         ShopHaptics.impact(.light)
                         onOpenPriceAlert()
                     }) {
-                        HStack(spacing: 3) {
-                            Image(systemName: item.isTargetReachedEffective ? "checkmark.circle.fill" : (item.isAlertEnabled ? "bell.fill" : "bell.slash"))
-                                .font(.system(size: 9, weight: .bold))
+                        HStack(spacing: 3.5) {
+                            Image(systemName: item.isTargetReachedEffective ? "checkmark.circle.fill" : (item.isAlertEnabled && item.targetAlertPrice != nil ? "bell.fill" : "bell"))
+                                .font(.system(size: 10, weight: .semibold))
                             Text(alertChipLabel)
-                                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                                .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                                 .lineLimit(1)
                         }
                         .foregroundColor(
@@ -1419,14 +1368,8 @@ struct ShopSavedProductCard: View {
                             ? .shopGreen
                             : (item.isAlertEnabled && item.targetAlertPrice != nil ? .shopPurple : .shopTextMuted)
                         )
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            item.isTargetReachedEffective
-                            ? Color.shopGreenLight
-                            : (item.isAlertEnabled && item.targetAlertPrice != nil ? Color.shopPurpleLight : Color.shopSurfaceElevated)
-                        )
-                        .clipShape(Capsule())
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Imposta alert prezzo per \(item.canonical_name)")
@@ -1587,7 +1530,7 @@ struct CreateCollectionSheet: View {
                                         .padding(.horizontal, 13)
                                         .padding(.vertical, 7)
                                         .background(Color.shopSurfaceElevated)
-                                        .clipShape(Capsule())
+                                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -1741,7 +1684,7 @@ struct AddToCollectionSheet: View {
                                                         .padding(.horizontal, 7)
                                                         .padding(.vertical, 3)
                                                         .background(Color.white.opacity(0.95))
-                                                        .clipShape(Capsule())
+                                                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                                                         .shadow(color: Color.black.opacity(0.06), radius: 2, x: 0, y: 1)
                                                         Spacer()
                                                     }
