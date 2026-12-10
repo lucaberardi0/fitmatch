@@ -1113,7 +1113,7 @@ class SupabaseClient:
             return self._stats_cache
 
         # 1. Total products count
-        r1 = self._request("products?select=count", count_exact=True)
+        r1 = self._request("products?select=id&limit=1", count_exact=True)
         total_products = 0
         if r1.get("content_range"):
             try:
@@ -1122,7 +1122,7 @@ class SupabaseClient:
                 pass
 
         # 2. Total offers count
-        r2 = self._request("store_offers?select=count", count_exact=True)
+        r2 = self._request("store_offers?select=id&limit=1", count_exact=True)
         total_offers = 0
         if r2.get("content_range"):
             try:
