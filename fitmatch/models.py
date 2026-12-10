@@ -387,6 +387,29 @@ def calculate_shipping_cost(price: float, rule: Optional[dict]) -> float:
     return float(standard) if standard is not None else 4.90
 
 
+def compact_offer_gallery(
+    gallery: Any,
+    primary_image: Optional[str] = None,
+    max_items: int = 3,
+) -> List[str]:
+    """Sanitize, deduplicate, and cap an offer gallery to save storage; omit single duplicates of image_url."""
+    if not gallery:
+        return []
+    if isinstance(gallery, str):
+        gallery = [gallery]
+    cleaned: List[str] = []
+    for img in gallery:
+        c = clean_image_url(img)
+        if c and c not in cleaned:
+            cleaned.append(c)
+        if len(cleaned) >= max_items:
+            break
+    clean_primary = clean_image_url(primary_image) if primary_image else None
+    if len(cleaned) == 1 and clean_primary and cleaned[0] == clean_primary:
+        return []
+    return cleaned
+
+
 class Offer(BaseModel):
     """Represents a specific product offer found on a retailer store."""
     store_id: str

@@ -38,7 +38,14 @@ from fitmatch.affiliate import normalize_store_id, resolve_store_id_from_awin_na
 from fitmatch.crawler import CategoryCrawler
 from fitmatch.db import Database
 from fitmatch.matcher.normalizer import ProductNormalizer
-from fitmatch.models import Offer, STORE_SHIPPING_RULES, clean_image_url, is_female_context, normalize_sizes
+from fitmatch.models import (
+    Offer,
+    STORE_SHIPPING_RULES,
+    clean_image_url,
+    compact_offer_gallery,
+    is_female_context,
+    normalize_sizes,
+)
 
 logger = logging.getLogger("fitmatch.awin_feed")
 
@@ -627,7 +634,7 @@ class AwinFeedImporter:
                     original_price=orig_price,
                     url=merchant_url,
                     image_url=imgs[0] if imgs else None,
-                    gallery_images=imgs[:8],
+                    gallery_images=imgs[:6],
                     raw_sizes=[size_val] if size_val else [],
                     category_hint=category_hint,
                     gender_hint=gender_hint,
@@ -643,7 +650,7 @@ class AwinFeedImporter:
                 if size_val and size_val not in existing.raw_sizes:
                     existing.raw_sizes.append(size_val)
                 for im in imgs:
-                    if im not in existing.gallery_images and len(existing.gallery_images) < 8:
+                    if im not in existing.gallery_images and len(existing.gallery_images) < 6:
                         existing.gallery_images.append(im)
                 if not existing.image_url and imgs:
                     existing.image_url = imgs[0]
@@ -675,7 +682,7 @@ class AwinFeedImporter:
                 original_price=prod.original_price if (prod.original_price and prod.original_price > prod.price) else None,
                 url=prod.url,
                 image_url=prod.image_url,
-                gallery_images=prod.gallery_images[:8],
+                gallery_images=compact_offer_gallery(prod.gallery_images, prod.image_url),
                 available_sizes=sizes,
                 in_stock=True,
             )
@@ -868,8 +875,9 @@ class AwinFeedImporter:
                 ("|" in str(u) or "productserve.com" in str(u).lower())
                 for u in old_gallery
             )
-            if prod.gallery_images and (old_gallery_corrupted or len(prod.gallery_images) > len(old_gallery)):
-                patch["gallery_images"] = prod.gallery_images[:8]
+            compact_gal = compact_offer_gallery(prod.gallery_images, row.get("image_url") or prod.image_url)
+            if compact_gal and (old_gallery_corrupted or len(compact_gal) > len(old_gallery) or len(old_gallery) > 3):
+                patch["gallery_images"] = compact_gal
 
             # Upgrade stale non-IT Nike URLs (/fr/ or /gb/) to official Italian URL from Awin feed
             cur_url = str(row.get("product_url") or "")
@@ -1022,7 +1030,7 @@ class AwinFeedImporter:
                     clean_imgs = [clean_image_url(u) for u in raw_imgs if clean_image_url(u)]
                     if clean_imgs:
                         off.image_url = clean_imgs[0]
-                        off.gallery_images = clean_imgs[:8]
+                        off.gallery_images = compact_offer_gallery(clean_imgs, off.image_url)
                 return it
             except Exception:
                 return None

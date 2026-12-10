@@ -31,6 +31,7 @@ from fitmatch.models import (
     STORE_SHIPPING_RULES,
     calculate_shipping_cost,
     clean_image_url,
+    compact_offer_gallery,
     extract_variant_title,
     normalize_sizes,
 )
@@ -467,7 +468,7 @@ class LiveOfferRefresher:
                     "price": price,
                     "original_price": orig,
                     "sizes": sizes,
-                    "gallery_images": [g for g in gallery if g][:8],
+                    "gallery_images": [g for g in gallery if g][:3],
                     "in_stock": in_stock,
                 }
             except Exception as e:
@@ -640,11 +641,10 @@ class LiveOfferRefresher:
             if sorted(live_sizes) != sorted(old_sizes):
                 patch["available_sizes"] = live_sizes
 
-        # 4. Gallery (only upgrade when richer)
-        live_gallery = [clean_image_url(u) for u in (live.get("gallery_images") or [])]
-        live_gallery = [u for u in live_gallery if u]
-        if live_gallery and len(live_gallery) > len(old_gallery):
-            patch["gallery_images"] = live_gallery[:8]
+        # 4. Gallery (only upgrade when richer; cap to 3 URLs & avoid single duplicate of image_url)
+        live_gallery = compact_offer_gallery(live.get("gallery_images") or [], offer_row.get("image_url"))
+        if live_gallery and (len(live_gallery) > len(old_gallery) or len(old_gallery) > 3):
+            patch["gallery_images"] = live_gallery
 
         persisted = True
         if persist:
@@ -1189,10 +1189,9 @@ class LiveOfferRefresher:
                 if live_sizes and sorted(live_sizes) != sorted(old_sizes):
                     patch["available_sizes"] = live_sizes
 
-                live_gallery = [clean_image_url(u) for u in (item.get("gallery_images") or [])]
-                live_gallery = [u for u in live_gallery if u]
-                if live_gallery and len(live_gallery) > len(old_gallery):
-                    patch["gallery_images"] = live_gallery[:8]
+                live_gallery = compact_offer_gallery(item.get("gallery_images") or [], row.get("image_url"))
+                if live_gallery and (len(live_gallery) > len(old_gallery) or len(old_gallery) > 3):
+                    patch["gallery_images"] = live_gallery
 
             patches.append((oid, patch, price_changed, marked_oos, resolved_price))
 

@@ -16,6 +16,7 @@ from fitmatch.models import (
     STORE_SHIPPING_RULES,
     calculate_shipping_cost,
     clean_image_url,
+    compact_offer_gallery,
     normalize_sizes,
     extract_variant_title,
     CLOTHING_ORDER,
@@ -493,13 +494,12 @@ class SupabaseClient:
         clean_offer_img = clean_image_url(offer.image_url)
         clean_prod_img = clean_image_url(image_url) or clean_offer_img
 
-        offer_gallery = [clean_image_url(u) for u in (offer.gallery_images or []) if clean_image_url(u)]
-        if clean_offer_img and clean_offer_img not in offer_gallery:
-            offer_gallery.insert(0, clean_offer_img)
-
-        prod_gallery = list(offer_gallery)
+        raw_gallery = [clean_image_url(u) for u in (offer.gallery_images or []) if clean_image_url(u)]
+        prod_gallery = list(raw_gallery)
         if clean_prod_img and clean_prod_img not in prod_gallery:
             prod_gallery.insert(0, clean_prod_img)
+        prod_gallery = prod_gallery[:6]
+        offer_gallery = compact_offer_gallery(raw_gallery, clean_offer_img or clean_prod_img)
 
         prod_row: Dict[str, Any] = {
             "id": cluster_key,
@@ -815,9 +815,11 @@ class SupabaseClient:
                 continue
 
             clean_off_img = clean_image_url(off.image_url)
-            off_gallery = [clean_image_url(u) for u in (off.gallery_images or []) if clean_image_url(u)]
-            if clean_off_img and clean_off_img not in off_gallery:
-                off_gallery.insert(0, clean_off_img)
+            raw_off_gallery = [clean_image_url(u) for u in (off.gallery_images or []) if clean_image_url(u)]
+            if clean_off_img and clean_off_img not in raw_off_gallery:
+                raw_off_gallery.insert(0, clean_off_img)
+            prod_seed_gallery = raw_off_gallery[:6]
+            off_gallery = compact_offer_gallery(raw_off_gallery, clean_off_img)
 
             if ck not in prod_map:
                 p_entry: Dict[str, Any] = {
@@ -827,16 +829,17 @@ class SupabaseClient:
                     "category": it.get("category", "running_shoes"),
                     "gender": it.get("gender", "Unisex"),
                     "image_url": clean_off_img,
-                    "gallery_images": list(off_gallery),
+                    "gallery_images": list(prod_seed_gallery),
                     "updated_at": now_iso
                 }
                 prod_map[ck] = p_entry
             else:
                 if clean_off_img and not prod_map[ck].get("image_url"):
                     prod_map[ck]["image_url"] = clean_off_img
-                for g_img in off_gallery:
-                    if g_img not in prod_map[ck].get("gallery_images", []):
-                        prod_map[ck].setdefault("gallery_images", []).append(g_img)
+                for g_img in prod_seed_gallery:
+                    cur_gal = prod_map[ck].setdefault("gallery_images", [])
+                    if g_img not in cur_gal and len(cur_gal) < 6:
+                        cur_gal.append(g_img)
 
             oid = f"{off.store_id}:{off.product_id or off.url}"
             seen_store_urls.add(url_key)
