@@ -519,3 +519,42 @@ Deno.test("Wear-verb sizes without 'taglia', multi-size ranges, anti-contaminati
   assertEq(extractSpecificEntityTokens(qQa, null), [], "'appoggia' and 'tallone' produce 0 entity tokens");
   assertEq(isPureAdviceQuestion(qQa, true), true, "Heel-striker question is pure Q&A");
 });
+
+Deno.test("Regression: non-size units (30 litri, 47mm, 250g) and cross-brand running-watch alternatives", () => {
+  // 1. Liters/mm/grams never parsed as size
+  const packLocal = parseLocalConstraints("Zaino trekking 30 litri");
+  assertEq(packLocal.size, null, "'30 litri' must NOT parse as size");
+  assertEq(parseLocalConstraints("Garmin Fenix 8 47mm").size, null, "'47mm' must NOT parse as size");
+  assertEq(parseLocalConstraints("Giacca ultraleggera 250g").size, null, "'250g' must NOT parse as size");
+
+  const guarded = guardLlmPlanFilters("Zaino trekking 30 litri", { size: "30", keywords: ["zaino", "30l"] });
+  assertEq(guarded.llmSize, null, "LLM guard strips hallucinated size='30' for '30 litri'");
+
+  // 2. Q30: Garmin Forerunner 265 -> Alternative più economiche sotto 250 euro clears Garmin brand lock
+  const garminPrior = reconstructPriorContext({
+    prevContext: {
+      subject_query: "Garmin Forerunner 265",
+      product_type: "gps_watch",
+      brand: "Garmin",
+      entity_tokens: ["forerunner", "265"],
+    },
+    contextQuery: "Garmin Forerunner 265",
+    recentTurns: [{ query: "Garmin Forerunner 265" }],
+    preferredSize: null,
+  });
+  const altLocal = parseLocalConstraints("Alternative più economiche sotto 250 euro");
+  const altRes = resolveFollowUpTransition({
+    local: altLocal,
+    isFollowUp: true,
+    prior: garminPrior,
+  });
+  assertEq(altRes.currentBrand, null, "Cross-brand alternative clears sticky Garmin brand");
+  assertEq(altRes.prevBrand, null, "Cross-brand alternative clears prevBrand lock too");
+  assertEq(altRes.detProductType, "gps_watch", "Keeps gps_watch category");
+  assertEq(altLocal.max_price, 250, "Keeps budget constraint 250");
+  assertEq(altRes.useCase, "running_watch", "Preserves running_watch useCase on cross-brand alternative");
+  assert(
+    altRes.currentEntities.length === 0,
+    `Cross-brand alternative drops 'forerunner 265' lock, got: ${JSON.stringify(altRes.currentEntities)}`,
+  );
+});

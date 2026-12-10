@@ -35,6 +35,7 @@ STORE_DOMAIN_TO_ID: Dict[str, str] = {
     "bstn.com": "bstn",
     "footpatrol.it": "footpatrol",
     "footpatrol.com": "footpatrol",
+    "solebox.com": "solebox",
     "sportler.com": "sportler",
     "decathlon.it": "decathlon",
     "puma.com": "puma",
@@ -74,6 +75,7 @@ AWIN_ADVERTISER_PATTERNS: list[tuple[str, str]] = [
     (r"\badidas\b", "adidas"),
     (r"\bbstn\b", "bstn"),
     (r"\bfootpatrol\b", "footpatrol"),
+    (r"\bsolebox\b", "solebox"),
     (r"\bsportler\b", "sportler"),
     (r"\bdecathlon\b", "decathlon"),
     (r"\bpuma\b", "puma"),
@@ -118,6 +120,9 @@ def resolve_store_id_from_awin_name(advertiser_name: str, language: str = "", pr
     # (e.g. "Nike UK", "adidas DE", "BSTN US") unless primary_region/language is Italian.
     region_low = (primary_region or "").strip().lower()
     lang_low = (language or "").strip().lower()
+    if "solebox" in low and (region_low in {"it", "italy", "italia", "de", "en", "eu", ""} or lang_low in {"en", "de", "it", ""}):
+        return "solebox"
+
     non_it_suffix = re.search(r"\b(uk|us|usa|de|fr|es|nl|be|at|ch|pl|se|dk|no|fi|pt|ie|au|ca|br|mx)\s*$", low)
     if non_it_suffix and region_low not in ("it", "italy", "italia") and not lang_low.startswith("it"):
         return None

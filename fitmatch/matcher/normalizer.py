@@ -197,6 +197,7 @@ NON_SPORT_JUNK_PATTERNS = [
     # Fishing, hunting, garden tools, household/pet & gift-card non-sport noise
     r"\bseika\b", r"\bcann[ae]\s+da\s+pesca\b", r"\bmulinell[oi]\b", r"\bgreys\s+grepace\b", r"\b(?:fishing|fly)\s+reel\b", r"\bpace\s+3[/\s]4\s+reel\b",
     r"\bpala\s+terra\b", r"\bsenza\s+manico\b",
+    r"\b(?:racchett[ae]\s+test|test\s+padel|pala\s+test|demo\s+racket)\b",
     r"\bgirell[ae]\s+(?:da\s+pesca|moschettone)\b", r"\bpesca\s+sportiva\b",
     r"\besc[ae]\s+artificial[ei]\b", r"\bami\s+da\s+pesca\b", r"\bsurfcasting\b",
     r"\bsacchetti\s+igienici\b", r"\blampad[ae]\s+alogen[ae]\b", r"\blampadin[ae]\b",
@@ -1249,6 +1250,12 @@ class ProductNormalizer:
         text = _TREX_RE.sub("trex", text)
         text = _TSHIRT_RE.sub("tshirt", text)
         text = _PUNCT_RE.sub(" ", text)
+        text = re.sub(r"\bhoka\s+one(?:\s+one)?\b", "hoka", text)
+        text = re.sub(
+            r"(\d)(black|white|blue|blu|nero|bianco|rosso|red|green|verde|grey|gray|orange|pink|yellow|silver)\b",
+            r"\1 \2",
+            text,
+        )
 
         # Remove all occurrences of the brand
         if brand:

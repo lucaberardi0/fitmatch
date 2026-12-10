@@ -144,8 +144,18 @@ def normalize_sizes(
     us_map = US_TO_EU_WOMEN if is_female else US_TO_EU_MEN
     cat_norm = (category or "").strip().lower()
     is_non_footwear = cat_norm in NON_FOOTWEAR_CATEGORIES
-    is_racket_cat = cat_norm in {"racket", "tennis", "padel"}
+    is_footwear_cat = cat_norm in {
+        "shoes", "footwear", "scarpe", "trail", "trail_shoes",
+        "running", "running_shoes", "padel_shoes", "basketball_shoes",
+        "calcio", "soccer_shoes", "hiking", "trekking",
+    }
+    is_racket_cat = cat_norm in {"racket", "tennis", "padel", "padel_racket"}
     is_winter_cat = cat_norm in {"winter_sports", "sci"}
+    is_range_ineligible_cat = cat_norm in {
+        "eyewear", "gps_watch", "heart_rate_monitor", "bike_computer",
+        "racket", "padel", "tennis", "padel_racket", "smart_trainer",
+        "massage_gun", "pack", "hydration",
+    }
 
     # Detect pure grip-size lists (e.g. ["0", "1", "2", "3"] on tennis/padel rackets, or ["L1", "2", "L3"])
     has_shoe_like_numbers = any(
@@ -200,7 +210,8 @@ def normalize_sizes(
         # 'S (8 anni - 128/135 cm)', 'M (IT 44-46)', 'L (56-62 cm)', 'XXL - (58/60 IT)' are preserved!
         cloth_m = re.match(r"^([2345]XL|[XSLM]+)(?:\s*[-/(].*)?$", s_str, re.IGNORECASE)
         if cloth_m and cloth_m.group(1).upper() in CLOTHING_ORDER:
-            clothing_sizes.append(cloth_m.group(1).upper())
+            if not is_footwear_cat:
+                clothing_sizes.append(cloth_m.group(1).upper())
             continue
 
         # Junior age apparel sizes in Italian retailer formats (e.g. '10A', '12A', '14A', 'ANNI 7A/8A', 'ANNI 11/12A')
@@ -243,7 +254,8 @@ def normalize_sizes(
         # Preserve explicit EU ranges like '39-42' or '47-50' without corrupting them to a single endpoint
         range_m = re.match(r"^(?:EU\s*)?(\d{2})\s*[-/]\s*(\d{2})$", s_str, re.IGNORECASE)
         if range_m:
-            clothing_sizes.append(f"{range_m.group(1)}-{range_m.group(2)}")
+            if not is_range_ineligible_cat:
+                clothing_sizes.append(f"{range_m.group(1)}-{range_m.group(2)}")
             continue
 
         # Decathlon format '46 (UK 11)' or '40.5 (UK 7)' (never swallow fractions like '(2/3)')
@@ -254,12 +266,14 @@ def normalize_sizes(
         # Apparel with size label e.g. 'M (IT 44-46)', 'L (56-62 cm)'
         cloth_m = re.match(r"^([XSLM]+|[234]XL)\b", s_str, re.IGNORECASE)
         if cloth_m and cloth_m.group(1).upper() in CLOTHING_ORDER:
-            clothing_sizes.append(cloth_m.group(1).upper())
+            if not is_footwear_cat:
+                clothing_sizes.append(cloth_m.group(1).upper())
             continue
 
         # Standalone clothing
         if s_str.upper() in CLOTHING_ORDER:
-            clothing_sizes.append(s_str.upper())
+            if not is_footwear_cat:
+                clothing_sizes.append(s_str.upper())
             continue
 
         # Normalize Unicode fractions (Top4Running/EU stores use ½, ⅓, ⅔) and ASCII fractions (42 2/3, 41 1/3, 42.1/2)
@@ -373,6 +387,7 @@ STORE_SHIPPING_RULES = {
     "irun": {"standard": 6.00, "free_threshold": 75.0, "courier": "BRT / Poste Italiane"},
     "bstn": {"standard": 8.99, "free_threshold": 150.0, "courier": "DHL / UPS"},
     "footpatrol": {"standard": 7.00, "free_threshold": 120.0, "courier": "DPD / DHL"},
+    "solebox": {"standard": 9.99, "free_threshold": 150.0, "courier": "DHL / UPS"},
 }
 
 

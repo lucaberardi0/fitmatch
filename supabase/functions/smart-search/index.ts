@@ -11,6 +11,7 @@ import {
   extractAllBrands,
   extractSpecificEntityTokens,
   extractStoreFilter,
+  FOOTWEAR_PRODUCT_TYPES,
   jsonResponse,
   KNOWN_BRANDS,
   KNOWN_STORES,
@@ -24,6 +25,7 @@ import {
   saveChatTurn,
   searchCatalogMultiQuery,
   searchCatalogOffers,
+  sortOffersForUsableBestPrice,
   SortByMode,
   sortByGenerationProximity,
   SubQuerySpec,
@@ -39,7 +41,7 @@ import {
   resolveFollowUpTransition,
 } from "../_shared/followup.ts";
 
-const SMART_SEARCH_CACHE_VERSION = "v18_sota_search_4";
+const SMART_SEARCH_CACHE_VERSION = "v20_sota_search_6";
 const CACHE_TTL_RESULTS_MS = 15 * 60 * 1000; // 15 min for grounded product searches
 const CACHE_TTL_EMPTY_MS = 5 * 60 * 1000;    // 5 min for valid LLM empty / Q&A responses
 
@@ -932,7 +934,7 @@ Deno.serve(async (req: Request) => {
 
     const primaryModel = (Deno.env.get("OPENROUTER_MODEL") ?? "").trim() || "openai/gpt-4o-mini";
     const plannerModels = ["google/gemini-2.5-flash-lite", "openai/gpt-4.1-mini", primaryModel];
-    const merchModels = ["openai/gpt-4.1-mini", "google/gemini-2.5-flash-lite", primaryModel];
+    const merchModels = ["google/gemini-2.5-flash-lite", "openai/gpt-4.1-mini", primaryModel];
 
     // =========================================================================
     // STAGE 1: QUERY UNDERSTANDING & MULTI-QUERY EXPANSION PLANNER
@@ -1019,9 +1021,9 @@ Deno.serve(async (req: Request) => {
           userPrompt: plannerUserPromptParts.join("\n\n"),
           models: plannerModels,
           temperature: 0.1,
-          maxTokens: 650,
+          maxTokens: 550,
           title: "FitMatch Query Planner",
-          timeoutMs: 5_500,
+          timeoutMs: 4_000,
           disableReasoning: true,
         });
 
@@ -1976,19 +1978,23 @@ Deno.serve(async (req: Request) => {
           return true;
         });
         if (validOffers.length === 0) continue;
-        validOffers.sort((a, b) => a.price - b.price);
-        const bestP = validOffers[0].price;
-        const maxP = validOffers[validOffers.length - 1].price;
-        const storesSet = new Set(validOffers.map((o) => o.store_id));
-        const broadStockOffers = validOffers.filter((o) => o.available_sizes.length >= 3);
+        const isFootwearGuard = ["shoes", "trail_shoes", "padel_shoes", "tennis_shoes", "basketball_shoes", "volleyball_shoes", "football_boots"].includes(productType ?? "");
+        const sortedValid = sortOffersForUsableBestPrice(validOffers, {
+          hasExplicitSize: sizes.length > 0,
+          isFootwear: isFootwearGuard,
+        });
+        const bestP = sortedValid[0].price;
+        const maxP = Math.max(...sortedValid.map((o) => o.price));
+        const storesSet = new Set(sortedValid.map((o) => o.store_id));
+        const broadStockOffers = sortedValid.filter((o) => o.available_sizes.length >= 3);
         guarded.push({
           ...p,
-          offers: validOffers,
+          offers: sortedValid,
           best_price: bestP,
           highest_price: maxP,
           cross_store_savings: storesSet.size > 1 && maxP > bestP ? Math.round((maxP - bestP) * 100) / 100 : null,
           distinct_store_count: storesSet.size,
-          best_offer_size_count: validOffers[0].available_sizes.length,
+          best_offer_size_count: sortedValid[0].available_sizes.length,
           broad_stock_best_price: broadStockOffers.length > 0 ? broadStockOffers[0].price : null,
         });
       }
@@ -2469,9 +2475,9 @@ Deno.serve(async (req: Request) => {
         userPrompt: merchPrompt,
         models: merchModels,
         temperature: 0.2,
-        maxTokens: 1100,
+        maxTokens: 750,
         title: "FitMatch Merchandiser",
-        timeoutMs: 7_000,
+        timeoutMs: 3_500,
         disableReasoning: true,
       });
 
@@ -2834,6 +2840,36 @@ Deno.serve(async (req: Request) => {
         }
       }
       finalResults = ordered;
+    }
+
+    // Post-Stage-2 deterministic guardrails (without sortBy):
+    // 1. Protect exact requested generation numbers (e.g. "Ghost 16" above "Ghost 17"/"18") when present.
+    // 2. Keep broad-stock footwear cards above single/2-pair fringe clearance leftovers when no size/gender was specified.
+    if (!sortBy && !isComparison && finalResults.length > 1) {
+      const explicitGenDigits = entityTokens.filter((t) => /^\d{1,4}(?:\.\d+)?$/.test(t));
+      if (!broadeningFollowUp && explicitGenDigits.length > 0) {
+        const matchesAllDigits = (p: MatchedProductOut): boolean => {
+          const nm = p.canonical_name.toLowerCase();
+          return explicitGenDigits.every((d) => new RegExp(`(?<!\\d)${d.replace(/\./g, "\\.")}(?!\\d)`, "i").test(nm));
+        };
+        const exactGen = finalResults.filter(matchesAllDigits);
+        if (exactGen.length > 0 && exactGen.length < finalResults.length) {
+          const restGen = finalResults.filter((p) => !matchesAllDigits(p));
+          finalResults = [...exactGen, ...restGen];
+        }
+      }
+      if (!size && (!gender || gender.toLowerCase() === "unisex") && productType != null && FOOTWEAR_PRODUCT_TYPES.has(productType)) {
+        const isFringeOnlyCard = (p: MatchedProductOut): boolean =>
+          p.broad_stock_best_price == null &&
+          (p.best_offer_size_count ?? 0) >= 1 &&
+          (p.best_offer_size_count ?? 0) <= 2 &&
+          (p.distinct_store_count ?? p.offers.length) < 3;
+        const usableCards = finalResults.filter((p) => !isFringeOnlyCard(p));
+        const fringeCards = finalResults.filter(isFringeOnlyCard);
+        if (usableCards.length > 0 && fringeCards.length > 0) {
+          finalResults = [...usableCards, ...fringeCards];
+        }
+      }
     }
 
     const spotlight = featuredCards[0] ?? null;

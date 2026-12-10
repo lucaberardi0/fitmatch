@@ -789,3 +789,38 @@ def test_sprint2_gallery_and_size_extraction_upgrades():
         df_det = df.fetch_pdp_details("https://www.df-sportspecialist.it/products/novablast-6")
     assert df_det["sizes"] == ["42"]
     assert df_det["gallery_images"] == ["https://cdn.shopify.com/1.jpg", "https://cdn.shopify.com/2.jpg"]
+
+
+def test_benchmark_v2_python_regressions():
+    from fitmatch.affiliate import resolve_store_id_from_awin_name
+    from fitmatch.matcher.normalizer import ProductNormalizer
+    from fitmatch.models import STORE_SHIPPING_RULES
+
+    # 1. MisterRunning 'Non Disponibile' PDP with <2 size elements returns OOS & empty sizes
+    mr = MisterRunningScraper()
+    oos_html = (
+        '<html><body><h1>Nike Pegasus 41</h1>'
+        '<span itemprop="price">109.90</span>'
+        '<span style="color:#cc0000">Non Disponibile</span>'
+        '</body></html>'
+    )
+    with patch.object(mr, "_fetch_html", return_value=oos_html):
+        det = mr.fetch_pdp_details("https://www.misterrunning.com/it/nike-pegasus-41")
+    assert det["in_stock"] is False
+    assert det["sizes"] == []
+
+    # 2. Category-aware size guardrails
+    assert normalize_sizes(["XS", "S", "M", "L"], category="shoes") == []
+    assert normalize_sizes(["35-39", "40-43"], category="eyewear") == []
+    assert normalize_sizes(["40", "42.5"], category="shoes") == ["40", "42.5"]
+
+    # 3. Normalizer rejects demo rackets and unifies Hoka One + digit-stuck color tokens
+    assert ProductNormalizer.is_non_sport_junk("Racchetta TEST Babolat Technical Viper") is True
+    assert ProductNormalizer.is_non_sport_junk("Babolat Technical Viper 3.0 2026") is False
+    assert ProductNormalizer.clean_title("Hoka One Clifton 9", brand="Hoka")[0] == ProductNormalizer.clean_title("Hoka Clifton 9", brand="Hoka")[0]
+    assert ProductNormalizer.clean_title("Asics Novablast 5Black", brand="Asics")[0] == ProductNormalizer.clean_title("Asics Novablast 5 Black", brand="Asics")[0]
+
+    # 4. Solebox Awin integration
+    assert resolve_store_id_from_awin_name("solebox DE", language="en", primary_region="DE") == "solebox"
+    assert "solebox" in STORE_SHIPPING_RULES
+

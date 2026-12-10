@@ -18,12 +18,16 @@ import {
   getAllowedCategoriesForProductType,
   getBlockedCategoriesForProductType,
   isBroadeningFollowUp,
+  isFringeShoeResidueOffer,
   isProductCompatible,
   modelFamilyKey,
   normalizeProductTypeGroup,
   normalizeSize,
   offerMatchesGender,
+  sanitizeOfferSizesForCategory,
   sortByGenerationProximity,
+  sortOffersForUsableBestPrice,
+  type OfferOut,
 } from "./catalog.ts";
 
 function assert(cond: unknown, msg: string): void {
@@ -928,4 +932,220 @@ Deno.test("SOTA v5: offerMatchesGender, cleanDisplayProductName, colorway/versio
     raceBrandlessTerms.some((t) => /vaporfly|adios pro|endorphin pro|metaspeed/i.test(t)),
     `Expected brandless racing flagships in terms, got: ${JSON.stringify(raceBrandlessTerms)}`,
   );
+});
+
+Deno.test("Benchmark v2 regressions: 30L packs, size sanitization, usable best_price, demo rackets, golf watches, and canonical merge", () => {
+  // 1. 30L pack routing & avalanche airbag rejection
+  assertEq(detectExplicitProductType("Zaino trekking 30 litri"), "hydration", "Zaino trekking 30 litri -> hydration");
+  const hydCats = getAllowedCategoriesForProductType("hydration");
+  assert(
+    Array.isArray(hydCats) && hydCats.includes("pack") && hydCats.includes("gear"),
+    `Expected pack & gear in hydration cats, got: ${JSON.stringify(hydCats)}`,
+  );
+  const packTerms = buildCatalogSearchTerms({
+    rawQuery: "Zaino trekking 30 litri",
+    keywords: [],
+    brand: null,
+    productType: "hydration",
+    useCase: null,
+    entityTokens: ["30"],
+  });
+  assert(
+    packTerms.some((t) => /zaino 30l|deuter zaino|zaino trekking/i.test(t)),
+    `Expected 30L/pack search terms, got: ${JSON.stringify(packTerms)}`,
+  );
+  assertEq(
+    isProductCompatible(
+      { canonical_name: "Ortovox Avabag Litric 30", brand: "Ortovox", category: "pack", best_price: 1150, offers: [] },
+      "hydration",
+      "Zaino trekking 30 litri",
+    ),
+    false,
+    "Avalanche airbag pack rejected for standard 30L trekking query",
+  );
+  assertEq(
+    isProductCompatible(
+      { canonical_name: "Deuter Guide Lite 30 Zaino", brand: "Deuter", category: "pack", best_price: 95, offers: [] },
+      "hydration",
+      "Zaino trekking 30 litri",
+    ),
+    true,
+    "Standard Deuter 30L pack accepted",
+  );
+
+  // 2. Category-aware size sanitization
+  assertEq(sanitizeOfferSizesForCategory(["XS", "S", "M", "L"], "shoes"), [], "Drops apparel sizes from shoes");
+  assertEq(sanitizeOfferSizesForCategory(["35-39", "40-43"], "eyewear"), [], "Drops shoe ranges from eyewear");
+  assertEq(sanitizeOfferSizesForCategory(["40", "42.5", "XL"], "trail_shoes"), ["40", "42.5"], "Keeps shoe EU sizes, drops XL");
+  assertEq(sanitizeOfferSizesForCategory(["S", "M", "L"], "hoodie"), ["S", "M", "L"], "Preserves apparel sizes on apparel");
+
+  // 3. Usable best_price sorting pushes 1-size fringe residue below broad-stock offers
+  const mkOffer = (store_id: string, price: number, available_sizes: string[]): OfferOut => ({
+    store_id,
+    store_name: store_id,
+    product_id: null,
+    title: "Test Shoe",
+    brand: "Test",
+    price,
+    original_price: null,
+    discount_pct: null,
+    savings: null,
+    url: "https://example.com",
+    image_url: null,
+    gallery_images: null,
+    available_sizes,
+    variant_name: null,
+    in_stock: true,
+    shipping_cost: 0,
+    total_price: price,
+    is_free_shipping: true,
+    shipping_label: "Spedizione gratuita",
+    free_shipping_threshold: null,
+    courier: null,
+  });
+  const sortedNoSize = sortOffersForUsableBestPrice(
+    [mkOffer("fringe", 79, ["35.5"]), mkOffer("broad", 119, ["40", "41", "42", "43", "44"])],
+    { hasExplicitSize: false, isFootwear: true },
+  );
+  assertEq(sortedNoSize[0].store_id, "broad", "Broad-stock offer ranks above 1-size fringe when no size specified");
+  const sortedWithSize = sortOffersForUsableBestPrice(
+    [mkOffer("fringe", 79, ["35.5"]), mkOffer("broad", 119, ["35.5", "40", "42"])],
+    { hasExplicitSize: true, isFootwear: true },
+  );
+  assertEq(sortedWithSize[0].store_id, "fringe", "When explicit size matches, pure total_price wins");
+
+  // 4. Demo padel rackets & golf watches under running_watch rejected
+  assertEq(
+    isProductCompatible(
+      { canonical_name: "Racchetta TEST Babolat Technical Viper", brand: "Babolat", category: "padel_racket", best_price: 220, offers: [] },
+      "padel_racket",
+      "Racchetta padel Babolat Technical Viper",
+    ),
+    false,
+    "Demo/TEST padel racket rejected",
+  );
+  assertEq(
+    isProductCompatible(
+      { canonical_name: "Garmin Approach S12 Smartwatch Golf", brand: "Garmin", category: "gps_watch", best_price: 159, offers: [] },
+      "gps_watch",
+      "Alternative più economiche sotto 250 euro",
+      "running_watch",
+    ),
+    false,
+    "Golf watch rejected when useCase is running_watch",
+  );
+  assertEq(
+    isProductCompatible(
+      { canonical_name: "Coros Pace 3 GPS Sport Watch", brand: "Coros", category: "gps_watch", best_price: 219, offers: [] },
+      "gps_watch",
+      "Alternative più economiche sotto 250 euro",
+      "running_watch",
+    ),
+    true,
+    "Running watch Coros Pace 3 accepted under running_watch",
+  );
+
+  // 5. Canonical merge key unifies real store fragments
+  assertEq(
+    buildCanonicalMergeKey("Hoka One Clifton 9", "Hoka"),
+    buildCanonicalMergeKey("Hoka Clifton 9", "Hoka"),
+    "Hoka One collapses to Hoka",
+  );
+  assertEq(
+    buildCanonicalMergeKey("Asics Novablast 5Black", "Asics"),
+    buildCanonicalMergeKey("Asics Novablast 5 Black", "Asics"),
+    "Digit-stuck color token splits cleanly",
+  );
+  assertEq(
+    buildCanonicalMergeKey("Garmin Forerunner 265 Music", "Garmin"),
+    buildCanonicalMergeKey("Garmin Forerunner 265", "Garmin"),
+    "Forerunner 265 Music merges with Forerunner 265",
+  );
+  assertEq(
+    buildCanonicalMergeKey("Oakley Sutro Ref Oo9406 1037", "Oakley"),
+    buildCanonicalMergeKey("Oakley Sutro", "Oakley"),
+    "Oakley OOxxxx SKU code strips cleanly",
+  );
+
+  // 6. La Sportiva trekking boots route & search expansion
+  assertEq(detectExplicitProductType("Scarponi trekking La Sportiva"), "trail_shoes", "Scarponi trekking -> trail_shoes");
+  const laSpoTerms = buildCatalogSearchTerms({
+    rawQuery: "Scarponi trekking La Sportiva",
+    keywords: [],
+    brand: "La Sportiva",
+    productType: "trail_shoes",
+    useCase: null,
+    entityTokens: [],
+  });
+  assert(
+    laSpoTerms.some((t) => /la sportiva gtx|ultra raptor|bushido|tx5/i.test(t)),
+    `Expected La Sportiva GTX/model expansion terms, got: ${JSON.stringify(laSpoTerms)}`,
+  );
+});
+
+Deno.test("Benchmark v3 gap-closing regressions: H10 vs H9 URL, running_watch toy/band blocks, single-size fringe", () => {
+  // 1. Polar H10 rejects Polar H9 even when H9 appears only in URL slug
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Polar Sensore Frequenza Cardiaca",
+        brand: "Polar",
+        category: "sensor",
+        best_price: 64.9,
+        offers: [{ title: "POLAR Sensore di frequenza cardiaca", url: "https://www.decathlon.it/p/mp/sensore-h9-nero/123" }],
+      },
+      "heart_rate_monitor",
+      "Polar H10",
+    ),
+    false,
+    "Polar H9 URL rejected on explicit Polar H10 search",
+  );
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Polar H10",
+        brand: "Polar",
+        category: "sensor",
+        best_price: 78,
+        offers: [{ title: "Polar H10", url: "https://www.alltricks.it/polar-h10" }],
+      },
+      "heart_rate_monitor",
+      "Polar H10",
+    ),
+    true,
+    "Polar H10 accepted",
+  );
+
+  // 2. running_watch blocks toy/basic trackers (Fitpaddy, Forever SW, Amazfit Bip, Polar Unite)
+  for (const badWatch of [
+    "Amazfit Bip",
+    "Fitpaddy Fitwatch Ranger",
+    "Forever Sw 900 Focus",
+    "Polar Unite",
+  ]) {
+    assertEq(
+      isProductCompatible(
+        { canonical_name: badWatch, brand: badWatch.split(" ")[0], category: "gps_watch", best_price: 75, offers: [] },
+        "gps_watch",
+        "Alternative più economiche sotto 250 euro",
+        "running_watch",
+      ),
+      false,
+      `${badWatch} rejected under running_watch`,
+    );
+  }
+  assertEq(
+    isProductCompatible(
+      { canonical_name: "Suunto Run", brand: "Suunto", category: "gps_watch", best_price: 149, offers: [] },
+      "gps_watch",
+      "Alternative più economiche sotto 250 euro",
+      "running_watch",
+    ),
+    true,
+    "Suunto Run accepted under running_watch",
+  );
+
+  // 3. Single-size leftover footwear (e.g. only ["36.5"]) flagged as fringe residue
+  assertEq(isFringeShoeResidueOffer(["36.5"], true), true, "Single leftover shoe size 36.5 flagged as fringe");
+  assertEq(isFringeShoeResidueOffer(["42", "43", "44"], true), false, "Broad multi-size shoe offer not fringe");
 });

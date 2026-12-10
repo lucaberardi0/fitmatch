@@ -97,7 +97,9 @@ _SOFT_404_MARKERS = (
     "pagina non trovata",
     "page not found",
     "prodotto non trovato",
+    "prodotto non disponibile",
     "articolo non disponibile",
+    "product not found",
     "404",
 )
 
@@ -474,7 +476,7 @@ class LiveOfferRefresher:
             except Exception as e:
                 return {"verified": False, "reason": f"parse_error:{e}"}
 
-        if store_id == "bstn":
+        if store_id in {"bstn", "solebox"}:
             try:
                 resp = cffi_requests.get(
                     offer_url,
@@ -491,7 +493,8 @@ class LiveOfferRefresher:
                 return {"verified": False, "reason": f"http_{resp.status_code}"}
             soup = BeautifulSoup(resp.text, "html.parser")
             ld_ps = BaseScraper.extract_jsonld_price_and_stock(soup)
-            gallery = BaseScraper.extract_jsonld_images(soup, base_url="https://www.bstn.com", limit=8)
+            base_dom = "https://www.solebox.com" if store_id == "solebox" else "https://www.bstn.com"
+            gallery = BaseScraper.extract_jsonld_images(soup, base_url=base_dom, limit=8)
             return {
                 "verified": True,
                 "source": "pdp_jsonld",
@@ -519,7 +522,7 @@ class LiveOfferRefresher:
 
         scraper = self._get_scraper(sid)
         if not scraper:
-            if sid in {"footpatrol", "bstn"}:
+            if sid in {"footpatrol", "bstn", "solebox"}:
                 live = self._refresh_generic_store_offer(sid, offer_row)
             else:
                 return {"offer_id": oid, "status": "skipped_no_scraper", "updated": False}

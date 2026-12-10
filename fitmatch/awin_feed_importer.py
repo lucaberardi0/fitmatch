@@ -150,6 +150,15 @@ AWIN_STORE_DISPLAY: Dict[str, Dict[str, Any]] = {
         "card_theme": "colored",
         "accent_color": "#007AB8",
     },
+    "solebox": {
+        "name": "Solebox",
+        "base_url": "https://www.solebox.com/it_IT",
+        "rating": 4.3,
+        "review_count": 12400,
+        "formatted_review_count": "12,4K",
+        "card_theme": "grid",
+        "accent_color": "#111111",
+    },
 }
 
 _SIZE_QUERY_PARAMS = {"size", "taglia", "variant", "sku", "dwvar", "selectedsize"}
@@ -471,7 +480,7 @@ class AwinFeedImporter:
             # then non-CSS feeds on ties.
             feeds.sort(
                 key=lambda f: (
-                    1 if f.language.lower().startswith("it") else 0,
+                    2 if f.language.lower().startswith("it") else (1 if f.language.lower().startswith("en") else 0),
                     1 if f.primary_region.lower() in {"it", "italy", "italia"} else 0,
                     f.product_count,
                     0 if "css" in f.feed_name.lower() else 1,

@@ -91,8 +91,8 @@ class MisterRunningScraper(BaseScraper):
             gallery = det.get("gallery_images") or ([c["image"]] if c["image"] else [])
             if c["image"] and c["image"] not in gallery:
                 gallery.append(c["image"])
-            sizes = det.get("sizes") if det.get("sizes") else c["fallback_sizes"]
             in_stock = True if det.get("in_stock") is None else bool(det["in_stock"])
+            sizes = [] if not in_stock else (det.get("sizes") if det.get("sizes") else c["fallback_sizes"])
 
             offers.append(
                 Offer(
@@ -168,8 +168,20 @@ class MisterRunningScraper(BaseScraper):
             pdp_title = title or (soup.find("h1").get_text(strip=True) if soup.find("h1") else "")
             gender = "women" if is_female_context(title=pdp_title) or is_female_context(title=product_url) else self.normalizer.extract_gender(pdp_title, product_url)
             category = self.normalizer.detect_article_type(pdp_title) if pdp_title else None
-            sizes = normalize_sizes(raw_sizes, gender=gender, category=category)
-            in_stock = (len(raw_sizes) > 0) if len(all_size_els) >= 2 else ld_ps.get("in_stock")
+            avail_text = " ".join(
+                el.get_text(" ", strip=True).lower()
+                for el in soup.select("[style*='cc0000'], .availability, .stock, .product-availability, #availability, .product-info-stock-sku")
+            )
+            has_active_cart_btn = bool(
+                soup.select_one("button.btn-cart:not([disabled]), button[id*='addtocart']:not([disabled]), button[id*='add-to-cart']:not([disabled])")
+            )
+            explicit_oos = ("non disponibile" in avail_text or "out of stock" in avail_text or "esaurit" in avail_text) and not has_active_cart_btn
+            if explicit_oos or (len(all_size_els) >= 1 and len(raw_sizes) == 0) or (ld_ps.get("in_stock") is False and len(raw_sizes) == 0):
+                in_stock = False
+                sizes = []
+            else:
+                sizes = normalize_sizes(raw_sizes, gender=gender, category=category)
+                in_stock = True if len(raw_sizes) > 0 else ld_ps.get("in_stock")
             return {
                 "sizes": sizes,
                 "gallery_images": gallery,

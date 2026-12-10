@@ -234,8 +234,16 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
   }
 
   // 4. Size (explicit prefix, wear-verb size like "porto il 43", multi-size range like "42,5/43", or decimal shoe size)
-  const explicitSizeSpanMatch = low.match(/\b(?:tagli[ae]|numero|num\.?|n\.?|misur[ae]|size|tg\.?|eu)\s*(\d{2}(?:[.,]\d|\s+[12]\/[23])?(?:\s*(?:\/|-|\bo\b|\be\b)\s*\d{2}(?:[.,]\d|\s+[12]\/[23])?)*|(?:xxs|xs|s|m|l|xl|xxl|2xl|3xl))\b/i);
-  const wearVerbSizeMatch = low.match(/\b(?:indosso|porto|calzo|vesto)\s+(?:il|la|un|una)?\s*(\d{2}(?:[.,]\d|\s+[12]\/[23])?(?:\s*(?:\/|-|\bo\b|\be\b)\s*\d{2}(?:[.,]\d|\s+[12]\/[23])?)*|(?:xxs|xs|s|m|l|xl|xxl|2xl|3xl))\b/i);
+  // Guard against volume/weight/dimension units ("30 litri", "20l", "47mm", "250g") ever being parsed as sizes!
+  const NON_SIZE_UNIT_RE = /^\s*(?:l\b|lt\b|litr[oi]\b|ml\b|cl\b|mm\b|cm\b|km\b|kg\b|gr?\b|grammi\b|w\b|watt\b|%|euro|eur|€|ore|ora|min|sec|giorni)/i;
+  const explicitSizeSpanRaw = low.match(/\b(?:tagli[ae]|numero|num\.?|n\.?|misur[ae]|size|tg\.?|eu)\s*(\d{2}(?:[.,]\d|\s+[12]\/[23])?(?:\s*(?:\/|-|\bo\b|\be\b)\s*\d{2}(?:[.,]\d|\s+[12]\/[23])?)*|(?:xxxs|xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl))\b/i);
+  const explicitSizeSpanMatch = (explicitSizeSpanRaw && explicitSizeSpanRaw.index != null && !NON_SIZE_UNIT_RE.test(low.slice(explicitSizeSpanRaw.index + explicitSizeSpanRaw[0].length)))
+    ? explicitSizeSpanRaw
+    : null;
+  const wearVerbSizeRaw = low.match(/\b(?:indosso|porto|calzo|vesto)\s+(?:il|la|un|una)?\s*(\d{2}(?:[.,]\d|\s+[12]\/[23])?(?:\s*(?:\/|-|\bo\b|\be\b)\s*\d{2}(?:[.,]\d|\s+[12]\/[23])?)*|(?:xxxs|xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl))\b/i);
+  const wearVerbSizeMatch = (wearVerbSizeRaw && wearVerbSizeRaw.index != null && !NON_SIZE_UNIT_RE.test(low.slice(wearVerbSizeRaw.index + wearVerbSizeRaw[0].length)))
+    ? wearVerbSizeRaw
+    : null;
   const slashShoeSizeMatch = low.match(/(?<![\d.,])\b(3[5-9]|4[0-9])(?:[.,](5))?\s*\/\s*(3[5-9]|4[0-9])(?:[.,](5))?\b(?![\d.,])/);
   const decimalShoeSizeMatch = low.match(/(?<![\d.,])\b(3[5-9]|4[0-9])[.,](5)\b(?![\d.,])/);
   const asksMySize = /\b(la\s+mia\s+taglia|nella\s+mia\s+taglia|mia\s+taglia)\b/i.test(low);
@@ -827,9 +835,18 @@ export function resolveFollowUpTransition(opts: {
     local.sort_by != null || isAnyFilterReset(local),
   );
   const broadeningFollowUp = isFollowUp && (isBroadeningFollowUp(normalizedQ) || local.resetBrand);
+  // Explicit "alternative" / "simili" follow-up without re-stating the brand should allow cross-brand alternatives
+  // (e.g. "Garmin Forerunner 265" -> "Alternative più economiche sotto 250 euro" surfaces Garmin FR165/FR55 AND Coros Pace 3 / Polar Pacer Pro),
+  // whereas "Altri" / "Altri modelli" keeps the active brand (e.g. "New Balance 1906" -> "Altri" keeps New Balance).
+  const isCrossBrandAlternative = Boolean(
+    isFollowUp &&
+    !currentBrand &&
+    !currentSubBrand &&
+    /\b(alternativ[aeio]|simil[ei]|concorrent[ei]|altri\s+brand|altre\s+marche)\b/i.test(normalizedQ),
+  );
   const isPureResetTurn = isFollowUp && isAnyFilterReset(local) && !currentExplicitPType && !currentBrand && !currentSubBrand;
 
-  const prevBrand = (!categorySwitched && !local.resetBrand) ? prior.brand : null;
+  const prevBrand = (!categorySwitched && !local.resetBrand && !isCrossBrandAlternative) ? prior.brand : null;
   const brandSwitched = Boolean(currentBrand && prevBrand && currentBrand.toLowerCase() !== prevBrand.toLowerCase());
 
   let rawCurrentEntities = isPureResetTurn ? [] : extractSpecificEntityTokens(normalizedQ, currentBrand);
@@ -904,8 +921,23 @@ export function resolveFollowUpTransition(opts: {
     for (const et of prior.entityTokens) {
       broadened = broadened.replace(new RegExp(`\\b${escapeRegExp(et)}\\b`, "gi"), " ");
     }
+    if (isCrossBrandAlternative && prior.brand) {
+      broadened = replaceOrStripBrandInSubject(broadened, prior.brand, null);
+      if (broadened.trim().toLowerCase() === prior.brand.toLowerCase()) broadened = "";
+    }
     broadened = broadened.replace(/\s+/g, " ").trim();
-    effectiveSubjectQuery = broadened || (currentBrand ?? prevBrand ?? normalizedQ);
+    if (isCrossBrandAlternative) {
+      const catLabel = detProductType === "gps_watch"
+        ? (useCase === "running_watch" ? "orologio gps running" : "orologio gps sport")
+        : detProductType === "shoes"
+        ? "scarpe running"
+        : detProductType === "trail_shoes"
+        ? "scarpe trail running"
+        : (broadened || normalizedQ);
+      effectiveSubjectQuery = catLabel;
+    } else {
+      effectiveSubjectQuery = broadened || (currentBrand ?? prevBrand ?? normalizedQ);
+    }
   } else if (!pureQuestion && (currentExplicitPType || currentEntities.length > 0)) {
     effectiveSubjectQuery = (!currentBrand && prevBrand && !brandSwitched && currentEntities.length > 0)
       ? `${prevBrand} ${normalizedQ}`
@@ -983,9 +1015,14 @@ export function guardLlmPlanFilters(
   const llmMaxPrice = hasDigits ? coercePositiveNumber(llmPlan.max_price) : null;
   const llmMinPrice = hasDigits ? coercePositiveNumber(llmPlan.min_price) : null;
 
-  const hasSizeCue = /\b(tagli[ae]|numero|misur[ae]|size|eu|us|uk|tg\.?|xxs|xs|xl|xxl|2xl|3xl|\d{2}(?:[.,]\d)?)\b/i.test(normalizedQ);
-  const llmSize = hasSizeCue && llmPlan.size && String(llmPlan.size).trim().toLowerCase() !== "null"
+  const hasSizeCue = /\b(tagli[ae]|numero|misur[ae]|size|tg\.?|xxxs|xxs|xs|xl|xxl|xxxl|2xl|3xl|(?:3[5-9]|4[0-9])(?:[.,]5)?(?!\s*(?:l\b|lt\b|litr[oi]\b|ml\b|mm\b|cm\b|kg\b|gr?\b|w\b|%)))\b/i.test(normalizedQ) &&
+    !/\b\d+(?:[.,]\d+)?\s*(?:l\b|lt\b|litr[oi]\b|ml\b|cl\b|mm\b|cm\b|km\b|kg\b|gr?\b|grammi\b|w\b|watt\b|%)/i.test(normalizedQ);
+  const VALID_PARSED_SIZE_RE = /^(?:xxxs|xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl|xs\/s|s\/m|m\/l|l\/xl|(?:2[8-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?)$/i;
+  const rawLlmSize = llmPlan.size && String(llmPlan.size).trim().toLowerCase() !== "null"
     ? String(llmPlan.size).trim()
+    : null;
+  const llmSize = hasSizeCue && rawLlmSize && VALID_PARSED_SIZE_RE.test(rawLlmSize)
+    ? normalizeSize(rawLlmSize)
     : null;
 
   const hasGenderCue = /\b(uomo|uomini|maschil[ei]|ragazzo|mens?|men|man|lui|marito|fidanzato|pap[aà]|donna|donne|femmin[aei]|ragazza|wmns?|women|woman|lei|moglie|fidanzata|mamma)\b/i.test(normalizedQ);
