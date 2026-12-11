@@ -81,6 +81,14 @@ struct SearchView: View {
     @State private var showAiExplanation: Bool = false
     @State private var overrideMaxPrice: Double? = nil
 
+    enum SearchResultsViewMode: String {
+        case byModel
+        case allOffers
+    }
+
+    @State private var resultsViewMode: SearchResultsViewMode = .byModel
+    @State private var expandedSectionSheet: CuratedProductSection? = nil
+
     // User Recent Activity & Preferences
     @ObservedObject private var recentManager = RecentActivityManager.shared
     @ObservedObject private var prefs = UserPreferencesManager.shared
@@ -268,6 +276,43 @@ struct SearchView: View {
                         executeVisualSearch(image: capturedImage, description: optionalDescription, isFollowUp: runAsFollowUp)
                     }
                 )
+                .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $expandedSectionSheet) { section in
+                NavigationStack {
+                    ScrollView {
+                        LazyVGrid(
+                            columns: [
+                                GridItem(.flexible(), spacing: 12),
+                                GridItem(.flexible(), spacing: 12)
+                            ],
+                            spacing: 16
+                        ) {
+                            ForEach(section.products) { prod in
+                                ShopThemedCarouselCard(product: prod, cardWidth: nil) {
+                                    expandedSectionSheet = nil
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                        selectedRecentProduct = prod
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, ShopLayout.screenPadding)
+                        .padding(.vertical, 14)
+                    }
+                    .background(Color.white)
+                    .navigationTitle(section.title)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Chiudi") {
+                                expandedSectionSheet = nil
+                            }
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.shopPurple)
+                        }
+                    }
+                }
                 .presentationDragIndicator(.visible)
             }
             .sheet(item: $feedbackConfig) { config in
@@ -1574,38 +1619,69 @@ struct SearchView: View {
                 }
             }
 
-            // 4. Thematic Curated Carousels (Screenshots 1, 3, 4)
-            if !turn.curatedSections.isEmpty {
-                ForEach(turn.curatedSections) { section in
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(section.title)
-                            .font(.system(size: 19.5, weight: .bold))
-                            .foregroundColor(.shopDark)
-                            .tracking(-0.25)
-                            .padding(.horizontal, ShopLayout.screenPadding)
+            // 4. Depth Counter Bar + Mode Toggle + Adaptive Comparison / Carousels / Exploded Offers
+            let uniqueTurnProducts = deduplicatedProducts(from: turn)
+            let isLatestTurn = (turn.id == conversationTurns.last?.id)
 
-                        Text(section.subtitle)
-                            .font(.system(size: 13.5, weight: .regular))
-                            .foregroundColor(Color(red: 115/255, green: 115/255, blue: 125/255))
-                            .padding(.horizontal, ShopLayout.screenPadding)
-                            .padding(.bottom, 6)
+            if !turn.isConversationalAdvice && !uniqueTurnProducts.isEmpty && isLatestTurn {
+                searchDepthAndModeBar(for: uniqueTurnProducts)
+                    .padding(.top, 6)
+            }
 
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(alignment: .top, spacing: 12) {
-                                ForEach(section.products) { prod in
-                                    ShopThemedCarouselCard(product: prod) {
-                                        selectedRecentProduct = prod
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, ShopLayout.screenPadding)
-                            .padding(.vertical, 2)
+            if !turn.isConversationalAdvice && !uniqueTurnProducts.isEmpty && isLatestTurn && resultsViewMode == .allOffers {
+                explodedOffersGrid(for: uniqueTurnProducts)
+                    .padding(.top, 8)
+            } else if !turn.isConversationalAdvice && resultsViewMode == .byModel && uniqueTurnProducts.count <= 4,
+                      let heroProduct = uniqueTurnProducts.first,
+                      heroProduct.offers.count >= 2 {
+                VStack(alignment: .leading, spacing: 14) {
+                    ShopHeroComparisonCard(product: heroProduct) {
+                        selectedRecentProduct = heroProduct
+                    }
+                    .padding(.horizontal, ShopLayout.screenPadding)
+
+                    let remainingVariants = Array(uniqueTurnProducts.dropFirst())
+                    if !remainingVariants.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Varianti e alternative simili")
+                                .font(.system(size: 17.5, weight: .bold))
+                                .foregroundColor(.shopDark)
+                                .padding(.horizontal, ShopLayout.screenPadding)
+
+                            twoColumnModelGrid(for: remainingVariants)
                         }
                     }
+                }
+                .padding(.top, 8)
+            } else if !turn.curatedSections.isEmpty {
+                if turn.curatedSections.count == 1, let singleSec = turn.curatedSections.first {
+                    VStack(alignment: .leading, spacing: 6) {
+                        sectionHeaderRow(title: singleSec.title, subtitle: singleSec.subtitle, section: singleSec)
+                        twoColumnModelGrid(for: singleSec.products)
+                    }
                     .padding(.top, 10)
+                } else {
+                    ForEach(turn.curatedSections) { section in
+                        VStack(alignment: .leading, spacing: 5) {
+                            sectionHeaderRow(title: section.title, subtitle: section.subtitle, section: section)
+
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(alignment: .top, spacing: 12) {
+                                    ForEach(section.products) { prod in
+                                        ShopThemedCarouselCard(product: prod) {
+                                            selectedRecentProduct = prod
+                                        }
+                                    }
+                                }
+                                .padding(.horizontal, ShopLayout.screenPadding)
+                                .padding(.vertical, 2)
+                            }
+                        }
+                        .padding(.top, 10)
+                    }
                 }
             } else if !turn.searchResults.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("I modelli selezionati")
                         .font(.system(size: 19.5, weight: .bold))
                         .foregroundColor(.shopDark)
@@ -1616,19 +1692,9 @@ struct SearchView: View {
                         .font(.system(size: 13.5, weight: .regular))
                         .foregroundColor(Color(red: 115/255, green: 115/255, blue: 125/255))
                         .padding(.horizontal, ShopLayout.screenPadding)
-                        .padding(.bottom, 6)
+                        .padding(.bottom, 4)
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 12) {
-                            ForEach(turn.searchResults) { prod in
-                                ShopThemedCarouselCard(product: prod) {
-                                    selectedRecentProduct = prod
-                                }
-                            }
-                        }
-                        .padding(.horizontal, ShopLayout.screenPadding)
-                        .padding(.vertical, 2)
-                    }
+                    twoColumnModelGrid(for: turn.searchResults)
                 }
                 .padding(.top, 10)
             }
@@ -1911,8 +1977,8 @@ struct SearchView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
-                    Text("\(partialStreamResults.count) \(partialStreamResults.count == 1 ? "modello trovato" : "modelli trovati")")
-                        .font(.system(size: 18.5, weight: .bold))
+                    Text(searchDepthSummaryText(for: partialStreamResults))
+                        .font(.system(size: 16.5, weight: .bold))
                         .foregroundColor(.shopDark)
                         .tracking(-0.2)
                     ProgressView()
@@ -2091,16 +2157,7 @@ struct SearchView: View {
             if !curatedSections.isEmpty {
                 ForEach(curatedSections) { section in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(section.title)
-                            .font(.system(size: 18.5, weight: .bold))
-                            .foregroundColor(.shopDark)
-                            .padding(.horizontal, ShopLayout.screenPadding)
-
-                        Text(section.subtitle)
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundColor(Color(red: 110/255, green: 110/255, blue: 120/255))
-                            .padding(.horizontal, ShopLayout.screenPadding)
-                            .padding(.bottom, 4)
+                        sectionHeaderRow(title: section.title, subtitle: section.subtitle, section: section)
 
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 14) {
@@ -2129,17 +2186,7 @@ struct SearchView: View {
                         .padding(.horizontal, ShopLayout.screenPadding)
                         .padding(.bottom, 4)
 
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 14) {
-                            ForEach(searchResults) { prod in
-                                ShopThemedCarouselCard(product: prod) {
-                                    selectedRecentProduct = prod
-                                }
-                            }
-                        }
-                        .padding(.horizontal, ShopLayout.screenPadding)
-                        .padding(.vertical, 4)
-                    }
+                    twoColumnModelGrid(for: searchResults)
                 }
                 .padding(.top, 8)
             }
@@ -2550,20 +2597,44 @@ struct SearchView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             Color.clear.frame(height: 0).id("search_classic_top")
 
-                            LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(Array(filteredAndSortedResults.enumerated()), id: \.element.id) { idx, item in
-                                    ShopOfficialProductCard(product: item)
-                                        .padding(.vertical, 8)
+                            searchDepthAndModeBar(for: filteredAndSortedResults)
+                                .padding(.top, 10)
+                                .padding(.bottom, 6)
 
-                                    if idx < filteredAndSortedResults.count - 1 {
-                                        Divider()
-                                            .opacity(0.45)
+                            if resultsViewMode == .allOffers {
+                                explodedOffersGrid(for: filteredAndSortedResults)
+                                    .padding(.top, 4)
+                            } else {
+                                if filteredAndSortedResults.count <= 4,
+                                   let hero = filteredAndSortedResults.first,
+                                   hero.offers.count >= 2 {
+                                    ShopHeroComparisonCard(product: hero) {
+                                        selectedRecentProduct = hero
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.top, 6)
+                                    .padding(.bottom, 8)
+                                }
+
+                                let listItems = (filteredAndSortedResults.count <= 4 && (filteredAndSortedResults.first?.offers.count ?? 0) >= 2)
+                                    ? Array(filteredAndSortedResults.dropFirst())
+                                    : filteredAndSortedResults
+
+                                LazyVStack(alignment: .leading, spacing: 0) {
+                                    ForEach(Array(listItems.enumerated()), id: \.element.id) { idx, item in
+                                        ShopOfficialProductCard(product: item)
+                                            .padding(.vertical, 8)
+
+                                        if idx < listItems.count - 1 {
+                                            Divider()
+                                                .opacity(0.45)
+                                        }
                                     }
                                 }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 16)
+                                .padding(.top, 4)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 8)
 
                             // Classic Mode Footer & "Carica altri" Pagination
                             VStack(spacing: 10) {
@@ -2804,6 +2875,8 @@ struct SearchView: View {
             selectedStore = nil
             overrideMaxPrice = nil
             sortMode = .relevance
+            resultsViewMode = .byModel
+            expandedSectionSheet = nil
             classicFreeShippingOnly = false
             classicOnSaleOnly = false
             hasMoreClassicResults = false
@@ -2999,11 +3072,15 @@ struct SearchView: View {
         if !isFollowUp {
             rootQuery = trimmed
             searchText = trimmed
+            resultsViewMode = .byModel
+            expandedSectionSheet = nil
             selectedSize = nil
             overrideMaxPrice = nil
             selectedStore = nil
             selectedFilterCountry = nil
             sortMode = .relevance
+            resultsViewMode = .byModel
+            expandedSectionSheet = nil
             classicFreeShippingOnly = false
             classicOnSaleOnly = false
             userForcedClassicMode = false
@@ -3924,10 +4001,11 @@ struct ShopClassicFiltersSheet: View {
 // MARK: - Horizontal Themed Carousel Card (Shop Screenshots 1, 3 & 4)
 struct ShopThemedCarouselCard: View {
     let product: MatchedProduct
+    var cardWidth: CGFloat? = 156
     let onTap: () -> Void
 
     var bestOffer: Offer? {
-        product.offers.min(by: { $0.price < $1.price })
+        product.primaryOffer
     }
 
     var maxOffer: Offer? {
@@ -3969,11 +4047,7 @@ struct ShopThemedCarouselCard: View {
     }
 
     private var subtitleText: String? {
-        guard let best = bestOffer else { return nil }
-        if product.offers.count > 1 {
-            return "\(best.store_name) · +\(product.offers.count - 1)"
-        }
-        return best.store_name
+        product.comparisonSubtitle
     }
 
     var body: some View {
@@ -3981,15 +4055,17 @@ struct ShopThemedCarouselCard: View {
             ShopProductCardShell(
                 imageUrl: product.image_url,
                 maxPixelSize: 420,
-                imageHeight: 154,
-                cardWidth: 156,
+                imageHeight: cardWidth == nil ? 162 : 154,
+                cardWidth: cardWidth,
                 surface: .shopSurface,
                 badge: conciseBadge,
                 subtitle: subtitleText,
                 title: product.displayTitle,
-                titleLines: 1,
+                titleLines: cardWidth == nil ? 2 : 1,
                 currentPrice: bestOffer?.price ?? product.best_price ?? 0,
+                pricePrefix: product.offers.count > 1 ? "da" : nil,
                 originalPrice: referenceOriginalPrice,
+                stackedOfferCount: product.offers.count,
                 trailingImageAction: {
                     ShopWishlistHeartButton(product: product, style: .whiteRing)
                 }
@@ -4627,12 +4703,8 @@ struct ShopFollowUpPillButton: View {
 struct ShopOfficialProductCard: View {
     let product: MatchedProduct
 
-    var sortedOffers: [Offer] {
-        product.offers.sorted { $0.price < $1.price }
-    }
-
-    var bestOffer: Offer? { sortedOffers.first }
-    var maxOffer: Offer? { sortedOffers.last }
+    var bestOffer: Offer? { product.primaryOffer }
+    var maxOffer: Offer? { product.offers.max(by: { $0.price < $1.price }) }
 
     private var storeMeta: ActiveStoreItem? {
         guard let best = bestOffer else { return nil }
@@ -4720,11 +4792,7 @@ struct ShopOfficialProductCard: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     if let best = bestOffer {
-                        Text(
-                            product.offers.count > 1
-                            ? "\(best.store_name) · \(product.offers.count) negozi"
-                            : best.store_name
-                        )
+                        Text(product.comparisonSubtitle ?? best.store_name)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(.shopTextMuted)
                         .lineLimit(1)
@@ -4732,6 +4800,11 @@ struct ShopOfficialProductCard: View {
 
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         if let best = bestOffer {
+                            if product.offers.count > 1 {
+                                Text("da")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(.shopTextMuted)
+                            }
                             Text(ShopPriceFormat.format(best.price))
                                 .font(.system(size: 16, weight: .bold, design: .rounded))
                                 .foregroundColor(.shopDark)
@@ -5973,5 +6046,436 @@ struct FeedbackProductCard: View {
             .padding(.bottom, 10)
         }
         .frame(width: 124, height: 128)
+    }
+}
+
+// MARK: - Search Depth Bar, Hero Comparison Card & Exploded Offers Grid
+
+struct FlattenedOfferCardItem: Identifiable, Hashable {
+    let id: String
+    let offer: Offer
+    let product: MatchedProduct
+}
+
+extension SearchView {
+    private func deduplicatedProducts(from turn: SearchConversationTurn) -> [MatchedProduct] {
+        let source = turn.curatedSections.isEmpty
+            ? turn.searchResults
+            : turn.curatedSections.flatMap { $0.products } + turn.searchResults
+        var seen = Set<String>()
+        var result: [MatchedProduct] = []
+        for p in source {
+            if seen.insert(p.id).inserted {
+                result.append(p)
+            }
+        }
+        return result
+    }
+
+    private func searchDepthStats(for products: [MatchedProduct]) -> (models: Int, offers: Int, stores: Int) {
+        let models = products.count
+        var offersCount = 0
+        var stores = Set<String>()
+        for p in products {
+            offersCount += max(p.offers.count, 1)
+            for o in p.offers {
+                let s = o.store_id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if !s.isEmpty { stores.insert(s) }
+            }
+        }
+        return (models, offersCount, max(stores.count, models > 0 ? 1 : 0))
+    }
+
+    func searchDepthSummaryText(for products: [MatchedProduct]) -> String {
+        let st = searchDepthStats(for: products)
+        let modLabel = st.models == 1 ? "modello" : "modelli"
+        let offLabel = st.offers == 1 ? "offerta" : "offerte"
+        let storeLabel = st.stores == 1 ? "negozio" : "negozi"
+        if st.offers > st.models {
+            return "\(st.models) \(modLabel) · \(st.offers) \(offLabel) su \(st.stores) \(storeLabel)"
+        }
+        return "\(st.models) \(modLabel) trovati"
+    }
+
+    @ViewBuilder
+    func searchDepthAndModeBar(for products: [MatchedProduct]) -> some View {
+        let st = searchDepthStats(for: products)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(.shopPurple)
+                    Text(searchDepthSummaryText(for: products))
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(.shopDark)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+            }
+
+            if st.offers > st.models {
+                HStack(spacing: 6) {
+                    modeToggleButton(
+                        title: "Per modello (\(st.models))",
+                        icon: "square.grid.2x2",
+                        isSelected: resultsViewMode == .byModel
+                    ) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            resultsViewMode = .byModel
+                        }
+                    }
+
+                    modeToggleButton(
+                        title: "Tutte le offerte (\(st.offers))",
+                        icon: "list.bullet.rectangle.portrait",
+                        isSelected: resultsViewMode == .allOffers
+                    ) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            resultsViewMode = .allOffers
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(Color(red: 247/255, green: 247/255, blue: 250/255))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.black.opacity(0.05), lineWidth: 1)
+        )
+        .padding(.horizontal, ShopLayout.screenPadding)
+    }
+
+    private func modeToggleButton(title: String, icon: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+            }
+            .foregroundColor(isSelected ? .white : .shopDark)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 6)
+            .background(isSelected ? Color.shopPurple : Color.white)
+            .clipShape(Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(isSelected ? Color.clear : Color.black.opacity(0.08), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    func sectionHeaderRow(title: String, subtitle: String, section: CuratedProductSection) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title)
+                    .font(.system(size: 19.5, weight: .bold))
+                    .foregroundColor(.shopDark)
+                    .tracking(-0.25)
+                    .lineLimit(2)
+
+                Spacer(minLength: 6)
+
+                if section.products.count >= 3 {
+                    Button {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        expandedSectionSheet = section
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("Vedi tutti (\(section.products.count))")
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10.5, weight: .bold))
+                        }
+                        .foregroundColor(.shopPurple)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Text(subtitle)
+                .font(.system(size: 13.5, weight: .regular))
+                .foregroundColor(Color(red: 115/255, green: 115/255, blue: 125/255))
+        }
+        .padding(.horizontal, ShopLayout.screenPadding)
+        .padding(.bottom, 6)
+    }
+
+    @ViewBuilder
+    func twoColumnModelGrid(for products: [MatchedProduct]) -> some View {
+        LazyVGrid(
+            columns: [
+                GridItem(.flexible(), spacing: 12),
+                GridItem(.flexible(), spacing: 12)
+            ],
+            spacing: 16
+        ) {
+            ForEach(products) { prod in
+                ShopThemedCarouselCard(product: prod, cardWidth: nil) {
+                    selectedRecentProduct = prod
+                }
+            }
+        }
+        .padding(.horizontal, ShopLayout.screenPadding)
+        .padding(.vertical, 2)
+    }
+
+    private func flattenedOffers(from products: [MatchedProduct]) -> [FlattenedOfferCardItem] {
+        var seen = Set<String>()
+        var out: [FlattenedOfferCardItem] = []
+        for prod in products {
+            for off in prod.offers {
+                let oid = "\(off.store_id)_\(off.url)_\(prod.id)"
+                if seen.insert(oid).inserted {
+                    out.append(FlattenedOfferCardItem(id: oid, offer: off, product: prod))
+                }
+            }
+        }
+        return out
+    }
+
+    @ViewBuilder
+    func explodedOffersGrid(for products: [MatchedProduct]) -> some View {
+        let items = flattenedOffers(from: products)
+        LazyVGrid(
+            columns: [
+                GridItem(.flexible(), spacing: 12),
+                GridItem(.flexible(), spacing: 12)
+            ],
+            spacing: 16
+        ) {
+            ForEach(items) { item in
+                ShopExplodedOfferCard(item: item) {
+                    selectedRecentProduct = item.product
+                }
+            }
+        }
+        .padding(.horizontal, ShopLayout.screenPadding)
+        .padding(.vertical, 2)
+    }
+}
+
+struct ShopHeroComparisonCard: View {
+    let product: MatchedProduct
+    let onTap: () -> Void
+
+    private var topOffers: [Offer] {
+        Array(product.offers.prefix(3))
+    }
+
+    private var heroBadge: ShopProductCardBadge? {
+        if let sav = product.cross_store_savings, sav >= 10 {
+            return .savings("Risparmi -\(Int(round(sav))) €")
+        }
+        if let disc = product.primaryOffer?.discount_pct, disc >= 5 {
+            return .discount("-\(Int(round(disc)))%")
+        }
+        return nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button(action: onTap) {
+                HStack(alignment: .top, spacing: 12) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.shopSurface)
+                        if let imgStr = product.image_url, let url = URL(string: imgStr) {
+                            ShopCachedAsyncImage(url: url, maxPixelSize: 320) { phase in
+                                switch phase {
+                                case .success(let image):
+                                    image.resizable()
+                                        .scaledToFit()
+                                        .padding(6)
+                                case .empty:
+                                    ShopSkeletonBlock(cornerRadius: 14, width: 84, height: 84)
+                                default:
+                                    Image(systemName: "bag")
+                                        .foregroundColor(.shopTextMuted.opacity(0.4))
+                                }
+                            }
+                        } else {
+                            Image(systemName: "bag")
+                                .foregroundColor(.shopTextMuted.opacity(0.4))
+                        }
+                    }
+                    .frame(width: 84, height: 84)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(alignment: .bottomTrailing) {
+                        ShopWishlistHeartButton(product: product, style: .whiteRing)
+                            .scaleEffect(0.84)
+                            .padding(4)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            if let heroBadge {
+                                ShopProductCardBadgeView(badge: heroBadge)
+                            }
+                            Text(product.comparisonSubtitle ?? "Confronto store")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundColor(.shopPurple)
+                                .lineLimit(1)
+                        }
+
+                        Text(product.displayTitle)
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundColor(.shopDark)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+
+                        if let best = product.primaryOffer {
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Text("da")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(.shopTextMuted)
+                                Text(ShopPriceFormat.format(best.price))
+                                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                                    .foregroundColor(.shopDark)
+                                if let orig = best.original_price, orig > best.price + 0.5 {
+                                    Text(ShopPriceFormat.formatCompact(orig))
+                                        .font(.system(size: 12.5))
+                                        .strikethrough()
+                                        .foregroundColor(.shopTextMuted)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .buttonStyle(.plain)
+
+            Divider().opacity(0.45)
+
+            VStack(spacing: 7) {
+                ForEach(Array(topOffers.enumerated()), id: \.element.id) { idx, off in
+                    Button(action: onTap) {
+                        HStack(spacing: 8) {
+                            Text(off.store_name)
+                                .font(.system(size: 13, weight: idx == 0 ? .bold : .semibold))
+                                .foregroundColor(.shopDark)
+                                .lineLimit(1)
+
+                            if (off.shipping_cost ?? 0) <= 0.01 {
+                                Text("Sped. gratis")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundColor(.shopGreen)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.shopGreenLight)
+                                    .clipShape(Capsule())
+                            } else if let ship = off.shipping_cost {
+                                Text("+\(ShopPriceFormat.formatCompact(ship))")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundColor(.shopTextMuted)
+                            }
+
+                            Spacer(minLength: 4)
+
+                            if let sizes = off.available_sizes, !sizes.isEmpty, sizes.first != "Unica" {
+                                Text("\(sizes.count) taglie")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(.shopTextMuted)
+                            }
+
+                            Text(ShopPriceFormat.format(off.price))
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .foregroundColor(idx == 0 ? .shopPurple : .shopDark)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(idx == 0 ? Color.shopPurpleLight.opacity(0.42) : Color.shopSurface)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Button(action: onTap) {
+                HStack(spacing: 6) {
+                    Text(product.offers.count > 3 ? "Confronta tutte le \(product.offers.count) offerte" : "Apri scheda e confronta taglie")
+                        .font(.system(size: 13.5, weight: .bold))
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 12, weight: .bold))
+                }
+                .foregroundColor(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(Color.shopPurple)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(ShopCardPressStyle(scale: 0.98))
+        }
+        .padding(14)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.04), radius: 8, x: 0, y: 3)
+    }
+}
+
+struct ShopExplodedOfferCard: View {
+    let item: FlattenedOfferCardItem
+    let onTap: () -> Void
+
+    private var badge: ShopProductCardBadge? {
+        if let disc = item.offer.discountBadge {
+            return .discount(disc)
+        }
+        return nil
+    }
+
+    private var subtitleText: String {
+        if (item.offer.shipping_cost ?? 0) <= 0.01 {
+            return "\(item.offer.store_name) · Sped. gratis"
+        }
+        if let ship = item.offer.shipping_cost, ship > 0.01 {
+            return "\(item.offer.store_name) · +\(ShopPriceFormat.formatCompact(ship))"
+        }
+        return item.offer.store_name
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            ShopProductCardShell(
+                imageUrl: item.offer.image_url ?? item.product.image_url,
+                maxPixelSize: 400,
+                imageHeight: 156,
+                cardWidth: nil,
+                surface: .shopSurface,
+                badge: badge,
+                subtitle: subtitleText,
+                title: item.offer.title.isEmpty ? item.product.displayTitle : item.offer.title,
+                titleLines: 2,
+                currentPrice: item.offer.price,
+                originalPrice: item.offer.original_price,
+                trailingImageAction: {
+                    ShopWishlistHeartButton(product: item.product, style: .whiteRing)
+                },
+                footer: {
+                    if let sizes = item.offer.available_sizes, !sizes.isEmpty, sizes.first != "Unica" {
+                        Text("Taglie: \(sizes.prefix(4).joined(separator: ", "))\(sizes.count > 4 ? " +\(sizes.count - 4)" : "")")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundColor(.shopTextMuted)
+                            .lineLimit(1)
+                    }
+                }
+            )
+        }
+        .buttonStyle(ShopCardPressStyle(scale: 0.98))
     }
 }

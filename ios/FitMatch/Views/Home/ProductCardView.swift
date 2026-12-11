@@ -96,7 +96,9 @@ struct ShopProductCardShell<TrailingAction: View, Footer: View>: View {
     let title: String
     var titleLines: Int = 2
     let currentPrice: Double
+    var pricePrefix: String? = nil
     var originalPrice: Double? = nil
+    var stackedOfferCount: Int = 0
     var zoomId: String? = nil
     var zoomNamespace: Namespace.ID? = nil
     @ViewBuilder let trailingImageAction: () -> TrailingAction
@@ -114,7 +116,9 @@ struct ShopProductCardShell<TrailingAction: View, Footer: View>: View {
         title: String,
         titleLines: Int = 2,
         currentPrice: Double,
+        pricePrefix: String? = nil,
         originalPrice: Double? = nil,
+        stackedOfferCount: Int = 0,
         zoomId: String? = nil,
         zoomNamespace: Namespace.ID? = nil,
         @ViewBuilder trailingImageAction: @escaping () -> TrailingAction,
@@ -131,7 +135,9 @@ struct ShopProductCardShell<TrailingAction: View, Footer: View>: View {
         self.title = title
         self.titleLines = titleLines
         self.currentPrice = currentPrice
+        self.pricePrefix = pricePrefix
         self.originalPrice = originalPrice
+        self.stackedOfferCount = stackedOfferCount
         self.zoomId = zoomId
         self.zoomNamespace = zoomNamespace
         self.trailingImageAction = trailingImageAction
@@ -150,7 +156,9 @@ struct ShopProductCardShell<TrailingAction: View, Footer: View>: View {
         title: String,
         titleLines: Int = 2,
         currentPrice: Double,
+        pricePrefix: String? = nil,
         originalPrice: Double? = nil,
+        stackedOfferCount: Int = 0,
         zoomId: String? = nil,
         zoomNamespace: Namespace.ID? = nil,
         @ViewBuilder trailingImageAction: @escaping () -> TrailingAction
@@ -167,7 +175,9 @@ struct ShopProductCardShell<TrailingAction: View, Footer: View>: View {
             title: title,
             titleLines: titleLines,
             currentPrice: currentPrice,
+            pricePrefix: pricePrefix,
             originalPrice: originalPrice,
+            stackedOfferCount: stackedOfferCount,
             zoomId: zoomId,
             zoomNamespace: zoomNamespace,
             trailingImageAction: trailingImageAction,
@@ -222,6 +232,30 @@ struct ShopProductCardShell<TrailingAction: View, Footer: View>: View {
                 trailingImageAction()
                     .padding(9)
             }
+            .background {
+                if stackedOfferCount >= 3 {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(surface.opacity(0.65))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .stroke(Color.black.opacity(0.05), lineWidth: 1)
+                            )
+                            .padding(.horizontal, 12)
+                            .offset(y: 6)
+
+                        RoundedRectangle(cornerRadius: 17, style: .continuous)
+                            .fill(surface.opacity(0.85))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                                    .stroke(Color.black.opacity(0.06), lineWidth: 1)
+                            )
+                            .padding(.horizontal, 6)
+                            .offset(y: 3)
+                    }
+                }
+            }
+            .padding(.bottom, stackedOfferCount >= 3 ? 6 : 0)
             .shopMatchedTransitionSource(id: zoomId ?? "", in: zoomId != nil ? zoomNamespace : nil)
 
             VStack(alignment: .leading, spacing: 3.5) {
@@ -241,6 +275,12 @@ struct ShopProductCardShell<TrailingAction: View, Footer: View>: View {
                     .frame(height: titleLines == 2 ? 35 : nil, alignment: .topLeading)
 
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    if let pricePrefix, !pricePrefix.isEmpty {
+                        Text(pricePrefix)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(.shopTextMuted)
+                    }
+
                     Text(ShopPriceFormat.format(currentPrice))
                         .font(.system(size: 15.5, weight: .bold, design: .rounded))
                         .foregroundColor(isOutOfStock ? .shopTextMuted : .shopDark)
@@ -276,7 +316,7 @@ struct ProductCardView: View {
         if let savings = product.cross_store_savings, savings >= 10 {
             return .savings("-\(Int(savings.rounded())) €")
         }
-        if let disc = product.bestOffer?.discountBadge {
+        if let disc = product.primaryOffer?.discountBadge {
             return .discount(disc)
         }
         return nil
@@ -285,9 +325,10 @@ struct ProductCardView: View {
     private var subtitle: String? {
         let brand = product.effectiveBrand.trimmingCharacters(in: .whitespacesAndNewlines)
         if product.offers.count > 1 {
-            return brand.isEmpty ? "\(product.offers.count) negozi" : "\(brand) · \(product.offers.count) negozi"
+            let comp = "\(product.distinctStoreCount) negozi · \(product.offers.count) off."
+            return brand.isEmpty ? comp : "\(brand) · \(comp)"
         }
-        if let store = product.bestOffer?.store_name, !store.isEmpty {
+        if let store = product.primaryOffer?.store_name, !store.isEmpty {
             return store
         }
         return brand.isEmpty ? nil : brand
@@ -300,8 +341,10 @@ struct ProductCardView: View {
             badge: badge,
             subtitle: subtitle,
             title: product.cleanTitle,
-            currentPrice: product.best_price ?? product.bestOffer?.price ?? 0,
-            originalPrice: product.bestOffer?.original_price,
+            currentPrice: product.primaryOffer?.price ?? product.best_price ?? 0,
+            pricePrefix: product.offers.count > 1 ? "da" : nil,
+            originalPrice: product.primaryOffer?.original_price,
+            stackedOfferCount: product.offers.count,
             trailingImageAction: {
                 ShopWishlistHeartButton(product: product, style: .whiteRing)
             }

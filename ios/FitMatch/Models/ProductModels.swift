@@ -892,6 +892,32 @@ struct MatchedProduct: Identifiable, Codable, Hashable {
         return matching.min(by: { $0.calculatedTotalPrice < $1.calculatedTotalPrice }) ?? bestOffer
     }
 
+    var primaryOffer: Offer? {
+        offers.first ?? bestOffer
+    }
+
+    var distinctStoreCount: Int {
+        guard !offers.isEmpty else { return 0 }
+        let unique = Set(
+            offers
+                .map { $0.store_id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+        )
+        return max(unique.count, 1)
+    }
+
+    var comparisonSubtitle: String? {
+        guard let best = primaryOffer else { return nil }
+        let stores = distinctStoreCount
+        if stores > 1 {
+            return "\(stores) negozi · \(offers.count) offerte"
+        }
+        if offers.count > 1 {
+            return "\(best.store_name) · \(offers.count) offerte"
+        }
+        return best.store_name
+    }
+
     var bestOffer: Offer? {
         offers.min(by: { $0.calculatedTotalPrice < $1.calculatedTotalPrice })
     }
