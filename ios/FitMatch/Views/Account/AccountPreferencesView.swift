@@ -126,13 +126,13 @@ struct AccountPreferencesDetailView: View {
                                 .foregroundColor(isSelected ? .white : .shopDark)
                                 .frame(maxWidth: .infinity, minHeight: 38)
                                 .background(isSelected ? Color.shopPurple : Color.shopSurface)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .clipShape(Capsule())
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    Capsule()
                                         .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: 1)
                                 )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ShopCardPressStyle.pill)
                     }
                 }
             }
@@ -165,13 +165,13 @@ struct AccountPreferencesDetailView: View {
                                         .foregroundColor(isSelected ? .white : .shopDark)
                                         .frame(minWidth: 46, minHeight: 38)
                                         .background(isSelected ? Color.shopPurple : Color.shopSurface)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .clipShape(Capsule())
                                         .overlay(
-                                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            Capsule()
                                                 .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: 1)
                                         )
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(ShopCardPressStyle.pill)
                                 .id(size)
                             }
                         }
@@ -210,13 +210,13 @@ struct AccountPreferencesDetailView: View {
                                 .foregroundColor(isSelected ? .white : .shopDark)
                                 .frame(maxWidth: .infinity, minHeight: 38)
                                 .background(isSelected ? Color.shopPurple : Color.shopSurface)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .clipShape(Capsule())
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    Capsule()
                                         .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: 1)
                                 )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ShopCardPressStyle.pill)
                     }
                 }
             }
@@ -264,17 +264,17 @@ struct AccountPreferencesDetailView: View {
                                 .minimumScaleFactor(0.84)
                             Spacer(minLength: 0)
                         }
-                        .foregroundColor(isSelected ? .white : .shopDark)
-                        .padding(.horizontal, 12)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(isSelected ? Color.shopPurple : Color.shopSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
+                            .foregroundColor(isSelected ? .white : .shopDark)
+                            .padding(.horizontal, 12)
+                            .frame(maxWidth: .infinity, minHeight: 42)
+                            .background(isSelected ? Color.shopPurple : Color.shopSurface)
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule()
+                                    .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(ShopCardPressStyle.pill)
                 }
             }
         }
@@ -361,13 +361,13 @@ struct AccountPreferencesDetailView: View {
                             .padding(.horizontal, 12)
                             .frame(height: 36)
                             .background(isSelected ? Color.shopPurple : Color.shopSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .clipShape(Capsule())
                             .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                Capsule()
                                     .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: 1)
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ShopCardPressStyle.pill)
                     }
                 }
 

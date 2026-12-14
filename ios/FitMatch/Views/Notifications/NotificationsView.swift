@@ -115,20 +115,10 @@ struct NotificationsView: View {
                 ShopHaptics.tap()
                 dismiss()
             }) {
-                ZStack {
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 38, height: 38)
-                        .overlay(
-                            Circle()
-                                .stroke(Color.black.opacity(0.06), lineWidth: 1)
-                        )
-                        .shadow(color: Color.black.opacity(0.04), radius: 4, x: 0, y: 1)
-
-                    Image(systemName: "xmark")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(Color.shopDark)
-                }
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.shopDark)
+                    .shopNavCircle(size: 40)
             }
             .buttonStyle(ShopCardPressStyle.icon)
 

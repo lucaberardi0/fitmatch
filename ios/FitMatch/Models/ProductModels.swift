@@ -719,6 +719,17 @@ struct Offer: Identifiable, Codable, Hashable {
         }
         return imgs
     }
+
+    static func normalizedURL(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        var value = trimmed
+        while value.hasSuffix("/") && value.count > 1 {
+            value.removeLast()
+        }
+        return value
+    }
 }
 
 struct MatchedProduct: Identifiable, Codable, Hashable {
@@ -894,6 +905,45 @@ struct MatchedProduct: Identifiable, Codable, Hashable {
 
     var primaryOffer: Offer? {
         offers.first ?? bestOffer
+    }
+
+    /// Image URL aligned with the primary/opened offer so model cards never swap colorway on open.
+    var cardImageUrl: String? {
+        if let offerImg = primaryOffer?.allImages.first, !offerImg.isEmpty {
+            return offerImg
+        }
+        if let img = image_url?.trimmingCharacters(in: .whitespacesAndNewlines), !img.isEmpty {
+            return img
+        }
+        return allImages.first
+    }
+
+    func withPrimaryOffer(_ offer: Offer) -> MatchedProduct {
+        var reordered = offers
+        let targetKey = Offer.normalizedURL(offer.url)
+        if let idx = reordered.firstIndex(where: {
+            $0.id == offer.id || (targetKey != nil && Offer.normalizedURL($0.url) == targetKey)
+        }) {
+            if idx != 0 {
+                let chosen = reordered.remove(at: idx)
+                reordered.insert(chosen, at: 0)
+            }
+        } else {
+            reordered.insert(offer, at: 0)
+        }
+        return MatchedProduct(
+            id_val: id_val,
+            canonical_name: canonical_name,
+            brand: brand,
+            category: category,
+            image_url: offer.allImages.first ?? image_url,
+            gallery_images: offer.allImages.isEmpty ? gallery_images : offer.allImages,
+            gender: gender,
+            offers: reordered,
+            best_price: best_price ?? reordered.map(\.price).min(),
+            highest_price: highest_price,
+            cross_store_savings: cross_store_savings
+        )
     }
 
     var distinctStoreCount: Int {
@@ -1808,6 +1858,13 @@ struct SmartSearchIntent: Codable, Hashable {
     let is_conversational_advice: Bool?
 }
 
+struct SmartSearchWebSource: Identifiable, Codable, Hashable {
+    var id: String { url }
+    let title: String
+    let url: String
+    let domain: String
+}
+
 struct SmartSearchResponse: Codable {
     let search_mode: String?
     let is_deep_dive: Bool?
@@ -1820,6 +1877,9 @@ struct SmartSearchResponse: Codable {
     let featured_cards: [SpotlightRecommendation]?
     let spotlight: SpotlightRecommendation?
     let follow_up_suggestions: [String]?
+    let web_sources: [SmartSearchWebSource]?
+    let used_web_search: Bool?
+    let recommended_models: [String]?
     let intent: SmartSearchIntent?
     let chips: [SmartSearchChip]?
     let total_found: Int
@@ -1844,6 +1904,9 @@ struct SmartSearchResponse: Codable {
         featured_cards: [SpotlightRecommendation]?,
         spotlight: SpotlightRecommendation?,
         follow_up_suggestions: [String]?,
+        web_sources: [SmartSearchWebSource]? = nil,
+        used_web_search: Bool? = nil,
+        recommended_models: [String]? = nil,
         intent: SmartSearchIntent?,
         chips: [SmartSearchChip]?,
         total_found: Int,
@@ -1867,6 +1930,9 @@ struct SmartSearchResponse: Codable {
         self.featured_cards = featured_cards
         self.spotlight = spotlight
         self.follow_up_suggestions = follow_up_suggestions
+        self.web_sources = web_sources
+        self.used_web_search = used_web_search
+        self.recommended_models = recommended_models
         self.intent = intent
         self.chips = chips
         self.total_found = total_found
@@ -1906,6 +1972,9 @@ struct SearchConversationTurn: Identifiable, Codable, Hashable {
     var featuredCards: [SpotlightRecommendation]
     var spotlight: SpotlightRecommendation?
     var followUpSuggestions: [String]
+    var webSources: [SmartSearchWebSource]
+    var usedWebSearch: Bool
+    var recommendedModels: [String]
     var userFeedback: Int?
     var showAiExplanation: Bool
     var error: String?
@@ -1930,6 +1999,9 @@ struct SearchConversationTurn: Identifiable, Codable, Hashable {
         featuredCards: [SpotlightRecommendation] = [],
         spotlight: SpotlightRecommendation? = nil,
         followUpSuggestions: [String] = [],
+        webSources: [SmartSearchWebSource] = [],
+        usedWebSearch: Bool = false,
+        recommendedModels: [String] = [],
         userFeedback: Int? = nil,
         showAiExplanation: Bool = false,
         error: String? = nil,
@@ -1953,6 +2025,9 @@ struct SearchConversationTurn: Identifiable, Codable, Hashable {
         self.featuredCards = featuredCards
         self.spotlight = spotlight
         self.followUpSuggestions = followUpSuggestions
+        self.webSources = webSources
+        self.usedWebSearch = usedWebSearch
+        self.recommendedModels = recommendedModels
         self.userFeedback = userFeedback
         self.showAiExplanation = showAiExplanation
         self.error = error
@@ -2201,6 +2276,8 @@ struct ChatSessionContextState: Codable, Hashable {
     let min_discount: Double?
     let features: [String]?
     let last_sub_queries: [ChatSavedSubQuery]?
+    let recommended_models: [String]?
+    let last_response_kind: String?
 
     init(
         subject_query: String?,
@@ -2228,7 +2305,9 @@ struct ChatSessionContextState: Codable, Hashable {
         on_sale: Bool?,
         min_discount: Double?,
         features: [String]?,
-        last_sub_queries: [ChatSavedSubQuery]? = nil
+        last_sub_queries: [ChatSavedSubQuery]? = nil,
+        recommended_models: [String]? = nil,
+        last_response_kind: String? = nil
     ) {
         self.subject_query = subject_query
         self.last_query = last_query
@@ -2256,6 +2335,8 @@ struct ChatSessionContextState: Codable, Hashable {
         self.min_discount = min_discount
         self.features = features
         self.last_sub_queries = last_sub_queries
+        self.recommended_models = recommended_models
+        self.last_response_kind = last_response_kind
     }
 }
 
@@ -2300,6 +2381,28 @@ struct ChatTurnResultsSnapshot: Codable, Hashable {
     let featured_cards: [SpotlightRecommendation]?
     let searched_queries: [String]?
     let spotlight: SpotlightRecommendation?
+    let web_sources: [SmartSearchWebSource]?
+    let used_web_search: Bool?
+
+    init(
+        results: [MatchedProduct]?,
+        curated_sections: [CuratedProductSection]?,
+        comparative_cards: [ComparativeSpecCard]?,
+        featured_cards: [SpotlightRecommendation]?,
+        searched_queries: [String]?,
+        spotlight: SpotlightRecommendation?,
+        web_sources: [SmartSearchWebSource]? = nil,
+        used_web_search: Bool? = nil
+    ) {
+        self.results = results
+        self.curated_sections = curated_sections
+        self.comparative_cards = comparative_cards
+        self.featured_cards = featured_cards
+        self.searched_queries = searched_queries
+        self.spotlight = spotlight
+        self.web_sources = web_sources
+        self.used_web_search = used_web_search
+    }
 }
 
 struct ChatMessageRecord: Identifiable, Codable, Hashable {

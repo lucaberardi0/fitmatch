@@ -6,6 +6,7 @@ import {
   detectUseCase,
   escapeRegExp,
   extractAllBrands,
+  extractBareFootwearSize,
   extractBrand,
   extractExcludedBrands,
   extractExcludedStores,
@@ -246,6 +247,7 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
     : null;
   const slashShoeSizeMatch = low.match(/(?<![\d.,])\b(3[5-9]|4[0-9])(?:[.,](5))?\s*\/\s*(3[5-9]|4[0-9])(?:[.,](5))?\b(?![\d.,])/);
   const decimalShoeSizeMatch = low.match(/(?<![\d.,])\b(3[5-9]|4[0-9])[.,](5)\b(?![\d.,])/);
+  const bareFootwearSize = extractBareFootwearSize(norm);
   const asksMySize = /\b(la\s+mia\s+taglia|nella\s+mia\s+taglia|mia\s+taglia)\b/i.test(low);
 
   // 5. Gender
@@ -331,6 +333,8 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
       pushParsedSize(`${slashShoeSizeMatch[3]}${slashShoeSizeMatch[4] ? `.${slashShoeSizeMatch[4]}` : ""}`);
     } else if (decimalShoeSizeMatch) {
       pushParsedSize(`${decimalShoeSizeMatch[1]}.${decimalShoeSizeMatch[2]}`);
+    } else if (bareFootwearSize) {
+      pushParsedSize(bareFootwearSize);
     }
     size = sizes[0] ?? null;
   }
@@ -438,6 +442,8 @@ export interface ReplayedContext {
   features: string[];
   lastKeywords: string[];
   lastSubQueries: SavedSubQuery[];
+  recommendedModels: string[];
+  lastResponseKind: "classic" | "agent_chat" | "agent_shopping" | null;
 }
 
 export function emptyReplayedContext(): ReplayedContext {
@@ -466,6 +472,8 @@ export function emptyReplayedContext(): ReplayedContext {
     features: [],
     lastKeywords: [],
     lastSubQueries: [],
+    recommendedModels: [],
+    lastResponseKind: null,
   };
 }
 
@@ -522,6 +530,7 @@ export function reconstructPriorContext(opts: {
       res.useCase = null;
       res.semanticQuery = null;
       res.lastSubQueries = [];
+      res.recommendedModels = [];
       res.maxPrice = null;
       res.minPrice = null;
       res.size = null;
@@ -561,6 +570,10 @@ export function reconstructPriorContext(opts: {
       ? [...res.entityTokens.filter((t) => !/^\d+$/.test(t)), ...rawTEnts]
       : rawTEnts;
 
+    const isExplicitOtherBrandAlt = !tBrand && !tSub &&
+      /\b(?:altr[io]\s+(?:brand|march[ei])|altr[ae]\s+marche|di\s+un\s+altro\s+(?:brand|marchio)|altri\s+brand)\b/i.test(norm);
+    const brandBeforeAlt = res.brand;
+
     if (parsed.resetBrand || tBroaden) {
       if (parsed.resetBrand) {
         if (!tBrand && res.brand && res.subjectQuery) {
@@ -572,6 +585,15 @@ export function reconstructPriorContext(opts: {
         res.entityTokens = [];
         res.subBrand = null;
       }
+    }
+    if (isExplicitOtherBrandAlt && brandBeforeAlt && !parsed.resetExclusions && !parsed.resetAllFilters) {
+      if (!res.excludedBrands.some((eb) => eb.toLowerCase() === brandBeforeAlt.toLowerCase())) {
+        res.excludedBrands.push(brandBeforeAlt);
+      }
+      if (res.subjectQuery) {
+        res.subjectQuery = replaceOrStripBrandInSubject(res.subjectQuery, brandBeforeAlt, null);
+      }
+      res.brand = null;
     }
     if (tBrand) {
       if (res.brand && res.brand.toLowerCase() !== tBrand.toLowerCase()) {
@@ -773,6 +795,18 @@ export function reconstructPriorContext(opts: {
     }
   }
 
+  if (pc) {
+    if (Array.isArray(pc.recommended_models)) {
+      res.recommendedModels = pc.recommended_models
+        .map((m) => String(m ?? "").trim())
+        .filter((m) => m.length >= 2)
+        .slice(0, 6);
+    }
+    if (pc.last_response_kind === "classic" || pc.last_response_kind === "agent_chat" || pc.last_response_kind === "agent_shopping") {
+      res.lastResponseKind = pc.last_response_kind;
+    }
+  }
+
   return res;
 }
 
@@ -799,6 +833,7 @@ export interface FollowUpTransitionResult {
   effectiveSubjectQuery: string;
   allQueryBrands: string[];
   hasExplicitFilterMutation: boolean;
+  implicitExcludedBrands: string[];
 }
 
 export function resolveFollowUpTransition(opts: {
@@ -842,8 +877,22 @@ export function resolveFollowUpTransition(opts: {
     isFollowUp &&
     !currentBrand &&
     !currentSubBrand &&
-    /\b(alternativ[aeio]|simil[ei]|concorrent[ei]|altri\s+brand|altre\s+marche)\b/i.test(normalizedQ),
+    /\b(alternativ[aeio]|simil[ei]|concorrent[ei]|altri\s+brand|altre\s+marche|di\s+altri\s+(?:brand|march[ei])|di\s+un\s+altro\s+(?:brand|marchio))\b/i.test(normalizedQ),
   );
+  const wantsExplicitOtherBrands = Boolean(
+    isFollowUp &&
+    !currentBrand &&
+    !currentSubBrand &&
+    /\b(?:altr[io]\s+(?:brand|march[ei])|altr[ae]\s+marche|di\s+un\s+altro\s+(?:brand|marchio))\b/i.test(normalizedQ),
+  );
+  const implicitExcludedBrands: string[] = (
+    wantsExplicitOtherBrands &&
+    prior.brand &&
+    !local.resetExclusions &&
+    !local.resetAllFilters
+  )
+    ? [prior.brand]
+    : [];
   const isPureResetTurn = isFollowUp && isAnyFilterReset(local) && !currentExplicitPType && !currentBrand && !currentSubBrand;
 
   const prevBrand = (!categorySwitched && !local.resetBrand && !isCrossBrandAlternative) ? prior.brand : null;
@@ -971,6 +1020,7 @@ export function resolveFollowUpTransition(opts: {
     effectiveSubjectQuery,
     allQueryBrands,
     hasExplicitFilterMutation,
+    implicitExcludedBrands,
   };
 }
 
@@ -1053,4 +1103,210 @@ export function guardLlmPlanFilters(
     llmColor,
     llmBrandCandidate,
   };
+}
+
+export type AutoRouteKind = "classic" | "agent_chat" | "agent_shopping";
+
+export function isPriceFairnessQuestion(q: string): boolean {
+  const low = q.trim().toLowerCase();
+  return /(?:^|[\s,;.!?])(?:(?:[eè]|e['’])\s+(?:un\s+)?(?:buon\s+prezzo|affare|prezzo\s+(?:giusto|onesto|buono|conveniente)|troppo\s+car[ao]|car[ao])|vale\s+la\s+pena(?:\s+(?:a|prender\w*|comprar\w*))?|costa(?:no)?\s+troppo|conviene\s+(?:a|prender\w*|comprar\w*))(?=$|[\s,;.!?])/i.test(low);
+}
+
+export function isStandaloneConversationalAdviceQuery(
+  q: string,
+  local: ParsedLocalConstraints,
+): boolean {
+  const low = q.trim().toLowerCase();
+  if (!low) return false;
+
+  // Price-fairness checks stay in clean ChatGPT advisor mode while optionally checking catalog stats
+  if (isPriceFairnessQuestion(low)) {
+    return true;
+  }
+
+  // Explicit purchase / catalog display commands or filter mutations ALWAYS want products
+  if (/\b(mostram[ei]|mostran|cerca(?:mi|li|le)?|trovam[ei]|fammi\s+vedere|dove\s+(?:le\s+|li\s+|lo\s+|la\s+)?compr|offerte\b|filtra|ordina|rimuovi|togli|azzera|includi|solo\s+(?:su|da|in|uomo|donna|ner|bianc|blu|ross|verd)|alternative\b|altri\s+modelli)\b/i.test(low)) {
+    return false;
+  }
+
+  if (
+    local.sort_by != null ||
+    local.max_price != null ||
+    local.min_price != null ||
+    local.size != null ||
+    local.sizes.length > 0 ||
+    local.asksMySize ||
+    local.color != null ||
+    local.store != null ||
+    local.free_shipping ||
+    local.on_sale ||
+    local.min_discount != null ||
+    local.excluded_brands.length > 0 ||
+    local.excluded_stores.length > 0 ||
+    local.excluded_features.length > 0 ||
+    isAnyFilterReset(local)
+  ) {
+    return false;
+  }
+
+  // Fit, durability, technical specs, conceptual comparisons ("Meglio X o Y") & pros/cons questions
+  if (
+    /\bmeglio\s+[^?!.,]{2,60}\s+o\s+[^?!.,]{2,60}/i.test(low) ||
+    /(?:^|[\s,;.!?])(?:come\s+(?:calza(?:no|re)?|vest(?:e|ono|ire)?|vanno|sono|funzion(?:a|ano)?)|quant[oi]\s+(?:km\s+)?dura(?:no)?|quanto\s+pesa(?:no)?|qual\s+[eè]\s+(?:il\s+)?(?:drop|peso)|che\s+differenza\s+c['’][eè]|differenza\s+tra|rispetto\s+a(?:ll[ae]|i)?|va(?:nno)?\s+bene\s+per|(?:[eè]|e['’])\s+adatt[ao]\s+per|sono\s+adatt[ei]\s+per|hanno\s+(?:la\s+piastra|il\s+carbonio|le\s+tasche)|recension[ei]|parer[ei]|opinion[ei]|pro\s+e\s+contro)(?=$|[\s,;.!?])/i.test(low)
+  ) {
+    return true;
+  }
+
+  // Shoe rotation builder & conceptual running / gear questions without explicit catalog lookup
+  if (
+    /\b(?:costruiscimi\s+una\s+rotazione|rotazione(?:\s+a\s+\d+)?\s+(?:di\s+)?scarp[ae])\b/i.test(low) ||
+    (/\b(?:drop\s+\d+|piastra\s+in\s+carbonio|pronazion[ei]|supinazion[ei]|rotazione\s+scarp[ae])\b/i.test(low) && low.includes("?")) ||
+    /\b(?:differenza\s+tra\s+drop)\b/i.test(low)
+  ) {
+    return true;
+  }
+
+  // Open consultation / onboarding advice questions (no explicit "cerca/trovami/mostrami")
+  if (
+    /\b(?:che\s+\w+(?:\s+\w+){0,4}\s+mi\s+consigl|qual[ei]\s+\w+(?:\s+\w+){0,4}\s+mi\s+consigl|cosa\s+(?:mi\s+consigl|prendere)|mi\s+consigl[ia]|consigliami|voglio\s+iniziare\s+a|vorrei\s+iniziare\s+a|(?:mi\s+)?aiut(?:i|ami)\s+a\s+scegliere|non\s+so\s+(?:cosa|quale)\s+scegliere|che\s+scarpe\s+prendere|quali\s+scarpe\s+prendere)\b/i.test(low)
+  ) {
+    return true;
+  }
+
+  if (
+    /\b(?:consigli[ao]|consigliami|che\s+scarp[ae]|qual[ei]\s+scarp[ae]|qual[ei]\s+orologi|qual[ei]\s+racchett)\b/i.test(low) &&
+    (low.includes("?") || /\b(?:\d+\s*kg|principiant|prima\s+mezza|mezza\s+maratona|maratona|tallon|ginocchi|schiena|fascite|pianta\s+larg|piede\s+piatt|passo|ritmo)\b/i.test(low))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+export function needsOnlineWebSearch(
+  q: string,
+  _isFollowUp: boolean,
+  isClarificationOnly: boolean,
+): boolean {
+  if (isClarificationOnly) return false;
+  const low = q.trim().toLowerCase();
+  if (!low || /^(?:ciao|salve|buongiorno|buonasera|grazie|perfetto|ok|okay|va\s+bene)[!.?\s]*$/i.test(low)) {
+    return false;
+  }
+  return /\b(?:calz[aio]\w*|vest[eio]\w*|pianta|strett[aeo]|larg[aho]\w*|mez+a\s+taglia|taglia\s+esatta|dura(?:no|ta)?|km|chilometr\w*|drop|peso|pesa(?:no)?|schiuma|foam|piastra|carbon\w*|stack|altezza|mm|batteria|autonomia|gps|multibanda|vs|versus|rispetto\s+a|differenz[ae]|meglio|peggio|recension[ei]|parer[ei]|opinion[ei]|pro\s+e\s+contro|come\s+vanno|come\s+sono|novit[aà]|uscita|nuov[oa]\s+modello|maratona|mezza\s+maratona|mezza|trail|triathlon|pronat\w*|supinat\w*|fascite|tallon|ginocchi|\d+\s*kg|rotazion[ei]|listino|prezzo\s+(?:giusto|pieno|ufficiale)|buon\s+prezzo|affare|vale\s+la\s+pena)\b/i.test(low);
+}
+
+export function resolveProceedToCatalogModels(
+  q: string,
+  recommendedModels: string[],
+): { shouldSearchRecommended: boolean; selectedModels: string[] } {
+  const cleanModels = recommendedModels.map((m) => m.trim()).filter((m) => m.length >= 2).slice(0, 6);
+  if (cleanModels.length === 0) {
+    return { shouldSearchRecommended: false, selectedModels: [] };
+  }
+
+  const low = q.trim().toLowerCase();
+  if (!low) {
+    return { shouldSearchRecommended: false, selectedModels: [] };
+  }
+
+  // User explicitly declined or closed the topic
+  if (/\b(?:no|non\s+ora|grazie\s+mille|basta\s+cos[iì]|nient['’]altro)\b/i.test(low) &&
+      !/\b(?:cerca|mostra|prezz|offert|trova)\b/i.test(low)) {
+    return { shouldSearchRecommended: false, selectedModels: [] };
+  }
+
+  // If user pivots to a brand NOT present in recommendedModels, do not reuse old recommendations
+  const joinedModelsLow = cleanModels.join(" ").toLowerCase();
+  const queryBrands = extractAllBrands(low);
+  if (queryBrands.length > 0 && !queryBrands.some((b) => joinedModelsLow.includes(b.toLowerCase()))) {
+    return { shouldSearchRecommended: false, selectedModels: [] };
+  }
+
+  // If user switched to a different explicit product category that does not match recommendedModels
+  const explicitPt = detectExplicitProductType(low);
+  if (explicitPt) {
+    const modelsPt = detectExplicitProductType(joinedModelsLow);
+    if (modelsPt && normalizeProductTypeGroup(explicitPt) !== normalizeProductTypeGroup(modelsPt)) {
+      return { shouldSearchRecommended: false, selectedModels: [] };
+    }
+  }
+
+  const proceedIntent = /\b(?:s[iì]|ok|okay|va\s+bene|procedi|vai|cerca(?:li|le|meli|mele)?|trov(?:ali|ale|ameli|amele)?|mostra(?:mi|meli|mele|ne)?|fammi\s+vedere|vediamol[eio]|quanto\s+costa(?:no)?|che\s+prezz[oi]|prezzi|offerte|negozi|su\s+fitmatch|quest[eio]\s+modelli|quei\s+modelli|tutt[eio]\s+(?:e\s+)?\d*|il\s+primo|la\s+prima|il\s+secondo|la\s+seconda|il\s+terzo|la\s+terza|il\s+quarto|la\s+quarta|nella\s+mia\s+taglia)\b/i.test(low);
+  if (!proceedIntent) {
+    return { shouldSearchRecommended: false, selectedModels: [] };
+  }
+
+  // Check ordinal selection first
+  const ordinalRules: Array<[RegExp, number]> = [
+    [/\b(?:il\s+primo|la\s+prima|n\.?\s*1|numero\s*1)\b/i, 0],
+    [/\b(?:il\s+secondo|la\s+seconda|n\.?\s*2|numero\s*2)\b/i, 1],
+    [/\b(?:il\s+terzo|la\s+terza|n\.?\s*3|numero\s*3)\b/i, 2],
+    [/\b(?:il\s+quarto|la\s+quarta|n\.?\s*4|numero\s*4)\b/i, 3],
+  ];
+  for (const [re, idx] of ordinalRules) {
+    if (re.test(low) && idx < cleanModels.length) {
+      return { shouldSearchRecommended: true, selectedModels: [cleanModels[idx]] };
+    }
+  }
+
+  // Check if user named specific recommended model(s)
+  const namedSubset = cleanModels.filter((modelName) => {
+    const ent = extractSpecificEntityTokens(modelName, extractBrand(modelName, null));
+    if (ent.length > 0) {
+      return ent.every((tok) => new RegExp(`\\b${escapeRegExp(tok)}\\b`, "i").test(low));
+    }
+    return low.includes(modelName.toLowerCase());
+  });
+  if (namedSubset.length > 0 && namedSubset.length < cleanModels.length) {
+    return { shouldSearchRecommended: true, selectedModels: namedSubset };
+  }
+
+  return { shouldSearchRecommended: true, selectedModels: cleanModels.slice(0, 4) };
+}
+
+export function classifyAutoSearchRoute(opts: {
+  normalizedQ: string;
+  mode: string | null;
+  isFollowUp: boolean;
+  hasUserImage: boolean;
+  local: ParsedLocalConstraints;
+  transition: FollowUpTransitionResult;
+  prior: ReplayedContext;
+}): AutoRouteKind {
+  if (opts.mode === "classic") return "classic";
+  if (opts.hasUserImage) return "agent_shopping";
+
+  const standaloneAdvice = isStandaloneConversationalAdviceQuery(opts.normalizedQ, opts.local);
+
+  if (opts.isFollowUp) {
+    const proceed = resolveProceedToCatalogModels(opts.normalizedQ, opts.prior.recommendedModels);
+    if (proceed.shouldSearchRecommended) {
+      return "agent_shopping";
+    }
+    if (opts.transition.pureQuestion || standaloneAdvice) {
+      return "agent_chat";
+    }
+    return "agent_shopping";
+  }
+
+  // First turn
+  if (opts.mode === "deep_dive") {
+    return standaloneAdvice ? "agent_chat" : "agent_shopping";
+  }
+
+  if (standaloneAdvice) {
+    return "agent_chat";
+  }
+
+  const low = opts.normalizedQ.trim().toLowerCase();
+  const hasExplicitShoppingAdvisoryOrComparison =
+    opts.transition.allQueryBrands.length >= 2 ||
+    /\b(?:confronta|confronto|\bvs\b|versus|differenz[ae]|miglior[ie]|consigli[ao]|consigliami|trovami|rotazione|per\s+(?:gara|maratona|mezza|trail|palestra|hyrox|triathlon|inverno|pioggia|principiant|appoggio|ginocchi|schiena))\b|\?/i.test(low);
+
+  if (hasExplicitShoppingAdvisoryOrComparison) {
+    return "agent_shopping";
+  }
+
+  return "classic";
 }

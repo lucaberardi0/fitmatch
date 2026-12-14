@@ -24,6 +24,8 @@ struct SearchView: View {
     // Shopify Shop Intelligent Search Mode (AI Deep Dive vs Classic)
     @State private var isDeepDiveMode: Bool = true
     @State private var userForcedClassicMode: Bool = false
+    @State private var showAgentSheetFromClassic: Bool = false
+    @State private var isEnrichingClassicToAgent: Bool = false
     @State private var rootQuery: String = ""
     @State private var lastFollowUpQuery: String? = nil
     @State private var conversationalHeader: String = "Ho cercato prodotti"
@@ -92,7 +94,20 @@ struct SearchView: View {
     // User Recent Activity & Preferences
     @ObservedObject private var recentManager = RecentActivityManager.shared
     @ObservedObject private var prefs = UserPreferencesManager.shared
-    @State private var selectedRecentProduct: MatchedProduct? = nil
+
+    private struct SearchDetailDestination: Identifiable, Hashable {
+        let id: String
+        let product: MatchedProduct
+        let initialOfferUrl: String?
+
+        init(product: MatchedProduct, initialOfferUrl: String? = nil) {
+            self.product = product
+            self.initialOfferUrl = initialOfferUrl
+            self.id = "\(product.id)_\(Offer.normalizedURL(initialOfferUrl) ?? "primary")"
+        }
+    }
+
+    @State private var selectedSearchDestination: SearchDetailDestination? = nil
 
     enum SortMode: String, CaseIterable, Identifiable {
         case relevance = "Rilevanza"
@@ -256,8 +271,12 @@ struct SearchView: View {
                 }
             }
             .animation(ShopMotion.tabSwitch, value: hasSearched || !searchResults.isEmpty)
-            .navigationDestination(item: $selectedRecentProduct) { prod in
-                ShopLazyView(ProductDetailView(product: prod, openedFromSearch: true))
+            .navigationDestination(item: $selectedSearchDestination) { dest in
+                ShopLazyView(ProductDetailView(
+                    product: dest.product,
+                    openedFromSearch: true,
+                    initialOfferUrl: dest.initialOfferUrl
+                ))
             }
             .sheet(isPresented: $showVisualSearch) {
                 ShopVisualSearchSheet(
@@ -292,7 +311,7 @@ struct SearchView: View {
                                 ShopThemedCarouselCard(product: prod, cardWidth: nil) {
                                     expandedSectionSheet = nil
                                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                                        selectedRecentProduct = prod
+                                        selectedSearchDestination = SearchDetailDestination(product: prod)
                                     }
                                 }
                             }
@@ -376,6 +395,87 @@ struct SearchView: View {
                 )
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showAgentSheetFromClassic) {
+                NavigationStack {
+                    ZStack(alignment: .bottom) {
+                        VStack(spacing: 0) {
+                            HStack(spacing: 12) {
+                                Button(action: {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    showAgentSheetFromClassic = false
+                                }) {
+                                    Circle()
+                                        .fill(Color.white)
+                                        .frame(width: 38, height: 38)
+                                        .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 1))
+                                        .overlay(
+                                            Image(systemName: "xmark")
+                                                .font(.system(size: 13.5, weight: .bold))
+                                                .foregroundColor(.shopDark)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+
+                                Spacer()
+
+                                if isEnrichingClassicToAgent {
+                                    HStack(spacing: 6) {
+                                        ProgressView()
+                                            .scaleEffect(0.75)
+                                            .tint(.shopPurple)
+                                        Text("Analisi AI…")
+                                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                            .foregroundColor(.shopPurple)
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.shopPurpleLight)
+                                    .clipShape(Capsule())
+                                }
+
+                                Spacer()
+
+                                Button(action: {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    showAgentSheetFromClassic = false
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                                        resetToSearchTyping(keepText: false)
+                                    }
+                                }) {
+                                    Circle()
+                                        .fill(Color.white)
+                                        .frame(width: 38, height: 38)
+                                        .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 1))
+                                        .overlay(
+                                            Image(systemName: "square.and.pencil")
+                                                .font(.system(size: 14.5, weight: .semibold))
+                                                .foregroundColor(.shopDark)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, ShopLayout.screenPadding)
+                            .padding(.top, 10)
+                            .padding(.bottom, 6)
+                            .background(Color.white.opacity(0.96))
+
+                            aiDeepDiveContentView
+                        }
+
+                        followUpInputBar(isModalSheet: true)
+                    }
+                    .background(Color.white)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
+                    .toolbar(.hidden, for: .navigationBar)
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .onChange(of: selectedSearchDestination) { _, dest in
+                    if dest != nil {
+                        showAgentSheetFromClassic = false
+                    }
+                }
             }
             .onChange(of: searchText) { _, newValue in
                 autocompleteTask?.cancel()
@@ -529,19 +629,12 @@ struct SearchView: View {
                             Button(action: {
                                 tabCoordinator.returnToPreviousTab()
                             }) {
-                                Circle()
-                                    .fill(Color(red: 246/255, green: 247/255, blue: 249/255))
-                                    .frame(width: 40, height: 40)
-                                    .overlay(
-                                        Circle().stroke(Color(red: 232/255, green: 233/255, blue: 237/255), lineWidth: 0.8)
-                                    )
-                                    .overlay(
-                                        Image(systemName: "chevron.left")
-                                            .font(.system(size: 15, weight: .semibold))
-                                            .foregroundColor(.shopDark)
-                                    )
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundColor(.shopDark)
+                                    .shopNavCircle(size: 40)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(ShopCardPressStyle.icon)
                         }
 
                         Text("Cerca")
@@ -680,7 +773,7 @@ struct SearchView: View {
                 LazyHStack(spacing: ShopLayout.compactSpacing) {
                     ForEach(recentManager.recentlyViewedProducts) { prod in
                         RecentlyViewedCard(product: prod) {
-                            selectedRecentProduct = prod
+                            selectedSearchDestination = SearchDetailDestination(product: prod)
                         }
                         .shopCarouselTransition()
                     }
@@ -883,6 +976,9 @@ struct SearchView: View {
                         featuredCards: snap?.featured_cards ?? [],
                         spotlight: snap?.spotlight,
                         followUpSuggestions: m.follow_up_suggestions_json ?? [],
+                        webSources: snap?.web_sources ?? [],
+                        usedWebSearch: snap?.used_web_search ?? false,
+                        recommendedModels: detail.context_state?.recommended_models ?? [],
                         userFeedback: m.user_feedback,
                         showAiExplanation: false,
                         error: nil,
@@ -1166,10 +1262,189 @@ struct SearchView: View {
                 }
             }
 
-            // Bottom Sticky Follow-up Input Bar (Screenshots 1, 2, 3, 4)
-            stickyFollowUpInputBar
+            // Bottom Sticky Bar: full follow-up bar in Agent mode, or Shop floating AI teaser bar in Classic mode
+            if isDeepDiveMode {
+                stickyFollowUpInputBar
+            } else if !isLoading && !filteredAndSortedResults.isEmpty {
+                classicFloatingAiTeaserBar
+            }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
+    }
+
+    private func plainTeaserPreviewText() -> String {
+        let cleaned = conversationalSummary
+            .replacingOccurrences(of: "**", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleaned.isEmpty {
+            return cleaned
+        }
+        let qTitle = rootQuery.isEmpty ? searchText : rootQuery
+        return "Ho trovato \(filteredAndSortedResults.count) offerte per \(qTitle)"
+    }
+
+    private var classicFloatingAiTeaserBar: some View {
+        Button(action: {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            openAgentSheetFromClassic()
+        }) {
+            HStack(spacing: 11) {
+                if let firstImg = filteredAndSortedResults.first?.image_url, let url = URL(string: firstImg) {
+                    ShopCachedAsyncImage(url: url, maxPixelSize: 160) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFit()
+                        } else {
+                            Color.shopSurface
+                        }
+                    }
+                    .frame(width: 42, height: 42)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                    )
+                } else {
+                    Circle()
+                        .fill(Color.shopPurpleLight)
+                        .frame(width: 38, height: 38)
+                        .overlay(
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundColor(.shopPurple)
+                        )
+                }
+
+                (
+                    Text(plainTeaserPreviewText() + "  ")
+                        .font(.system(size: 13.5, weight: .regular))
+                        .foregroundColor(.shopDark)
+                    + Text("Visualizza altro ›")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(.shopPurple)
+                )
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+
+                Spacer(minLength: 2)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(Color.white.opacity(0.82))
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.black.opacity(0.08), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.10), radius: 14, x: 0, y: 4)
+        }
+        .buttonStyle(ShopCardPressStyle(scale: 0.985, pressedOpacity: 0.95))
+        .padding(.horizontal, 16)
+        .padding(.bottom, 86)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+
+    private func openAgentSheetFromClassic() {
+        hideAllKeyboards()
+        showAgentSheetFromClassic = true
+        let activeLast = conversationTurns.last
+        let needsAiMerch = activeLast == nil || (activeLast?.curatedSections.isEmpty == true && activeLast?.featuredCards.isEmpty == true)
+        if needsAiMerch && !isEnrichingClassicToAgent {
+            enrichClassicToAgentSheet()
+        }
+    }
+
+    private func enrichClassicToAgentSheet() {
+        let baseQ = (rootQuery.isEmpty ? searchText : rootQuery).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !baseQ.isEmpty else { return }
+        isEnrichingClassicToAgent = true
+        let prefSize = preferredSizeForCurrentSearch(query: baseQ, context: nil)
+        let prefGender = prefs.preferences.preferredGender.trimmingCharacters(in: .whitespacesAndNewlines)
+        let userSports = prefs.preferences.selectedSports
+        let userBrands = prefs.preferences.favoriteBrands
+        let sid = currentSessionId
+
+        Task {
+            do {
+                let enrichedRes = try await api.smartSearchStream(
+                    query: baseQ,
+                    mode: "deep_dive",
+                    maxPrice: overrideMaxPrice,
+                    size: selectedSize,
+                    store: selectedStore,
+                    contextQuery: nil,
+                    contextState: nil,
+                    sessionId: sid,
+                    deviceId: SupabaseManager.shared.deviceId,
+                    preferredSize: prefSize.isEmpty ? nil : prefSize,
+                    preferredGender: prefGender.isEmpty ? nil : prefGender,
+                    userSports: userSports,
+                    userBrands: userBrands,
+                    onStep: { _ in },
+                    onPartialResults: nil
+                )
+                await MainActor.run {
+                    self.isEnrichingClassicToAgent = false
+                    if let returnedSid = enrichedRes.session_id, !returnedSid.isEmpty {
+                        self.currentSessionId = returnedSid
+                    }
+                    if !enrichedRes.results.isEmpty {
+                        self.searchResults = enrichedRes.results
+                    }
+                    self.curatedSections = enrichedRes.curated_sections ?? self.curatedSections
+                    self.comparativeCards = enrichedRes.comparative_cards ?? self.comparativeCards
+                    self.featuredCards = enrichedRes.featured_cards ?? self.featuredCards
+                    self.spotlight = enrichedRes.spotlight ?? self.spotlight
+                    self.followUpSuggestions = enrichedRes.follow_up_suggestions ?? self.followUpSuggestions
+                    self.conversationalHeader = enrichedRes.conversational_header ?? self.conversationalHeader
+                    self.conversationalSummary = enrichedRes.conversational_summary ?? self.conversationalSummary
+                    self.activeContextState = enrichedRes.context_state ?? self.activeContextState
+
+                    if self.conversationTurns.count <= 1 {
+                        let upgradedTurn = SearchConversationTurn(
+                            id: enrichedRes.turn_id ?? self.conversationTurns.first?.id ?? UUID().uuidString,
+                            query: baseQ,
+                            isFollowUp: false,
+                            isConversationalAdvice: enrichedRes.is_conversational_advice ?? false,
+                            conversationalHeader: self.conversationalHeader,
+                            conversationalSummary: self.conversationalSummary,
+                            searchedQueries: enrichedRes.searched_queries ?? self.searchedQueries,
+                            smartIntent: enrichedRes.intent ?? self.smartIntent,
+                            activeChips: enrichedRes.chips ?? self.activeChips,
+                            searchResults: enrichedRes.results.isEmpty ? self.searchResults : enrichedRes.results,
+                            curatedSections: enrichedRes.curated_sections ?? [],
+                            comparativeCards: enrichedRes.comparative_cards ?? [],
+                            featuredCards: enrichedRes.featured_cards ?? [],
+                            spotlight: enrichedRes.spotlight,
+                            followUpSuggestions: enrichedRes.follow_up_suggestions ?? [],
+                            webSources: enrichedRes.web_sources ?? [],
+                            usedWebSearch: enrichedRes.used_web_search ?? false,
+                            recommendedModels: enrichedRes.recommended_models ?? [],
+                            userFeedback: self.conversationTurns.first?.userFeedback,
+                            showAiExplanation: false,
+                            error: nil,
+                            isOffTopic: enrichedRes.is_off_topic ?? false,
+                            isUnsafe: enrichedRes.is_unsafe ?? false,
+                            userImageURL: enrichedRes.user_image_url,
+                            timestamp: Date()
+                        )
+                        withAnimation(.easeOut(duration: 0.22)) {
+                            self.conversationTurns = [upgradedTurn]
+                        }
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.isEnrichingClassicToAgent = false
+                }
+            }
+        }
     }
 
     // MARK: - AI Deep Dive: Minimal Shop-Style Header Chrome (Screenshots 1–4)
@@ -1635,9 +1910,18 @@ struct SearchView: View {
                       let heroProduct = uniqueTurnProducts.first,
                       heroProduct.offers.count >= 2 {
                 VStack(alignment: .leading, spacing: 14) {
-                    ShopHeroComparisonCard(product: heroProduct) {
-                        selectedRecentProduct = heroProduct
-                    }
+                    ShopHeroComparisonCard(
+                        product: heroProduct,
+                        onTap: {
+                            selectedSearchDestination = SearchDetailDestination(product: heroProduct)
+                        },
+                        onSelectOffer: { offer in
+                            selectedSearchDestination = SearchDetailDestination(
+                                product: heroProduct,
+                                initialOfferUrl: offer.url
+                            )
+                        }
+                    )
                     .padding(.horizontal, ShopLayout.screenPadding)
 
                     let remainingVariants = Array(uniqueTurnProducts.dropFirst())
@@ -1669,7 +1953,7 @@ struct SearchView: View {
                                 HStack(alignment: .top, spacing: 12) {
                                     ForEach(section.products) { prod in
                                         ShopThemedCarouselCard(product: prod) {
-                                            selectedRecentProduct = prod
+                                            selectedSearchDestination = SearchDetailDestination(product: prod)
                                         }
                                     }
                                 }
@@ -1705,7 +1989,7 @@ struct SearchView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     ForEach(highlightsList.prefix(2)) { card in
                         ShopFeaturedProductCard(spotlight: card) {
-                            selectedRecentProduct = card.product
+                            selectedSearchDestination = SearchDetailDestination(product: card.product)
                         }
                     }
                 }
@@ -1730,7 +2014,7 @@ struct SearchView: View {
                         HStack(alignment: .top, spacing: 14) {
                             ForEach(turn.comparativeCards) { card in
                                 ShopComparativeCard(card: card) {
-                                    selectedRecentProduct = card.product
+                                    selectedSearchDestination = SearchDetailDestination(product: card.product)
                                 }
                             }
                         }
@@ -1770,53 +2054,83 @@ struct SearchView: View {
         }
     }
 
-    // MARK: - Conversational Advice Card (ChatGPT-style advice in search)
+    // MARK: - Conversational Advice Turn (ChatGPT-style clean canvas + optional web sources)
     @ViewBuilder
     private func conversationalAdviceCard(for turn: SearchConversationTurn) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Header with AI sparkle icon + Title + Category/Subject context
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(
-                            LinearGradient(
-                                colors: [Color.shopPurple, Color(red: 110/255, green: 65/255, blue: 240/255)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 30, height: 30)
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.white)
+        VStack(alignment: .leading, spacing: 12) {
+            // Subtle trace header row ("Ho cercato informazioni online" / "Consiglio FitMatch")
+            Button(action: {
+                guard !turn.webSources.isEmpty else { return }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                    if let idx = conversationTurns.firstIndex(where: { $0.id == turn.id }) {
+                        conversationTurns[idx].showAiExplanation.toggle()
+                    }
                 }
+            }) {
+                HStack(spacing: 6) {
+                    Image(systemName: turn.usedWebSearch ? "globe" : "sparkles")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.shopPurple)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Consulente Tecnico FitMatch")
-                        .font(.system(size: 14.5, weight: .bold))
-                        .foregroundColor(.shopDark)
-                    Text(turn.conversationalHeader)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(Color(red: 110/255, green: 110/255, blue: 125/255))
+                    Text(turn.conversationalHeader.isEmpty ? "Consiglio FitMatch" : turn.conversationalHeader)
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundColor(Color(red: 118/255, green: 118/255, blue: 128/255))
+
+                    if !turn.webSources.isEmpty {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(Color(red: 135/255, green: 135/255, blue: 145/255))
+                            .rotationEffect(.degrees(turn.showAiExplanation ? 0 : -90))
+                    }
                 }
-
-                Spacer()
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
+            .buttonStyle(.plain)
+            .padding(.horizontal, ShopLayout.screenPadding)
 
-            // Narrative Body: Rich ChatGPT-style Markdown answer
+            // Narrative Body: Clean ChatGPT-style Markdown answer directly on canvas
             Text(LocalizedStringKey(turn.conversationalSummary))
-                .font(.system(size: 15, weight: .regular))
+                .font(.system(size: 16, weight: .regular))
                 .foregroundColor(.shopDark)
-                .lineSpacing(4.5)
-                .padding(.horizontal, 16)
-                .padding(.bottom, (turn.searchResults.first != nil || turn.spotlight != nil) ? 4 : 14)
+                .lineSpacing(5)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, ShopLayout.screenPadding)
 
-            // Reference Subject Product Preview Pill / Card
+            // Compact clickable web source pills (shown automatically when online search ran)
+            if !turn.webSources.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(turn.webSources) { source in
+                            if let url = URL(string: source.url) {
+                                Link(destination: url) {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "globe")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundColor(.shopPurple)
+                                        Text(source.domain)
+                                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                                            .foregroundColor(.shopDark)
+                                            .lineLimit(1)
+                                        Image(systemName: "arrow.up.right")
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .foregroundColor(.shopTextMuted)
+                                    }
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 6.5)
+                                    .background(Color.shopSurfaceElevated)
+                                    .clipShape(Capsule())
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, ShopLayout.screenPadding)
+                }
+            }
+
+            // Reference Subject Product Preview Pill (when catalog match is attached)
             if let refProd = turn.searchResults.first ?? turn.spotlight?.product {
                 Button(action: {
-                    selectedRecentProduct = refProd
+                    selectedSearchDestination = SearchDetailDestination(product: refProd)
                 }) {
                     HStack(spacing: 12) {
                         if let imgUrl = refProd.image_url, let url = URL(string: imgUrl) {
@@ -1857,26 +2171,17 @@ struct SearchView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .background(Color.white)
-                    .cornerRadius(12)
+                    .cornerRadius(14)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12)
+                        RoundedRectangle(cornerRadius: 14)
                             .stroke(Color.black.opacity(0.08), lineWidth: 1)
                     )
                 }
-                .buttonStyle(PlainButtonStyle())
-                .padding(.horizontal, 14)
-                .padding(.bottom, 14)
+                .buttonStyle(.plain)
+                .padding(.horizontal, ShopLayout.screenPadding)
             }
         }
-        .background(Color(red: 250/255, green: 250/255, blue: 253/255))
-        .cornerRadius(20)
-        .overlay(
-            RoundedRectangle(cornerRadius: 20)
-                .stroke(Color.black.opacity(0.06), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.03), radius: 6, y: 2)
-        .padding(.horizontal, ShopLayout.screenPadding)
-        .padding(.top, 4)
+        .padding(.top, 2)
     }
 
     // MARK: - Follow-Up Loading Section
@@ -1997,7 +2302,7 @@ struct SearchView: View {
                     HStack(alignment: .top, spacing: 12) {
                         ForEach(partialStreamResults.prefix(12)) { prod in
                             ShopThemedCarouselCard(product: prod) {
-                                selectedRecentProduct = prod
+                                selectedSearchDestination = SearchDetailDestination(product: prod)
                             }
                         }
                     }
@@ -2163,7 +2468,7 @@ struct SearchView: View {
                             HStack(spacing: 14) {
                                 ForEach(section.products) { prod in
                                     ShopThemedCarouselCard(product: prod) {
-                                        selectedRecentProduct = prod
+                                        selectedSearchDestination = SearchDetailDestination(product: prod)
                                     }
                                 }
                             }
@@ -2208,7 +2513,7 @@ struct SearchView: View {
                         HStack(alignment: .top, spacing: 14) {
                             ForEach(comparativeCards) { card in
                                 ShopComparativeCard(card: card) {
-                                    selectedRecentProduct = card.product
+                                    selectedSearchDestination = SearchDetailDestination(product: card.product)
                                 }
                             }
                         }
@@ -2223,7 +2528,7 @@ struct SearchView: View {
             if let spot = spotlight {
                 VStack(alignment: .leading, spacing: 6) {
                     ShopSpotlightCardView(spotlight: spot) {
-                        selectedRecentProduct = spot.product
+                        selectedSearchDestination = SearchDetailDestination(product: spot.product)
                     }
                     .padding(.horizontal, ShopLayout.screenPadding)
                     .padding(.top, 10)
@@ -2359,12 +2664,10 @@ struct SearchView: View {
                     .cornerRadius(24)
                 }
 
-                // Switch to AI Deep Dive Mode Button
+                // Open Shop-Style Modal Agent Sheet
                 Button(action: {
-                    userForcedClassicMode = false
-                    withAnimation(.easeInOut(duration: 0.25)) {
-                        isDeepDiveMode = true
-                    }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    openAgentSheetFromClassic()
                 }) {
                     HStack(spacing: 4) {
                         Image(systemName: "sparkles")
@@ -2608,9 +2911,18 @@ struct SearchView: View {
                                 if filteredAndSortedResults.count <= 4,
                                    let hero = filteredAndSortedResults.first,
                                    hero.offers.count >= 2 {
-                                    ShopHeroComparisonCard(product: hero) {
-                                        selectedRecentProduct = hero
-                                    }
+                                    ShopHeroComparisonCard(
+                                        product: hero,
+                                        onTap: {
+                                            selectedSearchDestination = SearchDetailDestination(product: hero)
+                                        },
+                                        onSelectOffer: { offer in
+                                            selectedSearchDestination = SearchDetailDestination(
+                                                product: hero,
+                                                initialOfferUrl: offer.url
+                                            )
+                                        }
+                                    )
                                     .padding(.horizontal, 16)
                                     .padding(.top, 6)
                                     .padding(.bottom, 8)
@@ -2669,8 +2981,9 @@ struct SearchView: View {
                                         .foregroundColor(.white)
                                         .padding(.horizontal, 22)
                                         .frame(height: 44)
-                                        .background(Color.shopDark)
+                                        .background(Color.shopPurple)
                                         .clipShape(Capsule())
+                                        .shadow(color: Color.shopPurple.opacity(0.22), radius: 6, x: 0, y: 3)
                                     }
                                     .disabled(isLoadingMoreClassic)
                                     .buttonStyle(PlainButtonStyle())
@@ -2720,11 +3033,28 @@ struct SearchView: View {
 
     // MARK: - Sticky Bottom Follow-Up Bar (Shop Frosted Glass Capsule + Circle X, Screenshots 1–4)
     private var stickyFollowUpInputBar: some View {
-        HStack(spacing: 10) {
+        followUpInputBar(isModalSheet: false)
+    }
+
+    private func followUpInputBar(isModalSheet: Bool) -> some View {
+        let bottomPad: CGFloat = {
+            if isModalSheet {
+                if (wasSearchKeyboardActive || isAnyKeyboardFocused) && keyboardObserver.effectiveKeyboardOffset > 0 {
+                    return keyboardObserver.effectiveKeyboardOffset + 8
+                }
+                return 14
+            }
+            return floatingBarBottomPadding
+        }()
+
+        return HStack(spacing: 10) {
             // Main Frosted Glass Pill Capsule
             HStack(spacing: 10) {
                 Button(action: {
                     hideAllKeyboards()
+                    if isModalSheet {
+                        showAgentSheetFromClassic = false
+                    }
                     showVisualSearch = true
                 }) {
                     Image(systemName: "camera")
@@ -2736,7 +3066,7 @@ struct SearchView: View {
                 }
                 .buttonStyle(PlainButtonStyle())
 
-                TextField("Fai una domanda di follow-up", text: $followUpInputText)
+                TextField(isModalSheet ? "Fai un'altra domanda" : "Fai una domanda di follow-up", text: $followUpInputText)
                     .font(.system(size: 16, weight: .regular))
                     .foregroundColor(.shopDark)
                     .focused($isFollowUpFieldFocused)
@@ -2787,6 +3117,8 @@ struct SearchView: View {
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 if isFollowUpFieldFocused || keyboardObserver.isKeyboardVisible {
                     hideAllKeyboards()
+                } else if isModalSheet {
+                    showAgentSheetFromClassic = false
                 } else {
                     resetToSearchTyping(keepText: false)
                 }
@@ -2809,7 +3141,7 @@ struct SearchView: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, floatingBarBottomPadding)
+        .padding(.bottom, bottomPad)
         .animation(.easeOut(duration: 0.22), value: isFollowUpFieldFocused || (wasSearchKeyboardActive && keyboardObserver.isKeyboardVisible))
     }
 
@@ -2887,6 +3219,8 @@ struct SearchView: View {
             autocompleteTask?.cancel()
             userFeedback = nil
             userForcedClassicMode = false
+            showAgentSheetFromClassic = false
+            isEnrichingClassicToAgent = false
             lastFollowUpQuery = nil
             conversationTurns = []
             currentSessionId = nil
@@ -3372,6 +3706,13 @@ struct SearchView: View {
         }
     }
 
+    private func predictsClassicCatalogQuery(_ query: String) -> Bool {
+        let low = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if low.isEmpty || low.contains("?") || low.contains("¿") { return false }
+        let pattern = #"\b(?:consigli\w*|miglior[ie]|come\s+(?:calz|vest|vanno|sono|funzion)|quanto\s+(?:dura|pesa|costa)|differenz[ae]|confronta?\w*|vs\b|versus|quale|perch[eé]|meglio|buon\s+prezzo|affare|vale\s+la\s+pena|iniziar\w*|kg\b|rotazion\w*|aiut\w*|trovami|per\s+(?:gara|maratona|mezza|trail|palestra|hyrox|triathlon|inverno|pioggia|principiant|appoggio|ginocchi|schiena))\b"#
+        return low.range(of: pattern, options: .regularExpression) == nil
+    }
+
     // MARK: - Search Execution
     private func executeSearch(
         isFollowUp: Bool = false,
@@ -3379,7 +3720,8 @@ struct SearchView: View {
         userImageURL: String? = nil,
         initialThinkingSteps: [SearchThinkingStep] = [],
         keepClassicMode: Bool = false,
-        ignorePriorContext: Bool = false
+        ignorePriorContext: Bool = false,
+        explicitModeOverride: String? = nil
     ) {
         let activeQuery = isFollowUp ? (rawFollowUpText ?? searchText) : searchText
         let query = activeQuery.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3394,11 +3736,17 @@ struct SearchView: View {
             rootQuery = query
             conversationalHeader = "Ho cercato \(query)"
             conversationTurns = []
+            showAgentSheetFromClassic = false
+            isEnrichingClassicToAgent = false
             if currentSessionId == nil || initialThinkingSteps.isEmpty {
                 currentSessionId = UUID().uuidString.lowercased()
             }
-            if !keepClassicMode && !userForcedClassicMode {
+            if explicitModeOverride == "classic" || keepClassicMode || userForcedClassicMode {
+                isDeepDiveMode = false
+            } else if explicitModeOverride == "deep_dive" || activeImageURL != nil {
                 isDeepDiveMode = true
+            } else {
+                isDeepDiveMode = !predictsClassicCatalogQuery(query)
             }
             isLoading = true
             isFollowUpLoading = false
@@ -3416,7 +3764,7 @@ struct SearchView: View {
                 isFollowUpLoading = !keepClassicMode
                 isLoading = keepClassicMode
                 followUpErrorMessage = nil
-                if !keepClassicMode {
+                if !keepClassicMode && !showAgentSheetFromClassic {
                     userForcedClassicMode = false
                     isDeepDiveMode = true
                 }
@@ -3448,7 +3796,7 @@ struct SearchView: View {
             activeContext = nil
         }
 
-        let requestedMode = (userForcedClassicMode || keepClassicMode) ? "classic" : nil
+        let requestedMode = explicitModeOverride ?? ((keepClassicMode || (userForcedClassicMode && !showAgentSheetFromClassic && !isFollowUp)) ? "classic" : nil)
         let activeSid = ignorePriorContext ? nil : currentSessionId
         let prefSize = preferredSizeForCurrentSearch(query: query, context: activeContext)
         let prefGender = prefs.preferences.preferredGender.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -3488,7 +3836,7 @@ struct SearchView: View {
                         withAnimation(.easeOut(duration: 0.24)) {
                             self.partialStreamResults = partial.results
                             self.partialStreamChips = partial.chips ?? []
-                            if self.userForcedClassicMode || keepClassicMode {
+                            if !self.isDeepDiveMode || self.userForcedClassicMode || keepClassicMode {
                                 self.searchResults = partial.results
                                 self.activeChips = partial.chips ?? []
                             }
@@ -3541,6 +3889,9 @@ struct SearchView: View {
                         featuredCards: smartRes.featured_cards ?? [],
                         spotlight: smartRes.spotlight,
                         followUpSuggestions: smartRes.follow_up_suggestions ?? [],
+                        webSources: smartRes.web_sources ?? [],
+                        usedWebSearch: smartRes.used_web_search ?? false,
+                        recommendedModels: smartRes.recommended_models ?? [],
                         userFeedback: nil,
                         showAiExplanation: false,
                         error: nil,
@@ -3571,10 +3922,17 @@ struct SearchView: View {
                         self.isFollowUpLoading = false
                     }
 
-                    if ProcessInfo.processInfo.arguments.contains("-testClassicMode") || self.userForcedClassicMode {
+                    if ProcessInfo.processInfo.arguments.contains("-testClassicMode") || keepClassicMode || self.userForcedClassicMode {
                         self.isDeepDiveMode = false
-                    } else {
+                    } else if explicitModeOverride == "deep_dive" {
                         self.isDeepDiveMode = true
+                    } else if self.showAgentSheetFromClassic {
+                        self.isDeepDiveMode = false
+                    } else if isFollowUp {
+                        self.isDeepDiveMode = true
+                    } else {
+                        let serverMode = (smartRes.search_mode ?? smartRes.intent?.search_mode ?? "").lowercased()
+                        self.isDeepDiveMode = (serverMode != "classic") && (smartRes.is_deep_dive != false || isAdvice || isOff || isUnsafe)
                     }
                     self.isSmartSearchActive = true
                     self.isLoading = false
@@ -4053,7 +4411,7 @@ struct ShopThemedCarouselCard: View {
     var body: some View {
         Button(action: onTap) {
             ShopProductCardShell(
-                imageUrl: product.image_url,
+                imageUrl: product.cardImageUrl,
                 maxPixelSize: 420,
                 imageHeight: cardWidth == nil ? 162 : 154,
                 cardWidth: cardWidth,
@@ -4125,7 +4483,7 @@ struct ShopComparativeCard: View {
                         .fill(Color(red: 245/255, green: 245/255, blue: 247/255))
                         .frame(width: 200, height: 150)
 
-                    if let imgUrl = card.product.image_url, let url = URL(string: imgUrl) {
+                    if let imgUrl = card.product.cardImageUrl, let url = URL(string: imgUrl) {
                         ShopCachedAsyncImage(url: url, maxPixelSize: 400) { phase in
                             switch phase {
                             case .success(let image):
@@ -4345,7 +4703,7 @@ struct ShopFeaturedProductCard: View {
                         .tabViewStyle(.page(indexDisplayMode: .never))
                         .frame(width: 146, height: 154)
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    } else if let imgUrl = spotlight.product.image_url, let url = URL(string: imgUrl) {
+                    } else if let imgUrl = spotlight.product.cardImageUrl, let url = URL(string: imgUrl) {
                         ShopCachedAsyncImage(url: url, maxPixelSize: 420) { phase in
                             switch phase {
                             case .success(let image):
@@ -4741,7 +5099,7 @@ struct ShopOfficialProductCard: View {
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(Color.shopSurface)
 
-                    if let imgUrl = product.image_url, let url = URL(string: imgUrl) {
+                    if let imgUrl = product.cardImageUrl, let url = URL(string: imgUrl) {
                         ShopCachedAsyncImage(url: url, maxPixelSize: 350) { phase in
                             switch phase {
                             case .success(let image):
@@ -5426,8 +5784,9 @@ struct ShopVisualSearchSheet: View {
                 }
                 .foregroundColor(.white)
                 .frame(maxWidth: .infinity, minHeight: 50)
-                .background(Color.shopDark)
+                .background(Color.shopPurple)
                 .clipShape(Capsule())
+                .shadow(color: Color.shopPurple.opacity(0.22), radius: 6, x: 0, y: 3)
             }
             .buttonStyle(ShopCardPressStyle(scale: 0.97))
             .disabled(isAnalyzing)
@@ -5897,10 +6256,7 @@ struct ShopSearchFeedbackSheet: View {
                                 .foregroundColor(.white)
                         }
                     }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(Color.shopDark)
-                    .cornerRadius(26)
+                    .shopPrimaryPill(color: .shopPurple)
                 }
                 .disabled(isSubmitting)
                 .padding(.horizontal, ShopLayout.screenPadding)
@@ -6162,16 +6518,19 @@ extension SearchView {
                     .lineLimit(1)
             }
             .foregroundColor(isSelected ? .white : .shopDark)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
-            .background(isSelected ? Color.shopPurple : Color.white)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(isSelected ? Color.clear : Color.black.opacity(0.08), lineWidth: 1)
-            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6.5)
+            .background {
+                if isSelected {
+                    Capsule().fill(Color.shopPurple)
+                } else {
+                    Capsule()
+                        .fill(Color.white)
+                        .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 1))
+                }
+            }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ShopCardPressStyle.pill)
     }
 
     @ViewBuilder
@@ -6222,7 +6581,7 @@ extension SearchView {
         ) {
             ForEach(products) { prod in
                 ShopThemedCarouselCard(product: prod, cardWidth: nil) {
-                    selectedRecentProduct = prod
+                    selectedSearchDestination = SearchDetailDestination(product: prod)
                 }
             }
         }
@@ -6256,7 +6615,10 @@ extension SearchView {
         ) {
             ForEach(items) { item in
                 ShopExplodedOfferCard(item: item) {
-                    selectedRecentProduct = item.product
+                    selectedSearchDestination = SearchDetailDestination(
+                        product: item.product,
+                        initialOfferUrl: item.offer.url
+                    )
                 }
             }
         }
@@ -6268,6 +6630,7 @@ extension SearchView {
 struct ShopHeroComparisonCard: View {
     let product: MatchedProduct
     let onTap: () -> Void
+    var onSelectOffer: ((Offer) -> Void)? = nil
 
     private var topOffers: [Offer] {
         Array(product.offers.prefix(3))
@@ -6290,7 +6653,7 @@ struct ShopHeroComparisonCard: View {
                     ZStack {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .fill(Color.shopSurface)
-                        if let imgStr = product.image_url, let url = URL(string: imgStr) {
+                        if let imgStr = product.cardImageUrl, let url = URL(string: imgStr) {
                             ShopCachedAsyncImage(url: url, maxPixelSize: 320) { phase in
                                 switch phase {
                                 case .success(let image):
@@ -6360,7 +6723,13 @@ struct ShopHeroComparisonCard: View {
 
             VStack(spacing: 7) {
                 ForEach(Array(topOffers.enumerated()), id: \.element.id) { idx, off in
-                    Button(action: onTap) {
+                    Button(action: {
+                        if let onSelectOffer {
+                            onSelectOffer(off)
+                        } else {
+                            onTap()
+                        }
+                    }) {
                         HStack(spacing: 8) {
                             Text(off.store_name)
                                 .font(.system(size: 13, weight: idx == 0 ? .bold : .semibold))
@@ -6411,11 +6780,10 @@ struct ShopHeroComparisonCard: View {
                 }
                 .foregroundColor(.white)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(Color.shopPurple)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.vertical, 11)
+                .shopPrimaryPill(color: .shopPurple)
             }
-            .buttonStyle(ShopCardPressStyle(scale: 0.98))
+            .buttonStyle(ShopCardPressStyle.cta)
         }
         .padding(14)
         .background(Color.white)
@@ -6464,7 +6832,7 @@ struct ShopExplodedOfferCard: View {
                 currentPrice: item.offer.price,
                 originalPrice: item.offer.original_price,
                 trailingImageAction: {
-                    ShopWishlistHeartButton(product: item.product, style: .whiteRing)
+                    ShopWishlistHeartButton(product: item.product.withPrimaryOffer(item.offer), style: .whiteRing)
                 },
                 footer: {
                     if let sizes = item.offer.available_sizes, !sizes.isEmpty, sizes.first != "Unica" {

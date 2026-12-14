@@ -39,6 +39,13 @@ class APIService: ObservableObject {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         return caches.appendingPathComponent("fitmatch_following_feed_v2.json")
     }()
+    // Client-side personalized deals feed cache (memory + disk SWR) & in-flight deduplication
+    private var personalizedDealsCache: [String: (deals: [StoreShowcaseProduct], total: Int, expiry: Date)] = [:]
+    private var inFlightPersonalizedDealsTasks: [String: Task<(deals: [StoreShowcaseProduct], totalMatching: Int), Error>] = [:]
+    private let personalizedDealsCacheFileURL: URL = {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        return caches.appendingPathComponent("fitmatch_personalized_deals_v1.json")
+    }()
 
     init() {
         let config = URLSessionConfiguration.default
@@ -216,7 +223,7 @@ class APIService: ObservableObject {
         let pg = (preferredGender ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let sp = userSports.map { $0.lowercased() }.sorted().joined(separator: ",")
         let br = userBrands.map { $0.lowercased() }.sorted().joined(separator: ",")
-        return "\(cleanQuery)_\(mode ?? "")_\(maxPrice ?? 0)_\(size ?? "")_\(category ?? "")_\(store ?? "")_\(contextQuery ?? "")_\(preferredSize ?? "")_\(pg)_\(sp)_\(br)"
+        return "\(cleanQuery)_\(mode ?? "auto")_\(maxPrice ?? 0)_\(size ?? "")_\(category ?? "")_\(store ?? "")_\(contextQuery ?? "")_\(preferredSize ?? "")_\(pg)_\(sp)_\(br)"
     }
 
     private var edgeFunctionsBaseURL: String {
@@ -459,7 +466,7 @@ class APIService: ObservableObject {
                     userBrands: userBrands,
                     userImageURL: userImageURL,
                     stream: false,
-                    timeout: 25.0
+                    timeout: 35.0
                 )
             } else {
                 let url = try buildSmartSearchURL(
@@ -657,7 +664,7 @@ class APIService: ObservableObject {
                 userBrands: userBrands,
                 userImageURL: userImageURL,
                 stream: true,
-                timeout: 30.0
+                timeout: 35.0
             )
         } else {
             let streamURL = try buildSmartSearchURL(
@@ -679,7 +686,7 @@ class APIService: ObservableObject {
                 userImageURL: userImageURL,
                 stream: true
             )
-            request = makeEdgeRequest(url: streamURL, method: "GET", timeout: 30.0)
+            request = makeEdgeRequest(url: streamURL, method: "GET", timeout: 35.0)
             request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
             request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         }
@@ -1598,6 +1605,9 @@ class APIService: ObservableObject {
                 featured_cards: response.featured_cards,
                 spotlight: response.spotlight,
                 follow_up_suggestions: response.follow_up_suggestions,
+                web_sources: response.web_sources,
+                used_web_search: response.used_web_search,
+                recommended_models: response.recommended_models,
                 intent: response.intent,
                 chips: response.chips,
                 total_found: filteredResults.count,
@@ -1833,6 +1843,9 @@ class APIService: ObservableObject {
             featured_cards: cleanedFeatured.isEmpty ? (cleanedSpotlight.map { [$0] } ?? []) : cleanedFeatured,
             spotlight: cleanedSpotlight,
             follow_up_suggestions: response.follow_up_suggestions,
+            web_sources: response.web_sources,
+            used_web_search: response.used_web_search,
+            recommended_models: response.recommended_models,
             intent: response.intent,
             chips: response.chips,
             total_found: finalResults.count,
@@ -2149,7 +2162,7 @@ class APIService: ObservableObject {
               !envelope.bundle.isEmpty else {
             return nil
         }
-        followingFeedCache[key] = (envelope.bundle, Date().addingTimeInterval(120))
+        followingFeedCache[key] = (envelope.bundle, Date.distantPast)
         return envelope.bundle
     }
 
@@ -2273,21 +2286,340 @@ class APIService: ObservableObject {
         return (cached.deals, cached.total)
     }
 
+    // MARK: - Personalized Deals Feed (Memory + Disk SWR + Graceful Fallbacks)
+
+    private struct DiskPersonalizedDealsEnvelope: Codable {
+        let key: String
+        let deals: [StoreShowcaseProduct]
+        let total: Int
+    }
+
+    func personalizedDealsCacheKey(
+        shoeSize: String?,
+        apparelSize: String?,
+        sports: [String],
+        brands: [String],
+        followedStores: [String],
+        hiddenStores: [String],
+        gender: String? = nil
+    ) -> String {
+        let s = (shoeSize ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let a = (apparelSize ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let g = (gender ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let sp = sports.map { $0.lowercased() }.sorted().joined(separator: ",")
+        let br = brands.map { $0.lowercased() }.sorted().joined(separator: ",")
+        let fl = followedStores.map { $0.lowercased() }.sorted().joined(separator: ",")
+        let hd = hiddenStores.map { $0.lowercased() }.sorted().joined(separator: ",")
+        return "\(s)|\(a)|\(g)|\(sp)|\(br)|\(fl)|\(hd)"
+    }
+
+    func cachedPersonalizedDeals(for key: String) -> (deals: [StoreShowcaseProduct], total: Int)? {
+        if let mem = personalizedDealsCache[key], !mem.deals.isEmpty {
+            return (mem.deals, mem.total)
+        }
+        guard let data = try? Data(contentsOf: personalizedDealsCacheFileURL),
+              let env = try? JSONDecoder().decode(DiskPersonalizedDealsEnvelope.self, from: data),
+              env.key == key,
+              !env.deals.isEmpty else {
+            return nil
+        }
+        personalizedDealsCache[key] = (env.deals, env.total, Date().addingTimeInterval(120))
+        return (env.deals, env.total)
+    }
+
+    private func anyDiskCachedPersonalizedDeals() -> (deals: [StoreShowcaseProduct], total: Int)? {
+        guard let data = try? Data(contentsOf: personalizedDealsCacheFileURL),
+              let env = try? JSONDecoder().decode(DiskPersonalizedDealsEnvelope.self, from: data),
+              !env.deals.isEmpty else {
+            return nil
+        }
+        return (env.deals, env.total)
+    }
+
+    func isPersonalizedDealsCacheFresh(for key: String) -> Bool {
+        if let mem = personalizedDealsCache[key], !mem.deals.isEmpty {
+            return Date() < mem.expiry
+        }
+        return false
+    }
+
+    private func persistPersonalizedDealsToDisk(key: String, deals: [StoreShowcaseProduct], total: Int) {
+        guard !deals.isEmpty else { return }
+        let targetURL = personalizedDealsCacheFileURL
+        let env = DiskPersonalizedDealsEnvelope(key: key, deals: Array(deals.prefix(60)), total: total)
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(env) {
+                try? data.write(to: targetURL, options: .atomic)
+            }
+        }
+    }
+
+    func getPersonalizedDealsFeed(
+        shoeSize: String? = nil,
+        apparelSize: String? = nil,
+        sports: [String] = [],
+        brands: [String] = [],
+        followedStores: [String] = [],
+        hiddenStores: [String] = [],
+        gender: String? = nil,
+        limit: Int = 40,
+        offset: Int = 0,
+        forceRefresh: Bool = false
+    ) async throws -> (deals: [StoreShowcaseProduct], totalMatching: Int) {
+        let key = personalizedDealsCacheKey(
+            shoeSize: shoeSize,
+            apparelSize: apparelSize,
+            sports: sports,
+            brands: brands,
+            followedStores: followedStores,
+            hiddenStores: hiddenStores,
+            gender: gender
+        )
+
+        if offset > 0 {
+            let page = try await SupabaseManager.shared.fetchPersonalizedDealsFeedDirect(
+                shoeSize: shoeSize,
+                apparelSize: apparelSize,
+                sports: sports,
+                brands: brands,
+                followedStores: followedStores,
+                hiddenStores: hiddenStores,
+                gender: gender,
+                limit: limit,
+                offset: offset
+            )
+            if let existing = personalizedDealsCache[key], !page.deals.isEmpty {
+                var seenIds = Set(existing.deals.map(\.id))
+                let appended = page.deals.filter { seenIds.insert($0.id).inserted }
+                if !appended.isEmpty {
+                    let merged = existing.deals + appended
+                    personalizedDealsCache[key] = (merged, max(existing.total, page.totalMatching), Date().addingTimeInterval(300))
+                }
+            }
+            return page
+        }
+
+        if !forceRefresh, let mem = personalizedDealsCache[key], !mem.deals.isEmpty, Date() < mem.expiry {
+            return (mem.deals, mem.total)
+        }
+        if !forceRefresh, let existing = inFlightPersonalizedDealsTasks[key] {
+            return try await existing.value
+        }
+
+        let task = Task<(deals: [StoreShowcaseProduct], totalMatching: Int), Error> {
+            // Primary path: fast Supabase RPC with 1 quick retry on transient transport error
+            for attempt in 0...1 {
+                do {
+                    let result = try await SupabaseManager.shared.fetchPersonalizedDealsFeedDirect(
+                        shoeSize: shoeSize,
+                        apparelSize: apparelSize,
+                        sports: sports,
+                        brands: brands,
+                        followedStores: followedStores,
+                        hiddenStores: hiddenStores,
+                        gender: gender,
+                        limit: limit,
+                        offset: 0
+                    )
+                    if !result.deals.isEmpty {
+                        return result
+                    }
+                    break
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    if attempt == 0 {
+                        try? await Task.sleep(nanoseconds: 400_000_000)
+                        continue
+                    }
+                    print("APIService personalized deals primary RPC failed: \(error)")
+                }
+            }
+
+            // Fallback 1: build personalized feed client-side from showcases + highlights
+            let fallbackDeals = await self.buildFallbackPersonalizedDeals(
+                shoeSize: shoeSize,
+                apparelSize: apparelSize,
+                brands: brands,
+                followedStores: followedStores,
+                hiddenStores: hiddenStores,
+                gender: gender
+            )
+            if !fallbackDeals.isEmpty {
+                return (fallbackDeals, fallbackDeals.count)
+            }
+
+            // Fallback 2: return stale cached deals rather than showing an error screen
+            if let stale = self.personalizedDealsCache[key], !stale.deals.isEmpty {
+                return (stale.deals, stale.total)
+            }
+            if let disk = self.anyDiskCachedPersonalizedDeals() {
+                return (disk.deals, disk.total)
+            }
+
+            throw URLError(.cannotLoadFromNetwork)
+        }
+
+        inFlightPersonalizedDealsTasks[key] = task
+        defer { inFlightPersonalizedDealsTasks[key] = nil }
+
+        let result = try await task.value
+        if !result.deals.isEmpty {
+            personalizedDealsCache[key] = (result.deals, result.totalMatching, Date().addingTimeInterval(300))
+            persistPersonalizedDealsToDisk(key: key, deals: result.deals, total: result.totalMatching)
+        }
+        return result
+    }
+
+    private func buildFallbackPersonalizedDeals(
+        shoeSize: String?,
+        apparelSize: String?,
+        brands: [String],
+        followedStores: [String],
+        hiddenStores: [String],
+        gender: String?
+    ) async -> [StoreShowcaseProduct] {
+        var showcasesList = cachedHomeShowcases() ?? []
+        if showcasesList.isEmpty {
+            showcasesList = (try? await getStoreShowcases()) ?? []
+        }
+
+        let hlKey = homeHighlightsCacheKey(
+            shoeSize: shoeSize,
+            apparelSize: apparelSize,
+            sports: [],
+            brands: brands,
+            hiddenStores: hiddenStores,
+            gender: gender
+        )
+        let hlBundle = cachedHomeHighlights(for: hlKey) ?? .empty
+
+        let hiddenSet = Set(hiddenStores.map { $0.lowercased() })
+        let followedSet = Set(followedStores.map { $0.lowercased() })
+        let brandSet = Set(brands.map { $0.lowercased() })
+        let normShoe = (shoeSize ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let normApparel = (apparelSize ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let normGender = (gender ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        var pool: [StoreShowcaseProduct] = []
+        pool.append(contentsOf: hlBundle.personalizedDeals)
+        pool.append(contentsOf: hlBundle.priceDropDeals)
+        pool.append(contentsOf: hlBundle.compareSaveDeals)
+
+        for sc in showcasesList where !hiddenSet.contains(sc.store_id.lowercased()) {
+            for p in sc.products {
+                if (p.store_id ?? "").isEmpty || (p.store_name ?? "").isEmpty {
+                    let enriched = StoreShowcaseProduct(
+                        id: p.id,
+                        title: p.title,
+                        brand: p.brand,
+                        image_url: p.image_url,
+                        gallery_images: p.gallery_images,
+                        available_sizes: p.available_sizes,
+                        current_price: p.current_price,
+                        original_price: p.original_price,
+                        discount_pct: p.discount_pct,
+                        product_url: p.product_url,
+                        canonical_name: p.canonical_name,
+                        product_id: p.product_id,
+                        shipping_cost: p.shipping_cost,
+                        total_price: p.total_price,
+                        is_free_shipping: p.is_free_shipping,
+                        shipping_label: p.shipping_label,
+                        free_shipping_threshold: p.free_shipping_threshold,
+                        courier: p.courier,
+                        store_id: sc.store_id.lowercased(),
+                        store_name: sc.store_name,
+                        store_rating: p.store_rating ?? sc.rating,
+                        store_review_count: p.store_review_count ?? sc.review_count,
+                        store_logo_url: p.store_logo_url ?? sc.logo_url,
+                        product_category: p.product_category,
+                        product_gender: p.product_gender,
+                        size_count: p.size_count,
+                        multi_store_count: p.multi_store_count,
+                        market_min_price: p.market_min_price,
+                        market_max_price: p.market_max_price,
+                        cross_store_savings: p.cross_store_savings,
+                        is_best_market_price: p.is_best_market_price,
+                        is_all_time_low: p.is_all_time_low,
+                        price_drop_eur: p.price_drop_eur,
+                        deal_score: p.deal_score,
+                        last_checked_at: p.last_checked_at
+                    )
+                    pool.append(enriched)
+                } else {
+                    pool.append(p)
+                }
+            }
+        }
+
+        var seenKeys = Set<String>()
+        var scored: [(prod: StoreShowcaseProduct, score: Double)] = []
+        let prefsManager = UserPreferencesManager.shared
+
+        for prod in pool {
+            let sid = (prod.store_id ?? "").lowercased()
+            if !sid.isEmpty && hiddenSet.contains(sid) { continue }
+
+            let pg = (prod.product_gender ?? "").lowercased()
+            if normGender == "uomo" && pg == "donna" { continue }
+            if normGender == "donna" && pg == "uomo" { continue }
+
+            let dedupKey = (prod.product_id?.isEmpty == false) ? prod.product_id! : prod.id
+            guard seenKeys.insert(dedupKey).inserted else { continue }
+
+            var s: Double = prod.deal_score ?? 0.0
+            s += prod.discount_pct ?? 0.0
+            if prod.is_all_time_low == true { s += 15.0 }
+            if !sid.isEmpty && followedSet.contains(sid) { s += 25.0 }
+            let effBrand = prod.effectiveBrand.lowercased()
+            if !effBrand.isEmpty && brandSet.contains(effBrand) { s += 25.0 }
+            if !normShoe.isEmpty && prefsManager.isSizeAvailable(normShoe, in: prod.available_sizes) { s += 25.0 }
+            if !normApparel.isEmpty && prefsManager.isSizeAvailable(normApparel, in: prod.available_sizes) { s += 25.0 }
+            scored.append((prod, s))
+        }
+
+        scored.sort { $0.score > $1.score }
+
+        var storeCounts: [String: Int] = [:]
+        var diverse: [StoreShowcaseProduct] = []
+        for entry in scored {
+            let sid = (entry.prod.store_id ?? "unknown").lowercased()
+            let count = storeCounts[sid, default: 0]
+            if count >= 4 { continue }
+            storeCounts[sid] = count + 1
+            diverse.append(entry.prod)
+            if diverse.count >= 40 { break }
+        }
+        return diverse
+    }
+
     func prefetchDefaultDealsIfNeeded() async {
-        let needShowcases = cachedDealsShowcases(for: "tutti") == nil
-        let needTopDeals = cachedTopDealsCrossStore(for: "tutti") == nil
-        guard needShowcases || needTopDeals else { return }
-        async let showcasesPrefetch: Void = {
-            if needShowcases {
-                _ = try? await self.getDealsShowcases(category: nil, filters: DealsFilterOptions(), forceRefresh: false)
-            }
-        }()
-        async let topDealsPrefetch: Void = {
-            if needTopDeals {
-                _ = try? await self.getTopDealsCrossStore(category: nil, filters: DealsFilterOptions(), limit: 40, forceRefresh: false)
-            }
-        }()
-        _ = await (showcasesPrefetch, topDealsPrefetch)
+        let p = UserPreferencesManager.shared.preferences
+        let followed = FollowedStoresManager.shared.followedStores.map(\.store_id)
+        let hidden = Array(FollowedStoresManager.shared.hiddenStoreIds)
+        let key = personalizedDealsCacheKey(
+            shoeSize: p.preferredShoeSize,
+            apparelSize: p.preferredApparelSize,
+            sports: p.selectedSports,
+            brands: p.favoriteBrands,
+            followedStores: followed,
+            hiddenStores: hidden,
+            gender: p.preferredGender
+        )
+        guard !isPersonalizedDealsCacheFresh(for: key) else { return }
+        _ = try? await getPersonalizedDealsFeed(
+            shoeSize: p.preferredShoeSize,
+            apparelSize: p.preferredApparelSize,
+            sports: p.selectedSports,
+            brands: p.favoriteBrands,
+            followedStores: followed,
+            hiddenStores: hidden,
+            gender: p.preferredGender,
+            limit: 40,
+            offset: 0,
+            forceRefresh: false
+        )
     }
 
     func getTopDealsCrossStore(

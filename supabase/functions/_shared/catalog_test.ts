@@ -7,13 +7,16 @@ import {
   detectSingleProductType,
   detectSubBrand,
   detectUseCase,
+  didResponseUseWebSearch,
   evaluateDeterministicFastPath,
   extractAllBrands,
+  extractBareFootwearSize,
   extractBrand,
   extractExcludedBrands,
   extractExcludedStores,
   extractSpecificEntityTokens,
   extractStoreFilter,
+  extractWebSourcesFromMessage,
   formatDisplayProductName,
   getAllowedCategoriesForProductType,
   getBlockedCategoriesForProductType,
@@ -1148,4 +1151,173 @@ Deno.test("Benchmark v3 gap-closing regressions: H10 vs H9 URL, running_watch to
   // 3. Single-size leftover footwear (e.g. only ["36.5"]) flagged as fringe residue
   assertEq(isFringeShoeResidueOffer(["36.5"], true), true, "Single leftover shoe size 36.5 flagged as fringe");
   assertEq(isFringeShoeResidueOffer(["42", "43", "44"], true), false, "Broad multi-size shoe offer not fringe");
+});
+
+Deno.test("OpenRouter web citation extraction (annotations + markdown fallback + dedup)", () => {
+  const fromAnnotations = extractWebSourcesFromMessage({
+    content: "La calzata è regolare.",
+    annotations: [
+      {
+        type: "url_citation",
+        url_citation: {
+          title: "Nike Zoom Fly 6 Review",
+          url: "https://www.runrepeat.com/nike-zoom-fly-6",
+        },
+      },
+      {
+        type: "url_citation",
+        url_citation: {
+          title: "Duplicate",
+          url: "https://www.runrepeat.com/nike-zoom-fly-6",
+        },
+      },
+      {
+        type: "url_citation",
+        url_citation: {
+          title: "Solereview",
+          url: "https://solereview.com/nike-zoom-fly-6-review/",
+        },
+      },
+      {
+        type: "url_citation",
+        url_citation: {
+          title: "Unsafe JS",
+          url: "javascript:alert(1)",
+        },
+      },
+    ],
+  });
+  assertEq(fromAnnotations.length, 2, "Deduplicates URLs and ignores non-http(s) URLs");
+  assertEq(fromAnnotations[0].domain, "runrepeat.com", "Strips www. from domain");
+  assertEq(fromAnnotations[1].domain, "solereview.com", "Extracts domain for clean link");
+
+  const fromMarkdown = extractWebSourcesFromMessage({
+    content: "Secondo [Believe in the Run](https://believeintherun.com/shoe-reviews/nike-zoom-fly-6-review/) calza giusta.",
+  });
+  assertEq(fromMarkdown.length, 1, "Extracts fallback markdown link when annotations absent");
+  assertEq(fromMarkdown[0].domain, "believeintherun.com", "Parses fallback domain cleanly");
+
+  const fromCitationsAndJson = extractWebSourcesFromMessage(
+    { content: "{}" },
+    {
+      citations: ["https://www.doctorsportal.com/zoom-fly-6", "https://example.com/ignored"],
+      search_results: [{ title: "Believe in the Run", url: "https://believeintherun.com/novablast-5" }],
+    },
+    { sources: [{ title: "RunRepeat Fit", url: "https://runrepeat.com/asics-novablast-5" }] },
+  );
+  assertEq(fromCitationsAndJson.length, 3, "Extracts top-level citations, search_results, and parsed JSON sources while filtering placeholder domains");
+  assertEq(fromCitationsAndJson[0].domain, "doctorsportal.com", "Parses top-level citations URL");
+  assertEq(fromCitationsAndJson[1].domain, "believeintherun.com", "Parses search_results URL");
+  assertEq(fromCitationsAndJson[2].domain, "runrepeat.com", "Parses parsed JSON sources URL");
+
+  // Truthiness of usedWebSearch flag
+  assertEq(
+    didResponseUseWebSearch({ content: "Plain answer" }, { choices: [] }, []),
+    false,
+    "usedWebSearch is false when OpenRouter executed no web search and returned no sources/annotations/citations",
+  );
+  assertEq(
+    didResponseUseWebSearch({ content: "Answer", annotations: [{ type: "url_citation" }] }, {}, []),
+    true,
+    "usedWebSearch is true when url_citation annotations exist",
+  );
+  assertEq(
+    didResponseUseWebSearch({ content: "Answer" }, {}, fromMarkdown),
+    true,
+    "usedWebSearch is true when extracted WebSource list is non-empty",
+  );
+});
+
+Deno.test("Eval Round-1 Regressions: bare footwear size, gender male/female, hiking boot guard, heavy half-marathon useCase", () => {
+  // 1. Bare EU shoe size in "scarpe trail Salomon 43" vs model digits "Nike Pegasus 41"
+  assertEq(extractBareFootwearSize("scarpe trail Salomon 43"), "43", "Extracts bare EU size 43 on trail shoes");
+  assertEq(extractBareFootwearSize("Nike Pegasus 41"), null, "Does NOT treat '41' in 'Nike Pegasus 41' as shoe size");
+  assertEq(extractBareFootwearSize("scarpe Nike Pegasus 41"), null, "Does NOT treat '41' after 'Pegasus' as shoe size");
+  assertEq(extractSpecificEntityTokens("scarpe trail Salomon 43", "Salomon"), [], "Strips bare size 43 from entity tokens");
+  assertEq(
+    extractSpecificEntityTokens("Corsa su strada, 3 volte a settimana, budget 140 euro", null),
+    [],
+    "Frequency '3 volte a settimana' yields 0 stray entity tokens",
+  );
+
+  // 2. "Male"/"Female" gender word detection in offerMatchesGender
+  assertEq(
+    offerMatchesGender("Nike ACG Pegasus Sneaker Male Size 41", "https://store.example/p", "Donna"),
+    false,
+    "'Male' product blocked when Donna requested",
+  );
+  assertEq(
+    offerMatchesGender("Brooks Ghost 17 Normale Corsa", "https://store.example/ghost", "Donna"),
+    true,
+    "'Normale' does NOT falsely trigger 'male'",
+  );
+
+  // 3. Heavy runner first half-marathon useCase -> max_cushion (not road_racing carbon super-shoes)
+  assertEq(
+    detectUseCase("Peso 84 kg e preparo la prima mezza maratona, che scarpe mi consigli?", "shoes"),
+    "max_cushion",
+    "84 kg first half-marathon resolves max_cushion instead of road_racing",
+  );
+  assertEq(
+    detectUseCase("Scarpe da corsa da gara per mezza maratona", "shoes"),
+    "road_racing",
+    "Explicit racing half-marathon still resolves road_racing",
+  );
+
+  // 4. Hiking boot (Salewa Mtn Trainer) rejected for road running query
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Salewa Mtn Trainer 2 Mid GTX",
+        brand: "Salewa",
+        category: "outdoor",
+        gender: "Uomo",
+        best_price: 165,
+        offers: [{ title: "Salewa Mtn Trainer 2 Mid GTX Scarponi Trekking", url: "https://example.com/salewa" }],
+      },
+      "shoes",
+      "scarpe corsa per i lenti e gare 10 km",
+    ),
+    false,
+    "Salewa Mtn Trainer Mid GTX hiking boot rejected for road running query",
+  );
+
+  // 5. Tennis Ubersonic & Cycling Sidi Strada rejected for running queries + Adizero SL2 merge
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Adidas Adizero Ubersonic 5 Tutte Superfici",
+        brand: "Adidas",
+        category: "shoes",
+        gender: "Uomo",
+        best_price: 79.95,
+        offers: [{ title: "Adidas Adizero Ubersonic 5 Scarpe da Tennis", url: "https://tennis-point.it/ubersonic" }],
+      },
+      "shoes",
+      "scarpe da corsa adidas adizero",
+    ),
+    false,
+    "Tennis Ubersonic rejected for running query",
+  );
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Sidi Strada Fast 3",
+        brand: "Sidi",
+        category: "shoes",
+        gender: "Uomo",
+        best_price: 149.99,
+        offers: [{ title: "Sidi Strada Fast 3 Scarpe Bici Corsa", url: "https://alltricks.it/sidi" }],
+      },
+      "shoes",
+      "migliori scarpe da gara sotto 180 euro",
+    ),
+    false,
+    "Sidi cycling shoe rejected for running race shoes query",
+  );
+  assertEq(
+    buildCanonicalMergeKey("Adidas Adizero Sl2", "Adidas"),
+    buildCanonicalMergeKey("Adidas Adizero SL 2 Neutrali", "Adidas"),
+    "Adizero Sl2 and SL 2 Neutrali merge into single card",
+  );
 });

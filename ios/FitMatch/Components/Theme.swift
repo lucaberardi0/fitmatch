@@ -168,13 +168,7 @@ struct ShopNavCircleModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .frame(width: size, height: size)
-            .background(background)
-            .clipShape(Circle())
-            .overlay(
-                Circle()
-                    .stroke(showBorder ? Color.shopBorder : Color.clear, lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.05), radius: 5, x: 0, y: 2)
+            .shopGlassCircle(interactive: true, fallbackFill: background.opacity(0.92))
     }
 }
 
@@ -216,6 +210,117 @@ extension View {
             .padding(.horizontal, ShopLayout.screenPadding)
             .padding(.top, ShopLayout.headerTopPadding)
             .padding(.bottom, ShopLayout.headerBottomPadding)
+    }
+
+    /// Native iOS 26 Liquid Glass capsule pill with frosted `.ultraThinMaterial` fallback for iOS 17–25.
+    @ViewBuilder
+    func shopGlassPill(
+        tint: Color? = nil,
+        interactive: Bool = true,
+        fallbackFill: Color = Color.white.opacity(0.86)
+    ) -> some View {
+        if #available(iOS 26.0, *) {
+            if let tint {
+                self.glassEffect(
+                    interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
+                    in: .capsule
+                )
+            } else {
+                self.glassEffect(
+                    interactive ? .regular.interactive() : .regular,
+                    in: .capsule
+                )
+            }
+        } else {
+            self
+                .background(
+                    Capsule()
+                        .fill(.ultraThinMaterial)
+                        .overlay(Capsule().fill(fallbackFill))
+                        .overlay(
+                            Capsule().stroke(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.95), Color.black.opacity(0.07)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.9
+                            )
+                        )
+                )
+                .shadow(color: Color.black.opacity(0.06), radius: 10, x: 0, y: 4)
+        }
+    }
+
+    /// Native iOS 26 Liquid Glass circular button with frosted `.ultraThinMaterial` fallback for iOS 17–25.
+    @ViewBuilder
+    func shopGlassCircle(
+        tint: Color? = nil,
+        interactive: Bool = true,
+        fallbackFill: Color = Color.white.opacity(0.90)
+    ) -> some View {
+        if #available(iOS 26.0, *) {
+            if let tint {
+                self.glassEffect(
+                    interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
+                    in: .circle
+                )
+            } else {
+                self.glassEffect(
+                    interactive ? .regular.interactive() : .regular,
+                    in: .circle
+                )
+            }
+        } else {
+            self
+                .background(
+                    Circle()
+                        .fill(.ultraThinMaterial)
+                        .overlay(Circle().fill(fallbackFill))
+                        .overlay(
+                            Circle().stroke(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.95), Color.black.opacity(0.07)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                ),
+                                lineWidth: 0.9
+                            )
+                        )
+                )
+                .shadow(color: Color.black.opacity(0.06), radius: 8, x: 0, y: 3)
+        }
+    }
+
+    /// Primary filled native iOS capsule CTA with Liquid Glass highlight on iOS 26+.
+    @ViewBuilder
+    func shopPrimaryPill(color: Color = .shopPurple) -> some View {
+        if #available(iOS 26.0, *) {
+            self
+                .background(Capsule().fill(color))
+                .glassEffect(.regular.tint(color).interactive(), in: .capsule)
+                .shadow(color: color.opacity(0.24), radius: 8, x: 0, y: 4)
+        } else {
+            self
+                .background(Capsule().fill(color))
+                .shadow(color: color.opacity(0.24), radius: 8, x: 0, y: 4)
+        }
+    }
+
+    /// Secondary frosted native iOS capsule CTA.
+    @ViewBuilder
+    func shopSecondaryPill(borderColor: Color = .shopBorder) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.interactive(), in: .capsule)
+        } else {
+            self
+                .background(
+                    Capsule()
+                        .fill(.ultraThinMaterial)
+                        .overlay(Capsule().fill(Color.white.opacity(0.82)))
+                        .overlay(Capsule().stroke(borderColor, lineWidth: 1))
+                )
+        }
     }
 }
 
@@ -582,53 +687,87 @@ struct ShopFlowLayout: Layout {
 
 // MARK: - Shared Borderless Inline Filter & Utility Primitives
 
-/// Clean borderless horizontal filter tab used across Offerte, Segui già, Salvati, Store Detail, and Notifiche.
-/// Unselected items render as quiet muted text with zero borders; active item gets a subtle rounded tint.
+/// Unified brand gradient avatar circle used in top headers across Home and Salvati.
+struct ShopBrandAvatar: View {
+    let initial: String
+    var size: CGFloat = ShopLayout.headerButtonSize
+    var fontSize: CGFloat = 16
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [.shopPurple, .shopPurpleDark],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: size, height: size)
+                .overlay(
+                    Circle()
+                        .stroke(Color.white.opacity(0.65), lineWidth: 1)
+                )
+                .shadow(color: Color.shopPurple.opacity(0.22), radius: 6, x: 0, y: 2)
+
+            Text(initial)
+                .font(.system(size: fontSize, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+        }
+    }
+}
+
+/// Clean native iOS capsule filter pill used across Segui già, Salvati, Store Detail, and Notifiche.
 struct ShopInlineFilterTab: View {
     let title: String
     var count: Int? = nil
     let isSelected: Bool
-    var accentColor: Color = .shopDark
+    var accentColor: Color = .shopPurple
     var namespace: Namespace.ID? = nil
     var matchedId: String? = nil
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 Text(title)
-                    .font(.system(size: 13.5, weight: isSelected ? .bold : .medium, design: .rounded))
-                    .foregroundColor(isSelected ? accentColor : .shopTextMuted)
+                    .font(.system(size: 13.5, weight: isSelected ? .bold : .semibold, design: .rounded))
+                    .foregroundColor(isSelected ? .white : .shopDark.opacity(0.76))
                     .lineLimit(1)
 
                 if let count, count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundColor(isSelected ? accentColor.opacity(0.75) : .shopTextMuted.opacity(0.75))
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .foregroundColor(isSelected ? .white.opacity(0.84) : .shopDark.opacity(0.55))
                         .contentTransition(.numericText())
                 }
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6.5)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7.5)
             .background {
                 if isSelected {
                     if let namespace, let matchedId {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(accentColor.opacity(0.08))
+                        Capsule()
+                            .fill(accentColor)
                             .matchedGeometryEffect(id: matchedId, in: namespace)
+                            .shadow(color: accentColor.opacity(0.18), radius: 4, x: 0, y: 2)
                     } else {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(accentColor.opacity(0.08))
+                        Capsule()
+                            .fill(accentColor)
+                            .shadow(color: accentColor.opacity(0.18), radius: 4, x: 0, y: 2)
                     }
+                } else {
+                    Capsule()
+                        .fill(Color.shopSurfaceElevated)
                 }
             }
-            .contentShape(Rectangle())
+            .contentShape(Capsule())
         }
         .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.88))
     }
 }
 
-/// Quiet borderless inline utility control label for Sort, Filter, and Brand menus/buttons.
+/// Native iOS capsule utility control pill for Sort, Filter, and Brand menus/buttons.
 struct ShopUtilityControlLabel: View {
     var icon: String? = nil
     let title: String
@@ -640,16 +779,16 @@ struct ShopUtilityControlLabel: View {
         HStack(spacing: 5) {
             if let icon {
                 Image(systemName: icon)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold))
             }
 
             Text(title)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
                 .lineLimit(1)
 
             if badgeCount > 0 {
                 Text("(\(badgeCount))")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
                     .contentTransition(.numericText())
             }
 
@@ -658,14 +797,19 @@ struct ShopUtilityControlLabel: View {
                     .font(.system(size: 9.5, weight: .bold))
             }
         }
-        .foregroundColor(isActive ? .shopPurple : .shopTextMuted)
-        .padding(.vertical, 6)
-        .padding(.horizontal, 6)
-        .background(
-            isActive
-                ? RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.shopPurpleLight.opacity(0.75))
-                : nil
-        )
-        .contentShape(Rectangle())
+        .foregroundColor(isActive ? .shopPurple : .shopDark.opacity(0.76))
+        .padding(.vertical, 7)
+        .padding(.horizontal, 12)
+        .background {
+            if isActive {
+                Capsule()
+                    .fill(Color.shopPurpleLight)
+                    .overlay(Capsule().stroke(Color.shopPurple.opacity(0.28), lineWidth: 1))
+            } else {
+                Capsule()
+                    .fill(Color.shopSurfaceElevated)
+            }
+        }
+        .contentShape(Capsule())
     }
 }

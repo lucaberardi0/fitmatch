@@ -957,15 +957,7 @@ struct WishlistView: View {
                 ShopHaptics.tap()
                 showingAccountSheet = true
             }) {
-                ZStack {
-                    Circle()
-                        .fill(Color(red: 196/255, green: 181/255, blue: 253/255))
-                        .frame(width: ShopLayout.headerButtonSize, height: ShopLayout.headerButtonSize)
-
-                    Text(userInitial)
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                }
+                ShopBrandAvatar(initial: userInitial, size: ShopLayout.headerButtonSize)
             }
             .buttonStyle(ShopCardPressStyle.icon)
             .accessibilityLabel("Account")
@@ -984,18 +976,11 @@ struct WishlistView: View {
                 showingNotificationsSheet = true
             }) {
                 ZStack(alignment: .topTrailing) {
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: ShopLayout.headerButtonSize, height: ShopLayout.headerButtonSize)
-                        .overlay(
-                            Circle()
-                                .stroke(Color.shopBorder, lineWidth: 1)
-                        )
-
                     Image(systemName: "bell.fill")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.shopDark)
                         .frame(width: ShopLayout.headerButtonSize, height: ShopLayout.headerButtonSize)
+                        .shopGlassCircle(interactive: true)
 
                     if notifManager.unreadCount > 0 {
                         Text("\(min(notifManager.unreadCount, 99))")
@@ -1041,13 +1026,7 @@ struct WishlistView: View {
         }
         .padding(.horizontal, 14)
         .frame(height: ShopLayout.searchPillHeight)
-        .background(Color.white)
-        .clipShape(Capsule())
-        .overlay(
-            Capsule()
-                .stroke(Color.shopBorder, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.04), radius: 6, x: 0, y: 2)
+        .shopGlassPill(interactive: true)
     }
 }
 

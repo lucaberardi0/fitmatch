@@ -4,11 +4,13 @@ import {
   BRANDLESS_CATEGORY_FLAGSHIPS_EXPORT,
   buildCatalogSearchTerms,
   callOpenRouterJSON,
+  callOpenRouterWebJSON,
   corsHeaders,
   createServiceClient,
   detectUseCase,
   evaluateDeterministicFastPath,
   extractAllBrands,
+  extractBrand,
   extractSpecificEntityTokens,
   extractStoreFilter,
   FOOTWEAR_PRODUCT_TYPES,
@@ -30,20 +32,26 @@ import {
   sortByGenerationProximity,
   SubQuerySpec,
   UseCase,
+  WebSource,
 } from "../_shared/catalog.ts";
 import {
+  classifyAutoSearchRoute,
   coercePositiveNumber,
   ColorConstraint,
   emptyReplayedContext,
   guardLlmPlanFilters,
+  isPriceFairnessQuestion,
+  needsOnlineWebSearch,
   parseLocalConstraints,
   reconstructPriorContext,
   resolveFollowUpTransition,
+  resolveProceedToCatalogModels,
 } from "../_shared/followup.ts";
 
-const SMART_SEARCH_CACHE_VERSION = "v20_sota_search_6";
-const CACHE_TTL_RESULTS_MS = 15 * 60 * 1000; // 15 min for grounded product searches
-const CACHE_TTL_EMPTY_MS = 5 * 60 * 1000;    // 5 min for valid LLM empty / Q&A responses
+const SMART_SEARCH_CACHE_VERSION = "v22_eval_hardened_5";
+const CACHE_TTL_RESULTS_MS = 15 * 60 * 1000;   // 15 min for grounded product searches
+const CACHE_TTL_EMPTY_MS = 5 * 60 * 1000;      // 5 min for valid LLM empty / Q&A responses
+const CACHE_TTL_WEB_ADVICE_MS = 2 * 60 * 60 * 1000; // 2 hours for web-grounded Q&A/advice
 
 async function buildSearchCacheKey(params: {
   q: string;
@@ -59,7 +67,7 @@ async function buildSearchCacheKey(params: {
   userBrands?: string[];
 }): Promise<string> {
   const normQ = normalizeQueryTypos(params.q).toLowerCase().replace(/\s+/g, " ").trim();
-  const modeNorm = params.mode === "classic" ? "classic" : "deep_dive";
+  const modeNorm = params.mode === "classic" ? "classic" : params.mode === "deep_dive" ? "deep_dive" : "auto";
   const pg = (params.preferredGender ?? "").trim().toLowerCase();
   const sp = (params.userSports ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(",");
   const br = (params.userBrands ?? []).map((x) => x.trim().toLowerCase()).filter(Boolean).sort().join(",");
@@ -777,28 +785,43 @@ Deno.serve(async (req: Request) => {
         const cachedResults = Array.isArray(cached.results) ? (cached.results as MatchedProductOut[]) : [];
         const cachedSections = Array.isArray(cached.curated_sections) ? cached.curated_sections : [];
         const cachedSq = Array.isArray(cached.searched_queries) ? (cached.searched_queries as string[]) : [];
+        const cachedWebSources = Array.isArray(cached.web_sources) ? (cached.web_sources as WebSource[]) : [];
+        const cachedUsedWeb = Boolean(cached.used_web_search);
 
         emitStep?.({
           id: "intent",
           status: "done",
-          title: "Piano di ricerca pronto",
+          title: cached.is_conversational_advice ? "Analisi domanda completata" : "Piano di ricerca pronto",
           detail: cachedSq.slice(0, 3).join(" · ") || q,
           elapsed_ms: Date.now() - startedAt,
         });
-        emitStep?.({
-          id: "catalog",
-          status: "done",
-          title: `${cachedResults.length} ${cachedResults.length === 1 ? "modello trovato" : "modelli trovati"}`,
-          detail: "Catalogo verificato tra i negozi partner",
-          elapsed_ms: Date.now() - startedAt,
-        });
-        emitStep?.({
-          id: "curate",
-          status: "done",
-          title: `${cachedSections.length} ${cachedSections.length === 1 ? "sezione creata" : "sezioni create"}`,
-          detail: "Selezione pronta",
-          elapsed_ms: Date.now() - startedAt,
-        });
+        if (cachedUsedWeb) {
+          emitStep?.({
+            id: "web",
+            status: "done",
+            title: "Ho cercato informazioni online",
+            detail: cachedWebSources.map((s) => s.domain).slice(0, 3).join(" · ") || "Fonti web verificate",
+            elapsed_ms: Date.now() - startedAt,
+          });
+        }
+        if (cachedResults.length > 0 || !cached.is_conversational_advice) {
+          emitStep?.({
+            id: "catalog",
+            status: "done",
+            title: `${cachedResults.length} ${cachedResults.length === 1 ? "modello trovato" : "modelli trovati"}`,
+            detail: "Catalogo verificato tra i negozi partner",
+            elapsed_ms: Date.now() - startedAt,
+          });
+        }
+        if (cachedSections.length > 0) {
+          emitStep?.({
+            id: "curate",
+            status: "done",
+            title: `${cachedSections.length} ${cachedSections.length === 1 ? "sezione creata" : "sezioni create"}`,
+            detail: "Selezione pronta",
+            elapsed_ms: Date.now() - startedAt,
+          });
+        }
 
         // Persist user's personal chat turn & context_state on their exact sessionId so follow-ups work seamlessly
         let cachedSavedIds: { session_id: string; turn_id: string } | null = null;
@@ -823,6 +846,8 @@ Deno.serve(async (req: Request) => {
               searched_queries: cachedSq,
               spotlight: cached.spotlight ?? null,
               follow_up_suggestions: Array.isArray(cached.follow_up_suggestions) ? (cached.follow_up_suggestions as string[]) : [],
+              web_sources: cachedWebSources,
+              used_web_search: cachedUsedWeb,
               is_off_topic: false,
               is_unsafe: false,
             },
@@ -899,10 +924,346 @@ Deno.serve(async (req: Request) => {
       effectiveSubBrand,
       detProductType,
       useCase: detUseCase,
-      effectiveSubjectQuery,
+      effectiveSubjectQuery: initialSubjectQuery,
       allQueryBrands,
       hasExplicitFilterMutation,
+      implicitExcludedBrands,
     } = transition;
+    let effectiveSubjectQuery = initialSubjectQuery;
+
+    const primaryModel = (Deno.env.get("OPENROUTER_MODEL") ?? "").trim() || "openai/gpt-4o-mini";
+    const plannerModels = ["google/gemini-2.5-flash-lite", "openai/gpt-4.1-mini", primaryModel];
+    const merchModels = ["google/gemini-2.5-flash-lite", "openai/gpt-4.1-mini", primaryModel];
+    const webAdvisorModels = ["openai/gpt-4.1-mini", "perplexity/sonar", "google/gemini-2.5-flash-lite", primaryModel];
+
+    const autoRoute = classifyAutoSearchRoute({
+      normalizedQ,
+      mode,
+      isFollowUp,
+      hasUserImage: Boolean(userImageUrl && userImageUrl.trim()),
+      local,
+      transition,
+      prior,
+    });
+    const proceedModels = isFollowUp
+      ? resolveProceedToCatalogModels(normalizedQ, prior.recommendedModels)
+      : { shouldSearchRecommended: false, selectedModels: [] };
+
+    // =========================================================================
+    // BRANCH A: AGENT CHAT (ChatGPT-style Advisor, 0 mandatory products + Web Search)
+    // =========================================================================
+    if (!loadMore && autoRoute === "agent_chat") {
+      const advisorSubject = (
+        isFollowUp && !categorySwitched && currentEntities.length === 0 && !currentBrand
+          ? (prior.subjectQuery || effectiveSubjectQuery)
+          : effectiveSubjectQuery
+      ).trim() || normalizedQ;
+
+      const isPriceCheck = isPriceFairnessQuestion(normalizedQ);
+      let priceCheckContext = "";
+      if (isPriceCheck) {
+        const probeBrand = currentBrand ?? prior.brand;
+        const probeEntities = currentEntities.length > 0 ? currentEntities : prior.entityTokens;
+        if (probeBrand || probeEntities.length > 0 || detProductType) {
+          const priceProbeOffers = await searchCatalogOffers(supabase, {
+            rawQuery: advisorSubject,
+            keywords: [advisorSubject, ...probeEntities].filter(Boolean).slice(0, 4),
+            brand: probeBrand,
+            category: mapProductTypeToCategory(detProductType),
+            productType: detProductType,
+            entityTokens: probeEntities,
+            limit: 8,
+          }).catch(() => []);
+          if (priceProbeOffers.length > 0) {
+            const prices = priceProbeOffers
+              .map((p) => p.best_price)
+              .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0)
+              .sort((a, b) => a - b);
+            if (prices.length > 0) {
+              const minP = prices[0];
+              const medP = prices[Math.floor(prices.length / 2)];
+              const sampleNames = priceProbeOffers.slice(0, 3).map((p) =>
+                `${p.canonical_name} (€${(p.best_price ?? minP).toFixed(2)})`
+              ).join(", ");
+              priceCheckContext = `Prezzi reali attuali su FitMatch per "${advisorSubject}": minimo €${minP.toFixed(2)}, mediano €${medP.toFixed(2)} (campione: ${sampleNames}).`;
+            }
+          }
+        }
+      }
+
+      const shouldUseWeb = needsOnlineWebSearch(normalizedQ, isFollowUp, false);
+      emitStep?.({
+        id: "intent",
+        status: "done",
+        title: "Analisi domanda completata",
+        detail: advisorSubject,
+        elapsed_ms: Date.now() - startedAt,
+      });
+      if (shouldUseWeb) {
+        emitStep?.({
+          id: "web",
+          status: "running",
+          title: "Cerco informazioni online",
+          detail: normalizedQ,
+          elapsed_ms: Date.now() - startedAt,
+        });
+      }
+
+      const profileFacts: string[] = [];
+      if (effectivePreferredSize) profileFacts.push(`Taglia salvata utente: ${effectivePreferredSize}`);
+      if (preferredGender) profileFacts.push(`Genere profilo: ${preferredGender}`);
+      if (userSports.length > 0) profileFacts.push(`Sport preferiti: ${userSports.join(", ")}`);
+      if (userBrands.length > 0) profileFacts.push(`Brand preferiti: ${userBrands.join(", ")}`);
+
+      const advisorHistoryLines: string[] = [];
+      if (isFollowUp && historyCtx.recentTurns.length > 0) {
+        for (const t of historyCtx.recentTurns.slice(-4)) {
+          const sumPart = t.summary ? ` | Risposta AI: ${t.summary.slice(0, 220)}` : "";
+          const prodSample = t.shown_products.slice(0, 3).map((p) => p.name).join(", ");
+          advisorHistoryLines.push(`- Utente: "${t.query}"${prodSample ? ` (prodotti mostrati: ${prodSample})` : ""}${sumPart}`);
+        }
+      } else if (isFollowUp && contextQuery?.trim()) {
+        for (const part of contextQuery.split(">>").map((s) => s.trim()).filter(Boolean).slice(-4)) {
+          advisorHistoryLines.push(`- Turno precedente: "${part}"`);
+        }
+      }
+      if (prior.recommendedModels.length > 0) {
+        advisorHistoryLines.push(`Modelli già consigliati in chat: ${prior.recommendedModels.join(", ")}`);
+      }
+      if (historyCtx.lastShownProducts.length > 0 && !categorySwitched) {
+        const lastProds = historyCtx.lastShownProducts.slice(0, 5).map((p) =>
+          p.price != null ? `${p.name} (€${p.price.toFixed(2)})` : p.name
+        ).join(", ");
+        advisorHistoryLines.push(`Prodotti appena mostrati all'utente: ${lastProds}`);
+      }
+
+      const advisorSystemPrompt =
+        "Sei il Consulente Tecnico Sportivo AI di FitMatch (stile ChatGPT esperto di running, scarpe sportive, smartwatch GPS e attrezzatura). Anno corrente: 2026.\n" +
+        "OBIETTIVO: Dai una risposta chiara, autorevole, pratica e onesta in italiano. NON sei obbligato a mostrare prodotti ora: rispondi prima bene alla domanda, poi l'utente potrà chiederti di cercare i modelli su FitMatch.\n" +
+        "REGOLE:\n" +
+        "1. Se la richiesta è molto generica (es. 'Che scarpe da running mi consigli?') e mancano dati essenziali (terreno/distanza o budget/livello), fai 1-2 domande mirate brevi e metti in 'follow_up_suggestions' 3 opzioni rapide cliccabili (es. 'Corsa su strada, sotto 150€', 'Prima mezza maratona', 'Trail e sterrato'). MAI chiedere informazioni già presenti nel Profilo utente.\n" +
+        "2. Se consigli o confronti modelli specifici, usa SOLO le generazioni attuali 2025/2026 in commercio (es. Asics Gel-Nimbus 27/28, Novablast 5, Superblast 2, Brooks Ghost 16/17, Glycerin 21/22, Nike Pegasus 41, Zoom Fly 6, Vomero 18, Hoka Clifton 9/10, Bondi 8/9, Saucony Triumph 22/23, Endorphin Speed 4/5, Garmin Forerunner 265/965/570/970, Coros Pace 3), MAI edizioni vecchie/obsolete (come Nimbus 25, Ghost 15, Pegasus 40, Triumph 20, Clifton 8). Inserisci i nomi completi in 'recommended_models' (max 4) così l'utente può poi cercarli con un tap.\n" +
+        "3. Sii conciso e leggibile su mobile: 2-5 frasi oppure brevi bullet point in Markdown con **grassetto** sui modelli chiave.\n" +
+        "4. Se nel contesto sono presenti risultati di ricerca online/web e prezzi FitMatch reali, sintetizzali in modo coerente senza inventare numeri, e copia in 'sources' fino a 3 fonti REALI prese SOLO dai risultati web ricevuti (`[{\"title\":\"...\",\"url\":\"https://...\"}]`; se non ci sono risultati web lascia `[]`, MAI inventare URL!).\n" +
+        "5. Includi in 'follow_up_suggestions' (2-3 pillole brevi, max 42 caratteri) azioni naturali: se consigli modelli metti es. 'Cerca questi modelli su FitMatch'; se è una domanda su un modello già mostrato metti un affinamento utile.\n" +
+        "Rispondi SOLO con JSON valido:\n" +
+        '{"header":"Titolo breve 3-6 parole","answer":"Risposta Markdown completa in italiano","recommended_models":["..."],"follow_up_suggestions":["..."],"sources":[{"title":"...","url":"https://..."}],"needs_clarification":false}';
+
+      const advisorUserParts: string[] = [];
+      if (profileFacts.length > 0) advisorUserParts.push(`Profilo utente noto (non chiederlo di nuovo):\n${profileFacts.join("\n")}`);
+      if (advisorHistoryLines.length > 0) advisorUserParts.push(`Contesto conversazione:\n${advisorHistoryLines.join("\n")}`);
+      if (priceCheckContext) advisorUserParts.push(priceCheckContext);
+      advisorUserParts.push(`Domanda utente attuale: "${q}"`);
+
+      const webRes = await callOpenRouterWebJSON({
+        systemPrompt: advisorSystemPrompt,
+        userPrompt: advisorUserParts.join("\n\n"),
+        models: webAdvisorModels,
+        temperature: 0.25,
+        maxTokens: 900,
+        title: "FitMatch Web Advisor",
+        timeoutMs: 18_000,
+        maxWebResults: 4,
+        enableWebSearch: shouldUseWeb,
+      });
+
+      const webJson = webRes?.json ?? null;
+      const webSources: WebSource[] = webRes?.sources ?? [];
+      const usedWebSearch = Boolean(webRes?.usedWebSearch);
+
+      let adviceHeader = typeof webJson?.header === "string" && webJson.header.trim().length >= 3
+        ? webJson.header.trim()
+        : (usedWebSearch ? "Risposta basata su fonti online" : "Consiglio FitMatch");
+      let adviceAnswer = typeof webJson?.answer === "string" && webJson.answer.trim().length >= 20
+        ? webJson.answer.trim()
+        : (webRes?.text && webRes.text.trim().length >= 20 ? webRes.text.trim() : "");
+      adviceAnswer = adviceAnswer
+        .replace(/(?<!\])\[(?:\d+(?:\s*,\s*\d+)*)\](?!\()/g, "")
+        .replace(/ {2,}/g, " ")
+        .trim();
+
+      if (!adviceAnswer) {
+        adviceAnswer = `Per **${advisorSubject}**, posso aiutarti a scegliere il modello giusto in base a peso, passo, superficie e budget. Dimmi cosa cerchi in particolare oppure chiedimi di cercare subito le migliori offerte su FitMatch.`;
+      }
+
+      const rawRecModels = Array.isArray(webJson?.recommended_models)
+        ? webJson.recommended_models.map((m) => String(m ?? "").trim()).filter((m) => m.length >= 3).slice(0, 4)
+        : [];
+      const preservedBrand = currentBrand ?? (!categorySwitched ? prior.brand : null);
+      const preservedEntities = currentEntities.length > 0 ? currentEntities : (!categorySwitched ? prior.entityTokens : []);
+      const defaultModelFallback = rawRecModels.length === 0 && (preservedBrand || preservedEntities.length > 0) && !/non\s+so/i.test(normalizedQ)
+        ? [[preservedBrand, ...preservedEntities].filter(Boolean).join(" ").trim()].filter((s) => s.length >= 3)
+        : [];
+      const recommendedModels = rawRecModels.length > 0 ? rawRecModels : defaultModelFallback;
+
+      const rawFollowUps = Array.isArray(webJson?.follow_up_suggestions)
+        ? webJson.follow_up_suggestions
+            .map((s) => String(s ?? "").trim())
+            .filter((s) => s.length >= 3 && s.length <= 46)
+            .slice(0, 3)
+        : [];
+      const adviceFollowUps = [...rawFollowUps];
+      if (isPriceCheck && !adviceFollowUps.some((f) => /offert|cerca|prezz/i.test(f))) {
+        adviceFollowUps.unshift("Mostrami le offerte su FitMatch");
+      } else if (recommendedModels.length > 0 && !adviceFollowUps.some((f) => /cerca|mostram|offert|prezz/i.test(f))) {
+        adviceFollowUps.unshift("Cerca questi modelli su FitMatch");
+      }
+      if (adviceFollowUps.length === 0) {
+        adviceFollowUps.push(
+          recommendedModels.length > 0 ? "Cerca questi modelli su FitMatch" : "Mostrami le migliori offerte",
+          effectivePreferredSize ? `Cerca nella taglia ${effectivePreferredSize}` : "Mostrami modelli sotto 150€",
+        );
+      }
+      const finalAdviceFollowUps = adviceFollowUps.slice(0, 3);
+
+      emitStep?.({
+        id: "web",
+        status: "done",
+        title: usedWebSearch ? "Ho cercato informazioni online" : "Risposta tecnica pronta",
+        detail: webSources.length > 0
+          ? webSources.map((s) => s.domain).slice(0, 3).join(" · ")
+          : adviceHeader,
+        elapsed_ms: Date.now() - startedAt,
+      });
+
+      const resolvedAdviceBrand = preservedBrand;
+      const resolvedAdvicePType = detProductType ?? (!categorySwitched ? prior.productType : null);
+      const resolvedAdviceUseCase = detUseCase ?? detectUseCase(normalizedQ, resolvedAdvicePType) ?? (!categorySwitched ? prior.useCase : null);
+      const resolvedAdviceGender = (local.gender && local.gender !== "Unisex") ? local.gender : (!categorySwitched ? prior.gender : null);
+      const resolvedAdviceSizes = local.sizes.length > 0 ? local.sizes : (!categorySwitched ? prior.sizes : []);
+      const resolvedAdviceSize = resolvedAdviceSizes[0] ?? (!categorySwitched ? prior.size : null);
+
+      const adviceContextState: Record<string, unknown> = {
+        subject_query: advisorSubject,
+        last_query: normalizedQ,
+        last_keywords: prior.lastKeywords,
+        entity_tokens: preservedEntities,
+        product_type: resolvedAdvicePType,
+        use_case: resolvedAdviceUseCase,
+        semantic_query: prior.semanticQuery,
+        last_sub_queries: prior.lastSubQueries,
+        brand: resolvedAdviceBrand,
+        excluded_brands: prior.excludedBrands,
+        sub_brand: prior.subBrand?.[1] ?? null,
+        category: mapProductTypeToCategory(resolvedAdvicePType),
+        gender: resolvedAdviceGender,
+        max_price: local.max_price ?? prior.maxPrice,
+        min_price: local.min_price ?? prior.minPrice,
+        size: resolvedAdviceSize,
+        sizes: resolvedAdviceSizes,
+        color: prior.color?.key ?? null,
+        store: prior.store?.id ?? null,
+        excluded_stores: prior.excludedStores.map((s) => s.id),
+        excluded_features: prior.excludedFeatures,
+        sort_by: prior.sortBy,
+        free_shipping: prior.freeShipping,
+        on_sale: prior.onSale,
+        min_discount: prior.minDiscount,
+        features: prior.features,
+        recommended_models: recommendedModels,
+        last_response_kind: "agent_chat",
+      };
+
+      const adviceIntentObj = {
+        raw_query: q,
+        search_mode: "deep_dive",
+        is_deep_dive: true,
+        target_keywords: [],
+        brand: resolvedAdviceBrand,
+        category: mapProductTypeToCategory(resolvedAdvicePType),
+        gender: resolvedAdviceGender,
+        max_price: local.max_price ?? null,
+        min_price: local.min_price ?? null,
+        size: resolvedAdviceSize,
+        features: [],
+        explanation: adviceAnswer,
+        source: usedWebSearch ? "supabase_edge_v4_web_advisor" : "supabase_edge_v4_advisor",
+        is_off_topic: false,
+        is_unsafe: false,
+        is_conversational_advice: true,
+      };
+
+      const cacheableAdvice = {
+        search_mode: "deep_dive",
+        is_deep_dive: true,
+        is_conversational_advice: true,
+        conversational_header: adviceHeader,
+        conversational_summary: adviceAnswer,
+        searched_queries: [],
+        curated_sections: [],
+        comparative_cards: [],
+        featured_cards: [],
+        spotlight: null,
+        follow_up_suggestions: finalAdviceFollowUps,
+        web_sources: webSources,
+        used_web_search: usedWebSearch,
+        recommended_models: recommendedModels,
+        intent: adviceIntentObj,
+        chips: [],
+        total_found: 0,
+        has_more: false,
+        context_state: adviceContextState,
+        results: [],
+        is_off_topic: false,
+        is_unsafe: false,
+      };
+
+      let adviceSavedIds: { session_id: string; turn_id: string } | null = null;
+      if (sessionId || deviceId || userId) {
+        adviceSavedIds = await saveChatTurn(supabase, {
+          sessionId,
+          deviceId,
+          userId,
+          chatType: "smart_search",
+          query: q,
+          isFollowUp,
+          payload: {
+            conversational_header: adviceHeader,
+            conversational_summary: adviceAnswer,
+            is_conversational_advice: true,
+            intent: adviceIntentObj,
+            chips: [],
+            results: [],
+            curated_sections: [],
+            comparative_cards: [],
+            featured_cards: [],
+            searched_queries: [],
+            spotlight: null,
+            follow_up_suggestions: finalAdviceFollowUps,
+            web_sources: webSources,
+            used_web_search: usedWebSearch,
+            is_off_topic: false,
+            is_unsafe: false,
+          },
+          contextState: adviceContextState,
+          userImageUrl,
+        });
+      }
+
+      if (!isFollowUp && isCacheEligible && cacheKey && adviceAnswer.length >= 30) {
+        try {
+          const now = Date.now();
+          await supabase.from("smart_search_cache").upsert({
+            cache_key: cacheKey,
+            payload: cacheableAdvice,
+            context_state: adviceContextState,
+            created_at: new Date(now).toISOString(),
+            expires_at: new Date(now + CACHE_TTL_WEB_ADVICE_MS).toISOString(),
+            hit_count: 0,
+          }, { onConflict: "cache_key" });
+        } catch {
+          // Non-blocking cache write
+        }
+      }
+
+      return {
+        ...cacheableAdvice,
+        session_id: adviceSavedIds?.session_id ?? sessionId ?? null,
+        turn_id: adviceSavedIds?.turn_id ?? null,
+        user_image_url: userImageUrl ?? null,
+        cache_hit: false,
+      };
+    }
 
     // Build concise conversation history digest for Stage-1 Planner & Stage-2 Merchandiser
     const priorHistoryLines: string[] = [];
@@ -931,10 +1292,6 @@ Deno.serve(async (req: Request) => {
     const effectiveQueryForLLM = isFollowUp && !categorySwitched
       ? `Soggetto corrente: "${effectiveSubjectQuery}"\nNuovo messaggio utente (follow-up): "${normalizedQ}"`
       : normalizedQ;
-
-    const primaryModel = (Deno.env.get("OPENROUTER_MODEL") ?? "").trim() || "openai/gpt-4o-mini";
-    const plannerModels = ["google/gemini-2.5-flash-lite", "openai/gpt-4.1-mini", primaryModel];
-    const merchModels = ["google/gemini-2.5-flash-lite", "openai/gpt-4.1-mini", primaryModel];
 
     // =========================================================================
     // STAGE 1: QUERY UNDERSTANDING & MULTI-QUERY EXPANSION PLANNER
@@ -1000,7 +1357,7 @@ Deno.serve(async (req: Request) => {
 
     const fastPath = evaluateDeterministicFastPath({
       normalizedQuery: normalizedQ,
-      mode,
+      mode: autoRoute === "classic" ? "classic" : mode,
       isFollowUp,
       categorySwitched,
       pureQuestion,
@@ -1014,7 +1371,7 @@ Deno.serve(async (req: Request) => {
       hasPriorSubject: Boolean(prior.subjectQuery || prior.brand || prior.productType || prior.entityTokens.length > 0),
     });
 
-    const llmPlan = (loadMore || fastPath.skipStage1)
+    const llmPlan = (loadMore || fastPath.skipStage1 || proceedModels.shouldSearchRecommended)
       ? null
       : await callOpenRouterJSON({
           systemPrompt: plannerSystemPrompt,
@@ -1136,6 +1493,9 @@ Deno.serve(async (req: Request) => {
       for (const eb of local.excluded_brands) {
         if (!excludedBrands.some((x) => x.toLowerCase() === eb.toLowerCase())) excludedBrands.push(eb);
       }
+      for (const eb of implicitExcludedBrands) {
+        if (!excludedBrands.some((x) => x.toLowerCase() === eb.toLowerCase())) excludedBrands.push(eb);
+      }
       // If user explicitly requests a brand now, remove it from excludedBrands
       if (currentBrand) {
         const idx = excludedBrands.findIndex((x) => x.toLowerCase() === currentBrand.toLowerCase());
@@ -1205,7 +1565,12 @@ Deno.serve(async (req: Request) => {
     }
 
     const queryType = String(llmPlan?.query_type ?? "").toLowerCase();
-    const isComparison = queryType === "comparison" ||
+    const isProceedMultiModel = proceedModels.shouldSearchRecommended && proceedModels.selectedModels.length > 0;
+    if (isProceedMultiModel) {
+      effectiveSubjectQuery = proceedModels.selectedModels.join(", ");
+    }
+    const isComparison = (isProceedMultiModel && proceedModels.selectedModels.length >= 2) ||
+      queryType === "comparison" ||
       allQueryBrands.length >= 2 ||
       /\b(confronta|confronto|\bvs\b|versus|differenz[ae])\b/i.test(normalizedQ);
 
@@ -1213,10 +1578,15 @@ Deno.serve(async (req: Request) => {
       ? llmBrandCandidate
       : null;
 
+    const proceedUniqueBrands = isProceedMultiModel
+      ? Array.from(new Set(proceedModels.selectedModels.map((m) => extractBrand(m, null)).filter((b): b is string => Boolean(b))))
+      : [];
     const inheritedPrevBrand = (isFollowUp && !categorySwitched && prevBrand && !excludedBrandsLow.has(prevBrand.toLowerCase()))
       ? prevBrand
       : null;
-    const brand = (isComparison && allQueryBrands.length >= 2)
+    const brand = isProceedMultiModel
+      ? (proceedModels.selectedModels.length === 1 && proceedUniqueBrands.length === 1 ? proceedUniqueBrands[0] : null)
+      : (isComparison && allQueryBrands.length >= 2)
       ? null
       : local.resetBrand
       ? (currentBrand ?? (currentSubBrand ? currentSubBrand[0] : null))
@@ -1229,8 +1599,12 @@ Deno.serve(async (req: Request) => {
       ? categoryParam.trim()
       : mapProductTypeToCategory(productType);
 
-    const entityTokens: string[] = [...(currentEntities.length > 0 ? currentEntities : prevEntities)];
-    if (entityTokens.length === 0 && !broadeningFollowUp && !local.resetBrand && !isPureResetTurn && Array.isArray(llmPlan?.model_tokens)) {
+    const entityTokens: string[] = isProceedMultiModel
+      ? (proceedModels.selectedModels.length === 1
+          ? extractSpecificEntityTokens(proceedModels.selectedModels[0], brand)
+          : [])
+      : [...(currentEntities.length > 0 ? currentEntities : prevEntities)];
+    if (!isProceedMultiModel && entityTokens.length === 0 && !broadeningFollowUp && !local.resetBrand && !isPureResetTurn && Array.isArray(llmPlan?.model_tokens)) {
       const qLow = normalizedQ.toLowerCase();
       for (const tok of sanitizeEntityTokens(llmPlan.model_tokens.map(String), brand)) {
         if (tok.length >= 2 && !/^\d+$/.test(tok) && !excludedBrandsLow.has(tok) && qLow.includes(tok) && !entityTokens.includes(tok)) {
@@ -1240,7 +1614,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const isPureQA = pureQuestion || (
-      queryType === "pure_question" && isFollowUp && currentEntities.length === 0 && !hasExplicitFilterMutation
+      queryType === "pure_question" && isFollowUp && currentEntities.length === 0 && !hasExplicitFilterMutation && !isProceedMultiModel
     );
     const isAdvisory = !isPureQA && !isComparison && (
       queryType === "advisory" ||
@@ -1252,7 +1626,7 @@ Deno.serve(async (req: Request) => {
       !isAdvisory &&
       !isPureQA &&
       !(useCase && !brand && !entityTokens.some((t) => /^\d+$/.test(t)));
-    const effectiveEntityTokens = (isAdvisory || isPureQA) ? [] : entityTokens;
+    const effectiveEntityTokens = (isAdvisory || isPureQA || (isProceedMultiModel && proceedModels.selectedModels.length > 1)) ? [] : entityTokens;
     const userSpecifiedDigits = effectiveEntityTokens.some((t) => /^\d+$/.test(t));
 
     // Build validated multi-query plan
@@ -1269,6 +1643,32 @@ Deno.serve(async (req: Request) => {
       if (prepend) plannedSubQueries.unshift(item);
       else plannedSubQueries.push(item);
     };
+
+    if (isProceedMultiModel) {
+      for (const modelName of proceedModels.selectedModels.slice(0, 4)) {
+        const mBrand = extractBrand(modelName, null);
+        const mEntities = extractSpecificEntityTokens(modelName, mBrand);
+        const mTerms = buildCatalogSearchTerms({
+          rawQuery: modelName,
+          keywords: [modelName],
+          brand: mBrand,
+          productType,
+          useCase,
+          entityTokens: mEntities,
+          isComparison: true,
+        });
+        pushSubQuery({
+          label: modelName,
+          terms: mTerms.length > 0 ? mTerms : [modelName],
+          role: "primary",
+          brand: mBrand,
+          productType,
+          entityTokens: mEntities,
+          allowSemantic: false,
+          limit: 24,
+        });
+      }
+    }
 
     // Parse LLM sub-queries safely
     const rawSubQueries = Array.isArray(llmPlan?.sub_queries) ? llmPlan.sub_queries : [];
@@ -1648,7 +2048,11 @@ Deno.serve(async (req: Request) => {
     // Cap parallel sub-queries tightly (2 for normal queries, up to 3 for multi-brand comparisons)
     // to keep Postgres latency low and prevent connection/IO saturation under load!
     // CRITICAL: On brandless searches, never let capping keep only 1 single-brand LLM sub-query (e.g. Nike-only)!
-    const maxSubQueries = isComparison ? Math.min(Math.max(allQueryBrands.length, 2), 4) : 3;
+    const maxSubQueries = isProceedMultiModel
+      ? Math.min(Math.max(proceedModels.selectedModels.length, 2), 4)
+      : isComparison
+      ? Math.min(Math.max(allQueryBrands.length, 2), 4)
+      : 3;
     if (plannedSubQueries.length > maxSubQueries) {
       const primaries = plannedSubQueries.filter((sq) => sq.role === "primary");
       const others = plannedSubQueries.filter((sq) => sq.role !== "primary");
@@ -1745,7 +2149,7 @@ Deno.serve(async (req: Request) => {
     emitStep?.({
       id: "intent",
       status: "done",
-      title: "Piano di ricerca pronto",
+      title: isProceedMultiModel ? "Cerco i modelli consigliati" : "Piano di ricerca pronto",
       detail: plannedLabels.slice(0, 3).join(" · ") || normalizedQ,
       elapsed_ms: Date.now() - startedAt,
     });
@@ -2137,11 +2541,150 @@ Deno.serve(async (req: Request) => {
       };
     }
 
+    // Branch D: Zero-Results Web Fallback (model unavailable / newly released -> web explanation + in-stock alternatives)
+    let webFallbackSummaryNote: string | null = null;
+    let webFallbackAlternativesSection: CuratedSection | null = null;
+    let webSources: WebSource[] = [];
+    let usedWebSearch = false;
+    let forceDeepDiveFromWebAlternatives = false;
+
+    if (
+      !loadMore &&
+      !isPureQA &&
+      finalResults.length === 0 &&
+      !hadRpcError &&
+      (effectiveEntityTokens.length > 0 || brand != null || normalizedQ.length >= 4)
+    ) {
+      emitStep?.({
+        id: "web",
+        status: "running",
+        title: "Cerco alternative online",
+        detail: effectiveSubjectQuery,
+        elapsed_ms: Date.now() - startedAt,
+      });
+
+      const webAltRes = await callOpenRouterWebJSON({
+        systemPrompt:
+          "Sei l'assistente tecnico sportivo di FitMatch.\n" +
+          "L'utente ha cercato un prodotto che al momento non ha offerte attive nei negozi partner italiani di FitMatch.\n" +
+          "Cerca online informazioni su questo modello/richiesta e rispondi in italiano indicando:\n" +
+          "1) 'explanation': 1-2 frasi chiare su cos'è il prodotto e perché può mancare (es. appena uscito, edizione limitata o fuori catalogo) senza inventare prezzi falsi.\n" +
+          "2) 'alternative_models': 2-3 nomi ESATTI di modelli sportivi tecnicamente equivalenti molto diffusi nei negozi sportivi italiani/europei (es. ['Asics Novablast 5', 'Saucony Endorphin Speed 4']).\n" +
+          'Rispondi SOLO con JSON valido: {"explanation":"...","alternative_models":["...","..."]}',
+        userPrompt: `Richiesta utente senza risultati in catalogo: "${q}" (soggetto normalizzato: "${effectiveSubjectQuery}")`,
+        models: webAdvisorModels,
+        temperature: 0.2,
+        maxTokens: 450,
+        title: "FitMatch Zero-Results Web Alternatives",
+        timeoutMs: 14_000,
+        maxWebResults: 3,
+        enableWebSearch: true,
+      });
+
+      const altJson = webAltRes?.json ?? null;
+      const altExplanation = typeof altJson?.explanation === "string" ? altJson.explanation.trim() : "";
+      const rawAlts = Array.isArray(altJson?.alternative_models)
+        ? altJson.alternative_models.map((m) => String(m ?? "").trim()).filter((m) => m.length >= 3).slice(0, 3)
+        : [];
+      const altModels = rawAlts.filter((m) => m.toLowerCase() !== effectiveSubjectQuery.toLowerCase());
+
+      if (altModels.length > 0) {
+        const altSubQueries: SubQuerySpec[] = altModels.map((altName) => {
+          const mBrand = extractBrand(altName, null);
+          const mEntities = extractSpecificEntityTokens(altName, mBrand);
+          const mTerms = buildCatalogSearchTerms({
+            rawQuery: altName,
+            keywords: [altName],
+            brand: mBrand,
+            productType,
+            useCase,
+            entityTokens: mEntities,
+            isComparison: true,
+          });
+          return {
+            label: altName,
+            terms: mTerms.length > 0 ? mTerms : [altName],
+            role: "primary",
+            brand: mBrand,
+            productType,
+            entityTokens: mEntities,
+            allowSemantic: false,
+            limit: 18,
+          };
+        });
+
+        const altRes = await searchCatalogMultiQuery(supabase, {
+          rawQuery: altModels.join(" "),
+          subQueries: altSubQueries,
+          brand: null,
+          excludedBrands: excludedBrands.length > 0 ? excludedBrands : null,
+          category,
+          productType,
+          useCase,
+          maxPrice: effectiveMaxPriceNum,
+          minPrice: effectiveMinPriceNum,
+          size,
+          sizes: sizes.length > 0 ? sizes : null,
+          preferredSize: effectivePreferredSize,
+          gender,
+          store: effectiveStore,
+          excludedStores: excludedStoreIds.length > 0 ? excludedStoreIds : null,
+          excludedFeatures: excludedFeatures.length > 0 ? excludedFeatures : null,
+          freeShipping,
+          onSale,
+          minDiscount,
+          colorTokens: colorConstraint?.sqlTokens ?? null,
+          requireColor: Boolean(colorConstraint),
+          sortBy,
+          excludeIds: excludeIds.length > 0 ? excludeIds : null,
+          isComparison: true,
+          diversifyModels: true,
+          relaxDiversity: false,
+          totalLimit: 20,
+        });
+
+        const guardedAlt = applyStrictOfferFilters(altRes.products);
+        if (guardedAlt.length > 0) {
+          multiRes = altRes;
+          finalResults = guardedAlt;
+          for (const p of guardedAlt) roleById[p.id] = "primary";
+          webFallbackSummaryNote = altExplanation || `**${effectiveSubjectQuery}** al momento non è disponibile nei negozi partner, ma ho cercato online le alternative più vicine attualmente in stock.`;
+          webFallbackAlternativesSection = {
+            id: "sec_web_alternatives",
+            title: "Alternative disponibili su FitMatch",
+            subtitle: "Modelli equivalenti selezionati online nei negozi partner",
+            products: guardedAlt.slice(0, 14),
+          };
+          webSources = webAltRes?.sources ?? [];
+          usedWebSearch = Boolean(webAltRes?.usedWebSearch);
+          forceDeepDiveFromWebAlternatives = true;
+        }
+      }
+
+      if (!webFallbackAlternativesSection && altExplanation.length >= 25) {
+        webFallbackSummaryNote = altExplanation;
+        webSources = webAltRes?.sources ?? [];
+        usedWebSearch = Boolean(webAltRes?.usedWebSearch);
+      }
+
+      emitStep?.({
+        id: "web",
+        status: "done",
+        title: webFallbackAlternativesSection ? "Alternative trovate online" : "Ricerca online completata",
+        detail: webFallbackAlternativesSection
+          ? altModels.slice(0, 3).join(" · ")
+          : (webSources.map((s) => s.domain).slice(0, 2).join(" · ") || effectiveSubjectQuery),
+        elapsed_ms: Date.now() - startedAt,
+      });
+    }
+
     emitStep?.({
       id: "catalog",
       status: "done",
       title: `${finalResults.length} ${finalResults.length === 1 ? "modello trovato" : "modelli trovati"}`,
-      detail: usedUnverifiedSizeFallback
+      detail: webFallbackAlternativesSection
+        ? "Alternative verificate nei negozi partner"
+        : usedUnverifiedSizeFallback
         ? `Taglia ${size} da verificare direttamente sugli store`
         : finalResults.length > 0
         ? "Catalogo verificato tra i negozi partner"
@@ -2294,14 +2837,49 @@ Deno.serve(async (req: Request) => {
       if (freeShipping) filterNotes.push("spedizione gratuita");
       if (minDiscount != null && minDiscount > 0) filterNotes.push(`sconto >= ${minDiscount}%`);
       else if (onSale) filterNotes.push("in sconto");
-      summary = filterNotes.length > 0
-        ? `Non ho trovato offerte attive per **${effectiveSubjectQuery}** con i filtri selezionati (${filterNotes.join(", ")}). Prova ad ampliare il budget o rimuovere un filtro per vedere i modelli disponibili.`
-        : `Al momento non ho trovato offerte attive in catalogo per **${effectiveSubjectQuery}**. Prova con un nome modello leggermente diverso o una ricerca più ampia.`;
+      if (webFallbackSummaryNote) {
+        summary = webFallbackSummaryNote;
+      } else {
+        summary = filterNotes.length > 0
+          ? `Non ho trovato offerte attive per **${effectiveSubjectQuery}** con i filtri selezionati (${filterNotes.join(", ")}). Prova ad ampliare il budget o rimuovere un filtro per vedere i modelli disponibili.`
+          : `Al momento non ho trovato offerte attive in catalogo per **${effectiveSubjectQuery}**. Prova con un nome modello leggermente diverso o una ricerca più ampia.`;
+      }
       followUps = [
         brand ? `Tutti i modelli ${brand}` : "Mostrami modelli simili",
         maxPrice != null || minPrice != null ? "Rimuovi limite di prezzo" : "Mostrami le migliori offerte",
         size ? "Mostra tutte le taglie" : "Rimuovi tutti i filtri",
       ];
+    } else if (webFallbackAlternativesSection) {
+      header = "Ho cercato alternative online";
+      const fallback = buildSmartFallbackMerchandising({
+        query: effectiveSubjectQuery,
+        results: finalResults,
+        roleById,
+        productType,
+        useCase,
+        brand: null,
+        maxPrice,
+        gender,
+        size,
+        preferredSize: effectivePreferredSize,
+        isExactModel: false,
+      });
+      summary = [webFallbackSummaryNote, "Ecco le alternative equivalenti disponibili in questo momento nei negozi partner:"].filter(Boolean).join("\n\n");
+      curatedSections = [webFallbackAlternativesSection];
+      featuredCards = fallback.featuredCards;
+      comparativeCards = fallback.comparativeCards;
+      followUps = [
+        effectivePreferredSize ? `Mostrami taglia ${effectivePreferredSize}` : "Mostrami la mia taglia",
+        "Confronta i prezzi migliori",
+        "Mostrami altre alternative",
+      ];
+      emitStep?.({
+        id: "curate",
+        status: "done",
+        title: "Alternative pronte",
+        detail: webFallbackAlternativesSection.products.slice(0, 3).map((p) => p.canonical_name).join(" · "),
+        elapsed_ms: Date.now() - startedAt,
+      });
     } else if (skipStage2Merchandiser) {
       const fallback = buildSmartFallbackMerchandising({
         query: effectiveSubjectQuery,
@@ -2333,7 +2911,23 @@ Deno.serve(async (req: Request) => {
           "Mostrami le migliori offerte",
         ];
       } else {
-        summary = appendSummaryNotes(fallback.summary, false);
+        if (autoRoute === "classic") {
+          const summaryPool = (userSpecifiedDigits && hasExactRequestedDigit)
+            ? finalResults.filter((p) => {
+                const low = p.canonical_name.toLowerCase();
+                return requestedDigitTokens.every((d) => new RegExp(`(?<![a-z0-9])${d}(?![a-z0-9])`, "i").test(low));
+              })
+            : finalResults;
+          const minClassicPrice = (summaryPool.length > 0 ? summaryPool : finalResults)
+            .map((p) => p.best_price)
+            .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0)
+            .sort((a, b) => a - b)[0];
+          const classicStoreCount = new Set(finalResults.flatMap((p) => p.offers.map((o) => o.store_id))).size;
+          const classicBaseSummary = `Ho trovato **${finalResults.length}** offerte per **${effectiveSubjectQuery}**${minClassicPrice != null ? `, a partire da **€ ${minClassicPrice.toFixed(2)}**` : ""}${classicStoreCount > 1 ? ` su **${classicStoreCount} negozi** partner` : ""}.`;
+          summary = appendSummaryNotes(classicBaseSummary, false);
+        } else {
+          summary = appendSummaryNotes(fallback.summary, false);
+        }
         curatedSections = fallback.sections;
         featuredCards = fallback.featuredCards;
         comparativeCards = fallback.comparativeCards;
@@ -2503,8 +3097,8 @@ Deno.serve(async (req: Request) => {
           !sizeFallbackNote &&
           !colorFilteredNote &&
           finalResults.length > 0 &&
-          effectiveEntityTokens.length === 0 &&
-          /\b(?:non\s+(?:è|e['’]|risulta|sono)\s+disponibil[ei]|non\s+ho\s+trovato\s+(?:il\s+modello|l['’]orologio|la\s+scarpa|il\s+prodotto)\s+specific|modello\s+specifico\s+(?:cercato\s+)?non\b|non\s+ci\s+sono\s+altre\s+varianti)/i.test(llmSummary);
+          (effectiveEntityTokens.length === 0 || finalResults.length >= 2) &&
+          /\b(?:non\s+(?:è|e['’]|risulta(?:no)?|sono)\s+disponibil[ei]|non\s+ho\s+trovato\s+(?:il\s+modello|l['’]orologio|la\s+scarpa|il\s+prodotto)|nessuna\s+offerta\s+(?:attiva|disponibile)|modello\s+specifico\s+(?:cercato\s+)?non\b|non\s+ci\s+sono\s+(?:altre\s+varianti|offerte\s+attive))\b/i.test(llmSummary);
         const usedLlmSummary = llmSummary.length >= 25 && !hasFalseUnavailabilityClaim;
         summary = appendSummaryNotes(usedLlmSummary ? llmSummary : fallback.summary, usedLlmSummary);
 
@@ -2873,7 +3467,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const spotlight = featuredCards[0] ?? null;
-    const isDeepDive = mode !== "classic";
+    const isDeepDive = forceDeepDiveFromWebAlternatives || (autoRoute !== "classic" && mode !== "classic");
 
     const intentObj = {
       raw_query: q,
@@ -2898,6 +3492,26 @@ Deno.serve(async (req: Request) => {
       is_conversational_advice: isPureQA,
     };
 
+    const recommendedFromShown = finalResults.slice(0, 4).map((p) => p.canonical_name).filter(Boolean);
+    const resolvedSubQueriesForState = (() => {
+      if (isProceedMultiModel && proceedModels.selectedModels.length >= 2 && finalResults.length > 0) {
+        const seenModelTerm = new Set<string>();
+        const refreshed: Array<{ label: string; terms: string[]; role: "primary" | "variant" | "complementary" }> = [];
+        for (const p of finalResults) {
+          const baseName = p.canonical_name.replace(/\s*\((?:Uomo|Donna|Unisex|Junior)\)\s*$/i, "").trim();
+          const key = baseName.toLowerCase().split(/\s+/).slice(0, 3).join(" ");
+          if (!key || seenModelTerm.has(key)) continue;
+          seenModelTerm.add(key);
+          refreshed.push({ label: baseName, terms: [key], role: "primary" });
+          if (refreshed.length >= 3) break;
+        }
+        if (refreshed.length > 0) return refreshed;
+      }
+      return plannedSubQueries
+        .filter((sq) => !sq.browseOnly && sq.terms.length > 0)
+        .slice(0, 3)
+        .map((sq) => ({ label: sq.label, terms: sq.terms, role: sq.role }));
+    })();
     const contextStateObj: Record<string, unknown> = {
       subject_query: effectiveSubjectQuery,
       last_query: normalizedQ,
@@ -2906,10 +3520,7 @@ Deno.serve(async (req: Request) => {
       product_type: productType,
       use_case: useCase,
       semantic_query: effectiveSemanticQuery,
-      last_sub_queries: plannedSubQueries
-        .filter((sq) => !sq.browseOnly && sq.terms.length > 0)
-        .slice(0, 3)
-        .map((sq) => ({ label: sq.label, terms: sq.terms, role: sq.role })),
+      last_sub_queries: resolvedSubQueriesForState,
       brand,
       excluded_brands: excludedBrands,
       sub_brand: effectiveSubBrand ? effectiveSubBrand[1] : null,
@@ -2928,6 +3539,8 @@ Deno.serve(async (req: Request) => {
       on_sale: onSale,
       min_discount: minDiscount,
       features: activeFeatures,
+      recommended_models: recommendedFromShown,
+      last_response_kind: isDeepDive ? "agent_shopping" : "classic",
     };
 
     const hasMoreResults = finalResults.length > 0 &&
@@ -2948,6 +3561,9 @@ Deno.serve(async (req: Request) => {
       featured_cards: featuredCards,
       spotlight,
       follow_up_suggestions: followUps,
+      web_sources: webSources,
+      used_web_search: usedWebSearch,
+      recommended_models: recommendedFromShown,
       intent: intentObj,
       chips,
       total_found: finalResults.length,
@@ -2980,6 +3596,8 @@ Deno.serve(async (req: Request) => {
           searched_queries: searchedQueries,
           spotlight,
           follow_up_suggestions: followUps,
+          web_sources: webSources,
+          used_web_search: usedWebSearch,
           is_off_topic: false,
           is_unsafe: false,
         },

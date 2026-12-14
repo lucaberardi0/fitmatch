@@ -130,9 +130,9 @@ struct HomeView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .transition(.opacity)
                     } else {
-                        // MARK: - 2. Editorial Underline Sub-Navigation: Per te | Offerte | Segui già | Salvati
+                        // MARK: - 2. Native Segmented Pill Sub-Navigation: Per te | Offerte | Segui già | Salvati
                         subNavigationPills
-                            .padding(.bottom, 4)
+                            .padding(.bottom, 6)
 
                         // MARK: - 3. Kept-Alive Sub-Tabs for 0ms Switching
                         ZStack {
@@ -328,10 +328,10 @@ struct HomeView: View {
                     TabCoordinator.shared.openVisualSearch(fromSource: "home_camera")
                 }) {
                     Image(systemName: "camera")
-                        .font(.system(size: 15.5, weight: .medium))
-                        .foregroundColor(Color(red: 110/255, green: 110/255, blue: 120/255))
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(.shopPurple)
                         .frame(width: 32, height: 32)
-                        .background(Color.black.opacity(0.045))
+                        .background(Color.shopSurfaceElevated)
                         .clipShape(Circle())
                 }
                 .buttonStyle(ShopCardPressStyle.icon)
@@ -339,13 +339,7 @@ struct HomeView: View {
                 .accessibilityLabel("Ricerca visiva")
             }
             .frame(height: 44)
-            .background(Color.white)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule()
-                    .stroke(Color.black.opacity(0.10), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.06), radius: 8, x: 0, y: 2)
+            .shopGlassPill(interactive: true)
 
             // Bell Notifications Button (isolated leaf observer)
             HomeNotificationBellButton {
@@ -355,59 +349,53 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Sub-Navigation Tabs (Per te | Offerte | Segui già | Salvati)
+    // MARK: - Sub-Navigation Tabs (Native iOS Segmented Pill Bar)
 
     private var subNavigationPills: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ForEach(HomeSubTab.allCases) { tab in
-                    let isSelected = activeSubTab == tab
+        HStack(spacing: 2) {
+            ForEach(HomeSubTab.allCases) { tab in
+                let isSelected = activeSubTab == tab
 
-                    Button(action: {
-                        ShopHaptics.tap()
-                        if tab == .salvati {
-                            TabCoordinator.shared.selectTab(2, focusSearch: false, fromSource: "home_pill", haptic: false)
-                        } else if activeSubTab == tab {
-                            TabCoordinator.shared.triggerScrollToTop(for: 0)
-                        } else {
-                            mountedSubTabs.insert(tab)
-                            withAnimation(ShopMotion.pillSlide) {
-                                activeSubTab = tab
-                            }
+                Button(action: {
+                    ShopHaptics.tap()
+                    if tab == .salvati {
+                        TabCoordinator.shared.selectTab(2, focusSearch: false, fromSource: "home_pill", haptic: false)
+                    } else if activeSubTab == tab {
+                        TabCoordinator.shared.triggerScrollToTop(for: 0)
+                    } else {
+                        mountedSubTabs.insert(tab)
+                        withAnimation(ShopMotion.pillSlide) {
+                            activeSubTab = tab
                         }
-                    }) {
-                        VStack(spacing: 8) {
-                            Text(tab.title)
-                                .font(.system(size: 14.5, weight: isSelected ? .bold : .medium, design: .rounded))
-                                .foregroundColor(isSelected ? .shopDark : .shopTextMuted)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.9)
-                                .padding(.top, 4)
-
-                            ZStack {
-                                Color.clear.frame(height: 2.5)
-                                if isSelected {
-                                    Capsule()
-                                        .fill(Color.shopDark)
-                                        .frame(height: 2.5)
-                                        .padding(.horizontal, 12)
-                                        .matchedGeometryEffect(id: "home_subtab_underline", in: subTabNamespace)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.85))
-                    .id(tab.id)
+                }) {
+                    Text(tab.title)
+                        .font(.system(size: 13.5, weight: isSelected ? .bold : .medium, design: .rounded))
+                        .foregroundColor(isSelected ? .shopPurple : .shopTextMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 7.5)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(Color.white)
+                                    .shadow(color: Color.black.opacity(0.08), radius: 4, x: 0, y: 1.5)
+                                    .matchedGeometryEffect(id: "home_subtab_pill", in: subTabNamespace)
+                            }
+                        }
+                        .contentShape(Capsule())
                 }
+                .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.88))
+                .id(tab.id)
             }
-            .padding(.horizontal, ShopLayout.screenPadding)
-
-            Rectangle()
-                .fill(Color.shopBorder.opacity(0.75))
-                .frame(height: 1)
         }
+        .padding(4)
+        .background(
+            Capsule()
+                .fill(Color.black.opacity(0.055))
+        )
+        .padding(.horizontal, ShopLayout.screenPadding)
     }
 
     // MARK: - "Per te" Feed Content
@@ -1461,15 +1449,7 @@ private struct HomeUserAvatarButton: View {
 
     var body: some View {
         Button(action: onTap) {
-            ZStack {
-                Circle()
-                    .fill(Color(red: 196/255, green: 181/255, blue: 253/255))
-                    .frame(width: 42, height: 42)
-
-                Text(userInitial)
-                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-            }
+            ShopBrandAvatar(initial: userInitial, size: 42)
         }
         .buttonStyle(ShopCardPressStyle.icon)
         .accessibilityLabel("Account")
@@ -1483,18 +1463,11 @@ private struct HomeNotificationBellButton: View {
     var body: some View {
         Button(action: onTap) {
             ZStack(alignment: .topTrailing) {
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 42, height: 42)
-                    .overlay(
-                        Circle()
-                            .stroke(Color.shopBorder, lineWidth: 1)
-                    )
-
                 Image(systemName: "bell.fill")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(Color(red: 25/255, green: 25/255, blue: 30/255))
+                    .foregroundColor(.shopDark)
                     .frame(width: 42, height: 42)
+                    .shopGlassCircle(interactive: true)
 
                 if notifManager.unreadCount > 0 {
                     Text("\(min(notifManager.unreadCount, 99))")

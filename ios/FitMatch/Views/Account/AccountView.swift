@@ -323,12 +323,7 @@ struct AccountView: View {
                 }) {
                     Text("Accedi o registrati")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 52)
-                        .background(Color.shopPurple)
-                        .clipShape(Capsule())
-                        .shadow(color: Color.shopPurple.opacity(0.24), radius: 8, x: 0, y: 4)
+                        .shopPrimaryPill(color: .shopPurple)
                 }
                 .buttonStyle(ShopCardPressStyle(scale: 0.975, pressedOpacity: 0.92))
                 .padding(.top, 2)

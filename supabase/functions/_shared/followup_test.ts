@@ -13,11 +13,17 @@ import {
   sanitizeEntityTokens,
 } from "./catalog.ts";
 import {
+  classifyAutoSearchRoute,
+  emptyReplayedContext,
   guardLlmPlanFilters,
+  isPriceFairnessQuestion,
   isPureAdviceQuestion,
+  isStandaloneConversationalAdviceQuery,
+  needsOnlineWebSearch,
   parseLocalConstraints,
   reconstructPriorContext,
   resolveFollowUpTransition,
+  resolveProceedToCatalogModels,
 } from "./followup.ts";
 
 function assert(cond: unknown, msg: string): void {
@@ -557,4 +563,146 @@ Deno.test("Regression: non-size units (30 litri, 47mm, 250g) and cross-brand run
     altRes.currentEntities.length === 0,
     `Cross-brand alternative drops 'forerunner 265' lock, got: ${JSON.stringify(altRes.currentEntities)}`,
   );
+});
+
+Deno.test("3-way auto router: classic vs agent_chat vs agent_shopping and recommended_models handoff", () => {
+  const emptyPrior = emptyReplayedContext();
+  const routeFirst = (q: string, mode: string | null = null) => {
+    const local = parseLocalConstraints(q);
+    const transition = resolveFollowUpTransition({ local, isFollowUp: false, prior: emptyPrior });
+    return classifyAutoSearchRoute({
+      normalizedQ: transition.normalizedQ,
+      mode,
+      isFollowUp: false,
+      hasUserImage: false,
+      local,
+      transition,
+      prior: emptyPrior,
+    });
+  };
+
+  assertEq(routeFirst("Nike Zoom Fly 6"), "classic", "Direct model routes to classic grid");
+  assertEq(routeFirst("Garmin Forerunner 265"), "classic", "Direct smartwatch routes to classic grid");
+  assertEq(routeFirst("scarpe trail Salomon 43"), "classic", "Filtered brand+category routes to classic grid");
+  assertEq(routeFirst("calzini running"), "classic", "Simple category routes to classic grid");
+
+  assertEq(
+    routeFirst("Come calzano le Nike Zoom Fly 6 rispetto alle Pegasus 41?"),
+    "agent_chat",
+    "Sizing comparison question routes to agent_chat",
+  );
+  assertEq(
+    routeFirst("Peso 82 kg e preparo la prima mezza maratona, che scarpe mi consigli?"),
+    "agent_chat",
+    "Open consultation advice routes to agent_chat",
+  );
+  assertEq(
+    routeFirst("135€ è un buon prezzo per le Zoom Fly 6?"),
+    "agent_chat",
+    "Price fairness question routes to agent_chat",
+  );
+
+  assertEq(
+    routeFirst("Trovami le migliori scarpe da gara sotto 180 euro"),
+    "agent_shopping",
+    "Explicit shopping recommendation + price routes to agent_shopping",
+  );
+  assertEq(
+    routeFirst("Confronta Zoom Fly 6 vs Boston 13"),
+    "agent_shopping",
+    "Explicit comparison command routes to agent_shopping",
+  );
+
+  assertEq(isPriceFairnessQuestion("135€ è un buon prezzo per le Zoom Fly 6?"), true, "Price fairness detected");
+  assertEq(isPriceFairnessQuestion("Scarpe running prezzo più basso"), false, "Sort query is NOT price fairness");
+  assertEq(isStandaloneConversationalAdviceQuery("Nike Zoom Fly 6", parseLocalConstraints("Nike Zoom Fly 6")), false, "Model query not standalone advice");
+  assertEq(needsOnlineWebSearch("Come calzano le Nike Zoom Fly 6?", false, false), true, "Fit question needs web search");
+  assertEq(needsOnlineWebSearch("Che scarpe mi consigli?", false, true), false, "Clarification-only skips web search");
+
+  const recs = ["Asics Superblast 2", "Saucony Triumph 22", "Brooks Glycerin 21"];
+  assertEq(
+    resolveProceedToCatalogModels("Sì, cerca questi modelli su FitMatch", recs),
+    { shouldSearchRecommended: true, selectedModels: recs },
+    "Proceed confirmation selects all recommended models",
+  );
+  assertEq(
+    resolveProceedToCatalogModels("Mostrami il secondo", recs),
+    { shouldSearchRecommended: true, selectedModels: ["Saucony Triumph 22"] },
+    "Ordinal selection picks only the second recommended model",
+  );
+  assertEq(
+    resolveProceedToCatalogModels("Cerca invece Nike", recs),
+    { shouldSearchRecommended: false, selectedModels: [] },
+    "Explicit unrelated brand pivot cancels recommended_models reuse",
+  );
+
+  const advicePrior = reconstructPriorContext({
+    prevContext: {
+      subject_query: "scarpe prima mezza maratona 82 kg",
+      product_type: "shoes",
+      recommended_models: recs,
+      last_response_kind: "agent_chat",
+    },
+    contextQuery: "Peso 82 kg e preparo la prima mezza maratona, che scarpe mi consigli?",
+    recentTurns: [],
+    preferredSize: null,
+  });
+  assertEq(advicePrior.recommendedModels, recs, "Hydrates recommended_models from prevContext even when client-side only");
+  const followLocal = parseLocalConstraints("Sì, cerca questi modelli su FitMatch");
+  const followTrans = resolveFollowUpTransition({ local: followLocal, isFollowUp: true, prior: advicePrior });
+  assertEq(
+    classifyAutoSearchRoute({
+      normalizedQ: followTrans.normalizedQ,
+      mode: null,
+      isFollowUp: true,
+      hasUserImage: false,
+      local: followLocal,
+      transition: followTrans,
+      prior: advicePrior,
+    }),
+    "agent_shopping",
+    "Proceeding from agent_chat switches route cleanly to agent_shopping",
+  );
+
+  // Eval Round-1 Regressions:
+  // A. "Meglio X o Y per triathlon?" and rotation builder route to agent_chat
+  assertEq(
+    routeFirst("Meglio Garmin Forerunner 265 o Coros Pace 3 per triathlon?"),
+    "agent_chat",
+    "'Meglio X o Y per triathlon?' routes to agent_chat (not agent_shopping)",
+  );
+  assertEq(
+    routeFirst("Costruiscimi una rotazione a 2 scarpe: una per i lenti e una per le gare sui 10 km"),
+    "agent_chat",
+    "2-shoe rotation planner routes to agent_chat",
+  );
+
+  // B. "scarpe trail Salomon 43" parses bare size 43 & routes to classic
+  const salomon43 = parseLocalConstraints("scarpe trail Salomon 43");
+  assertEq(salomon43.size, "43", "'scarpe trail Salomon 43' parses bare shoe size 43");
+  assertEq(routeFirst("scarpe trail Salomon 43"), "classic", "'scarpe trail Salomon 43' routes to classic");
+  assertEq(parseLocalConstraints("Nike Pegasus 41").size, null, "'Nike Pegasus 41' keeps model number 41");
+
+  // C. "Alternative simili di altri brand" excludes prior brand Nike
+  const nikePrior = reconstructPriorContext({
+    prevContext: {
+      subject_query: "Nike Pegasus 41",
+      product_type: "shoes",
+      brand: "Nike",
+      gender: "Donna",
+      entity_tokens: ["pegasus", "41"],
+    },
+    contextQuery: "Nike Pegasus 41 >> Solo da donna sotto 110 euro >> Rimuovi limite di prezzo",
+    recentTurns: [
+      { query: "Nike Pegasus 41" },
+      { query: "Solo da donna sotto 110 euro" },
+      { query: "Rimuovi limite di prezzo" },
+    ],
+    preferredSize: null,
+  });
+  const otherBrandLocal = parseLocalConstraints("Alternative simili di altri brand");
+  const otherBrandTrans = resolveFollowUpTransition({ local: otherBrandLocal, isFollowUp: true, prior: nikePrior });
+  assertEq(otherBrandTrans.prevBrand, null, "Explicit other-brand alternative drops Nike brand lock");
+  assertEq(otherBrandTrans.implicitExcludedBrands, ["Nike"], "Explicit other-brand alternative excludes Nike");
+  assertEq(otherBrandTrans.detProductType, "shoes", "Maintains shoes productType");
 });

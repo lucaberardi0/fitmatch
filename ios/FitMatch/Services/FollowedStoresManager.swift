@@ -23,6 +23,10 @@ class FollowedStoresManager: ObservableObject {
     @Published var isLoading: Bool = false
 
     private var followedIdSet: Set<String> = []
+    private var pendingFollows: [String: FollowedStoreItem] = [:]
+    private var pendingUnfollows: Set<String> = []
+    private var inFlightMutationTasks: [String: Task<Void, Never>] = [:]
+    private var mutationVersions: [String: Int] = [:]
     private let ioQueue = DispatchQueue(label: "com.fitmatch.followed.io", qos: .utility)
     private static let isoFormatter = ISO8601DateFormatter()
 
@@ -127,6 +131,13 @@ class FollowedStoresManager: ObservableObject {
     }
 
     func resetLocalOnly() {
+        for task in inFlightMutationTasks.values {
+            task.cancel()
+        }
+        inFlightMutationTasks.removeAll()
+        pendingFollows.removeAll()
+        pendingUnfollows.removeAll()
+        mutationVersions.removeAll()
         followedStores.removeAll()
         hiddenStoreIds.removeAll()
         UserDefaults.standard.removeObject(forKey: storageKey)
@@ -202,34 +213,91 @@ class FollowedStoresManager: ObservableObject {
             created_at: Self.isoFormatter.string(from: Date())
         )
 
+        pendingUnfollows.remove(cleanId)
+        pendingFollows[cleanId] = item
+        let version = (mutationVersions[cleanId] ?? 0) + 1
+        mutationVersions[cleanId] = version
+        inFlightMutationTasks[cleanId]?.cancel()
+
         withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
             followedStores.insert(item, at: 0)
         }
         saveToCache()
 
-        // Background Sync directly to Supabase
-        Task {
-            _ = try? await SupabaseManager.shared.followStore(storeId: cleanId, storeName: storeName, storeLogo: resolvedLogo)
+        // Background Sync directly to Supabase with single retry on transient error
+        inFlightMutationTasks[cleanId] = Task { [weak self] in
+            var succeeded = false
+            for attempt in 0..<2 {
+                if Task.isCancelled { break }
+                if (try? await SupabaseManager.shared.followStore(storeId: cleanId, storeName: storeName, storeLogo: resolvedLogo)) == true {
+                    succeeded = true
+                    break
+                }
+                if attempt == 0 && !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                }
+            }
+            guard let self else { return }
+            if self.mutationVersions[cleanId] == version {
+                self.inFlightMutationTasks[cleanId] = nil
+                if succeeded {
+                    self.pendingFollows.removeValue(forKey: cleanId)
+                }
+            }
         }
     }
 
     @discardableResult
     func unfollowStore(storeId: String) -> FollowedStoreItem? {
         let cleanId = storeId.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanId.isEmpty else { return nil }
         let removed = followedStores.first { $0.store_id.lowercased() == cleanId }
+
+        pendingFollows.removeValue(forKey: cleanId)
+        pendingUnfollows.insert(cleanId)
+        let version = (mutationVersions[cleanId] ?? 0) + 1
+        mutationVersions[cleanId] = version
+        inFlightMutationTasks[cleanId]?.cancel()
+
         withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
             followedStores.removeAll { $0.store_id.lowercased() == cleanId }
         }
         saveToCache()
 
-        // Background Sync directly to Supabase
-        Task {
-            _ = try? await SupabaseManager.shared.unfollowStore(storeId: cleanId)
+        // Background Sync directly to Supabase with single retry on transient error
+        inFlightMutationTasks[cleanId] = Task { [weak self] in
+            var succeeded = false
+            for attempt in 0..<2 {
+                if Task.isCancelled { break }
+                if (try? await SupabaseManager.shared.unfollowStore(storeId: cleanId)) == true {
+                    succeeded = true
+                    break
+                }
+                if attempt == 0 && !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                }
+            }
+            guard let self else { return }
+            if self.mutationVersions[cleanId] == version {
+                self.inFlightMutationTasks[cleanId] = nil
+                if succeeded {
+                    self.pendingUnfollows.remove(cleanId)
+                }
+            }
         }
         return removed
     }
 
     // MARK: - Database Sync
+
+    private func mergeRemoteWithPending(_ remote: [FollowedStoreItem]) -> [FollowedStoreItem] {
+        let filteredRemote = remote.filter { !pendingUnfollows.contains($0.store_id.lowercased()) }
+        let remoteIds = Set(filteredRemote.map { $0.store_id.lowercased() })
+        let missingPending = pendingFollows.values
+            .filter { !remoteIds.contains($0.store_id.lowercased()) }
+            .sorted { ($0.created_at ?? "") > ($1.created_at ?? "") }
+        return deduplicated(missingPending + filteredRemote)
+    }
 
     func fetchFollowedStores() async {
         #if DEBUG
@@ -240,11 +308,16 @@ class FollowedStoresManager: ObservableObject {
         isLoading = true
         defer { isLoading = false }
 
+        let pendingTasks = Array(inFlightMutationTasks.values)
+        for task in pendingTasks {
+            await task.value
+        }
+
         // 1. Primary path: Supabase direct PostgREST (scoped to user_id or device_id)
         do {
             let supaList = try await SupabaseManager.shared.fetchFollowedStores()
             let cleanList = deduplicated(supaList)
-            self.followedStores = cleanList
+            self.followedStores = mergeRemoteWithPending(cleanList)
             saveToCache()
             return
         } catch {
@@ -255,7 +328,7 @@ class FollowedStoresManager: ObservableObject {
         do {
             let apiList = try await APIService.shared.getFollowedStores()
             let cleanList = deduplicated(apiList)
-            self.followedStores = cleanList
+            self.followedStores = mergeRemoteWithPending(cleanList)
             saveToCache()
         } catch {
             print("APIService fetchFollowedStores: \(error)")

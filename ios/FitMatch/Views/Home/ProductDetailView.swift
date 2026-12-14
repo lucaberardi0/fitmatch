@@ -130,6 +130,12 @@ private struct ProductDetailVariantOption: Identifiable {
     let offerIndices: [Int]
 }
 
+private struct ProductDetailCheaperOffer: Equatable {
+    let index: Int
+    let offer: Offer
+    let savings: Double
+}
+
 private struct ProductDetailDerivedState {
     let cleanTitle: String
     let displayedImages: [String]
@@ -138,8 +144,14 @@ private struct ProductDetailDerivedState {
     let allSizes: [String]
     let availableVariantOptions: [ProductDetailVariantOption]
     let hasMultipleDistinctOfferImages: Bool
+    let activeVariantOption: ProductDetailVariantOption?
+    let sameVariantOfferIndices: Set<Int>
     let sortedOffers: [(index: Int, offer: Offer, hasSize: Bool)]
     let bestMarketOffer: Offer?
+    let isCurrentOfferBestOverall: Bool
+    let cheaperSameVariantOffer: ProductDetailCheaperOffer?
+    let cheaperOtherVariantOffer: ProductDetailCheaperOffer?
+    let isCurrentOfferBestForVariant: Bool
     let hasVerifiedPriceHistoryChart: Bool
     let wishlistProductSnapshot: MatchedProduct
 
@@ -319,6 +331,93 @@ private struct ProductDetailDerivedState {
             return sortedOffers.first?.offer
         }()
 
+        let resolvedSelectedIndex: Int = {
+            if product.offers.indices.contains(selectedOfferIndex) {
+                return selectedOfferIndex
+            }
+            if let cur = currentOffer, let idx = product.offers.firstIndex(where: { $0.id == cur.id }) {
+                return idx
+            }
+            return 0
+        }()
+
+        let activeVariantOption: ProductDetailVariantOption? = {
+            if let exact = availableVariantOptions.first(where: { $0.offerIndices.contains(resolvedSelectedIndex) }) {
+                return exact
+            }
+            if let curVar = currentOffer?.displayVariant?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !curVar.isEmpty {
+                return availableVariantOptions.first(where: { $0.label?.lowercased() == curVar })
+            }
+            return nil
+        }()
+
+        let sameVariantOfferIndices: Set<Int> = {
+            if let opt = activeVariantOption {
+                return Set(opt.offerIndices)
+            }
+            if hasMultipleDistinctOfferImages,
+               let curImg = currentOffer?.image_url?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !curImg.isEmpty {
+                var matched = Set<Int>()
+                for (idx, off) in product.offers.enumerated() {
+                    if off.image_url?.trimmingCharacters(in: .whitespacesAndNewlines) == curImg {
+                        matched.insert(idx)
+                    }
+                }
+                if !matched.isEmpty { return matched }
+            }
+            return Set(product.offers.indices)
+        }()
+
+        let isCurrentOfferBestOverall: Bool = {
+            guard let cur = currentOffer, let best = bestMarketOffer else { return true }
+            return cur.id == best.id || (cur.calculatedTotalPrice - best.calculatedTotalPrice) <= 0.50
+        }()
+
+        let cheaperSameVariantOffer: ProductDetailCheaperOffer? = {
+            guard let cur = currentOffer else { return nil }
+            let sameCandidates = sortedOffers.filter {
+                sameVariantOfferIndices.contains($0.index) && $0.offer.id != cur.id
+            }
+            let sizeFiltered: [(index: Int, offer: Offer, hasSize: Bool)]
+            if selectedSize != nil {
+                let matching = sameCandidates.filter { $0.hasSize }
+                sizeFiltered = matching.isEmpty ? sameCandidates : matching
+            } else {
+                sizeFiltered = sameCandidates
+            }
+            guard let bestSame = sizeFiltered.first else { return nil }
+            let diff = cur.calculatedTotalPrice - bestSame.offer.calculatedTotalPrice
+            guard diff > 0.50 else { return nil }
+            return ProductDetailCheaperOffer(index: bestSame.index, offer: bestSame.offer, savings: diff)
+        }()
+
+        let cheaperOtherVariantOffer: ProductDetailCheaperOffer? = {
+            guard let cur = currentOffer, sameVariantOfferIndices.count < product.offers.count else { return nil }
+            let otherCandidates = sortedOffers.filter {
+                !sameVariantOfferIndices.contains($0.index) && $0.offer.id != cur.id
+            }
+            let sizeFiltered: [(index: Int, offer: Offer, hasSize: Bool)]
+            if selectedSize != nil {
+                let matching = otherCandidates.filter { $0.hasSize }
+                sizeFiltered = matching.isEmpty ? otherCandidates : matching
+            } else {
+                sizeFiltered = otherCandidates
+            }
+            guard let bestOther = sizeFiltered.first else { return nil }
+            let referenceTotal = cheaperSameVariantOffer?.offer.calculatedTotalPrice ?? cur.calculatedTotalPrice
+            guard referenceTotal - bestOther.offer.calculatedTotalPrice > 0.50 else { return nil }
+            let savingsFromCurrent = cur.calculatedTotalPrice - bestOther.offer.calculatedTotalPrice
+            guard savingsFromCurrent > 0.50 else { return nil }
+            return ProductDetailCheaperOffer(index: bestOther.index, offer: bestOther.offer, savings: savingsFromCurrent)
+        }()
+
+        let isCurrentOfferBestForVariant: Bool = {
+            cheaperSameVariantOffer == nil
+                && (availableVariantOptions.count > 1 || hasMultipleDistinctOfferImages)
+                && cheaperOtherVariantOffer != nil
+        }()
+
         let hasVerifiedPriceHistoryChart: Bool = {
             guard let h = priceHistory else { return false }
             var days = Set<String>()
@@ -337,8 +436,14 @@ private struct ProductDetailDerivedState {
             allSizes: allSizes,
             availableVariantOptions: availableVariantOptions,
             hasMultipleDistinctOfferImages: hasMultipleDistinctOfferImages,
+            activeVariantOption: activeVariantOption,
+            sameVariantOfferIndices: sameVariantOfferIndices,
             sortedOffers: sortedOffers,
             bestMarketOffer: bestMarketOffer,
+            isCurrentOfferBestOverall: isCurrentOfferBestOverall,
+            cheaperSameVariantOffer: cheaperSameVariantOffer,
+            cheaperOtherVariantOffer: cheaperOtherVariantOffer,
+            isCurrentOfferBestForVariant: isCurrentOfferBestForVariant,
             hasVerifiedPriceHistoryChart: hasVerifiedPriceHistoryChart,
             wishlistProductSnapshot: wishlistProductSnapshot
         )
@@ -421,6 +526,7 @@ struct ProductDetailView: View {
     // Collapsible Accordion & Offer List States (Comparator-First Layout)
     @State private var isExpandedSizes: Bool = false
     @State private var isExpandedOffers: Bool = false
+    @State private var filterOffersToCurrentColor: Bool = false
     @State private var isDescriptionExpanded: Bool = false
     @State private var isDeliveryExpanded: Bool = false
     @State private var showStickyCTA: Bool = false
@@ -444,37 +550,69 @@ struct ProductDetailView: View {
     @State private var derived: ProductDetailDerivedState
     @State private var tabBarVisibilityToken: String = "product_detail_\(UUID().uuidString)"
 
-    // In-App Toast
+    // In-App Toast & Offer-Switch Undo Banner
     @State private var showCartToast: Bool = false
     @State private var cartToastMessage: String = ""
+    @State private var switchBannerMessage: String? = nil
+    @State private var switchBannerUndoIndex: Int? = nil
+    @State private var switchBannerUndoSize: String? = nil
+    @State private var switchBannerTask: Task<Void, Never>? = nil
 
     @Environment(\.dismiss) private var dismiss
 
-    init(product: MatchedProduct, initialSize: String? = nil, openedFromSearch: Bool = false) {
+    init(
+        product: MatchedProduct,
+        initialSize: String? = nil,
+        openedFromSearch: Bool = false,
+        initialOfferUrl: String? = nil
+    ) {
         self._product = State(initialValue: product)
         self.openedFromSearch = openedFromSearch
-        let firstOffer = product.offers.first
-        self.initialTappedOffer = firstOffer
-        self.initialTappedOfferURL = firstOffer?.url
-        self.initialTappedStoreId = firstOffer?.store_id
-        self._selectedVariant = State(initialValue: firstOffer?.displayVariant)
+
+        let normTargetUrl = Offer.normalizedURL(initialOfferUrl)
+        let tappedIdx: Int = {
+            if let normTargetUrl,
+               let match = product.offers.firstIndex(where: { Offer.normalizedURL($0.url) == normTargetUrl }) {
+                return match
+            }
+            return 0
+        }()
+        let tappedOffer = product.offers.indices.contains(tappedIdx) ? product.offers[tappedIdx] : product.offers.first
+        self.initialTappedOffer = tappedOffer
+        self.initialTappedOfferURL = tappedOffer?.url ?? initialOfferUrl
+        self.initialTappedStoreId = tappedOffer?.store_id
+        self._selectedVariant = State(initialValue: tappedOffer?.displayVariant)
 
         let prefs = UserPreferencesManager.shared.preferences
         let prefSize = product.isComparable ? prefs.preferredShoeSize : prefs.preferredApparelSize
         let normPref = prefSize.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
         self.userPreferredSize = normPref.isEmpty ? nil : normPref
 
-        var initialIdx = 0
+        var initialIdx = tappedIdx
         let resolvedInitialSize: String?
         if let explicit = initialSize, !explicit.isEmpty {
             resolvedInitialSize = explicit
-            if firstOffer?.hasSize(explicit) != true,
-               let bestForExplicit = product.bestOffer(for: explicit),
-               bestForExplicit.hasSize(explicit),
-               let idx = product.offers.firstIndex(where: { $0.id == bestForExplicit.id }) {
-                initialIdx = idx
+            if tappedOffer?.hasSize(explicit) != true {
+                let tappedImg = tappedOffer?.image_url?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let sameColorBest = product.offers.indices.compactMap { idx -> Int? in
+                    let off = product.offers[idx]
+                    guard off.hasSize(explicit) else { return nil }
+                    if let tImg = tappedImg, !tImg.isEmpty,
+                       off.image_url?.trimmingCharacters(in: .whitespacesAndNewlines) == tImg {
+                        return idx
+                    }
+                    return nil
+                }.min(by: { product.offers[$0].calculatedTotalPrice < product.offers[$1].calculatedTotalPrice })
+
+                if let sameColorBest {
+                    initialIdx = sameColorBest
+                } else if let bestForExplicit = product.bestOffer(for: explicit),
+                          bestForExplicit.hasSize(explicit),
+                          let idx = product.offers.firstIndex(where: { $0.id == bestForExplicit.id }) {
+                    initialIdx = idx
+                }
             }
-        } else if !normPref.isEmpty, firstOffer?.hasSize(normPref) == true {
+        } else if !normPref.isEmpty, tappedOffer?.hasSize(normPref) == true {
             // Only auto-select preferred size if the tapped/initial offer itself has it,
             // so opening a card never hijacks the user to a different store or colorway.
             resolvedInitialSize = normPref
@@ -528,8 +666,18 @@ struct ProductDetailView: View {
     private var sortedOffers: [(index: Int, offer: Offer, hasSize: Bool)] { derived.sortedOffers }
     private var bestMarketOffer: Offer? { derived.bestMarketOffer }
 
+    private var filteredSortedOffers: [(index: Int, offer: Offer, hasSize: Bool)] {
+        let canFilterByColor = (availableVariantOptions.count > 1 || hasMultipleDistinctOfferImages)
+            && !derived.sameVariantOfferIndices.isEmpty
+            && derived.sameVariantOfferIndices.count < sortedOffers.count
+        if filterOffersToCurrentColor && canFilterByColor {
+            return sortedOffers.filter { derived.sameVariantOfferIndices.contains($0.index) }
+        }
+        return sortedOffers
+    }
+
     private var visibleSortedOffers: [(index: Int, offer: Offer, hasSize: Bool)] {
-        let all = sortedOffers
+        let all = filteredSortedOffers
         let collapseLimit = 5
         if isExpandedOffers || all.count <= collapseLimit {
             return all
@@ -727,6 +875,43 @@ struct ProductDetailView: View {
                     .padding(.bottom, showStickyCTA ? 92 : 34)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+            } else if let bannerMsg = switchBannerMessage {
+                VStack {
+                    Spacer()
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundColor(.white.opacity(0.9))
+
+                        Text(bannerMsg)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white)
+                            .lineLimit(2)
+
+                        Spacer(minLength: 6)
+
+                        if switchBannerUndoIndex != nil || switchBannerUndoSize != nil {
+                            Button("Annulla") {
+                                undoOfferSwitch()
+                            }
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                            .foregroundColor(.shopDark)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.white)
+                            .clipShape(Capsule())
+                        }
+                    }
+                    .padding(.leading, 15)
+                    .padding(.trailing, 10)
+                    .padding(.vertical, 10)
+                    .background(Color.shopDark)
+                    .clipShape(Capsule())
+                    .shadow(color: Color.black.opacity(0.20), radius: 10, x: 0, y: 4)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, showStickyCTA ? 92 : 34)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
         }
         .background(Color.white.ignoresSafeArea())
@@ -784,6 +969,7 @@ struct ProductDetailView: View {
             TabBarVisibilityManager.shared.hide(for: tabBarVisibilityToken)
         }
         .onDisappear {
+            switchBannerTask?.cancel()
             TabBarVisibilityManager.shared.show(for: tabBarVisibilityToken)
         }
         .onChange(of: currentOffer?.id) { _, _ in
@@ -866,17 +1052,11 @@ struct ProductDetailView: View {
                 ShopHaptics.tap()
                 dismiss()
             }) {
-                Circle()
-                    .fill(Color.shopSurface)
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.shopDark)
                     .frame(width: ShopLayout.navButtonSize, height: ShopLayout.navButtonSize)
-                    .overlay(
-                        Circle().stroke(Color.shopBorder, lineWidth: 1)
-                    )
-                    .overlay(
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.shopDark)
-                    )
+                    .shopGlassCircle(interactive: true)
             }
             .buttonStyle(ShopCardPressStyle.icon)
 
@@ -926,11 +1106,7 @@ struct ProductDetailView: View {
                     }
                     .padding(.horizontal, 14)
                     .frame(height: ShopLayout.navButtonSize)
-                    .background(Color.shopSurface)
-                    .clipShape(Capsule())
-                    .overlay(
-                        Capsule().stroke(Color.shopBorder, lineWidth: 1)
-                    )
+                    .shopGlassPill(interactive: true)
                 }
                 .buttonStyle(ShopCardPressStyle.pill)
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
@@ -941,17 +1117,11 @@ struct ProductDetailView: View {
                 ShopHaptics.tap()
                 showingShareSheet = true
             }) {
-                Circle()
-                    .fill(Color.shopSurface)
+                Image(systemName: "square.and.arrow.up")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.shopDark)
                     .frame(width: ShopLayout.navButtonSize, height: ShopLayout.navButtonSize)
-                    .overlay(
-                        Circle().stroke(Color.shopBorder, lineWidth: 1)
-                    )
-                    .overlay(
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundColor(.shopDark)
-                    )
+                    .shopGlassCircle(interactive: true)
             }
             .buttonStyle(ShopCardPressStyle.icon)
         }
@@ -1327,6 +1497,10 @@ struct ProductDetailView: View {
 
     private func priceAndShippingSection(onJumpToOffers: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            if product.offers.count > 1 || distinctStoreCount > 1 {
+                priceContextPill
+            }
+
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(currentOffer?.formattedPrice ?? product.formattedBestPrice)
                     .font(.system(size: 26, weight: .bold, design: .rounded))
@@ -1362,49 +1536,262 @@ struct ProductDetailView: View {
                 }
             }
 
-            // Quick Multi-Store Comparison Jump Pill
-            if distinctStoreCount > 1, let best = bestMarketOffer {
+            if let cheaperSame = derived.cheaperSameVariantOffer {
+                cheaperSameVariantBanner(cheaperSame)
+            }
+
+            if let cheaperOther = derived.cheaperOtherVariantOffer {
+                cheaperOtherVariantBanner(cheaperOther)
+            }
+
+            // Quick Multi-Store Comparison Jump Pill / Secondary Link
+            if (distinctStoreCount > 1 || product.offers.count > 1), let best = bestMarketOffer {
+                let hasCheaperBanner = derived.cheaperSameVariantOffer != nil || derived.cheaperOtherVariantOffer != nil
                 let savings = product.cross_store_savings ?? 0
+
                 Button(action: {
                     ShopHaptics.tap()
                     onJumpToOffers()
                 }) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "arrow.left.arrow.right.circle.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(.shopPurple)
-
-                        if savings > 1.0 {
-                            Text("Confronta \(distinctStoreCount) negozi · da \(best.formattedPrice) (risparmi €\(String(format: "%.0f", savings)))")
+                    if hasCheaperBanner {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.left.arrow.right")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(.shopPurple)
+                            Text("Vedi tutte le \(product.offers.count) offerte (\(distinctStoreCount) \(distinctStoreCount == 1 ? "negozio" : "negozi"))")
                                 .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(.shopDark)
-                                .lineLimit(1)
-                        } else {
-                            Text("Confronta \(distinctStoreCount) negozi · da \(best.formattedPrice)")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(.shopDark)
-                                .lineLimit(1)
+                                .foregroundColor(.shopPurple)
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(.shopPurple)
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.shopPurpleLight.opacity(0.35))
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    } else {
+                        HStack(spacing: 6) {
+                            Image(systemName: "arrow.left.arrow.right.circle.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(.shopPurple)
 
-                        Spacer(minLength: 4)
+                            if savings > 1.0 && distinctStoreCount > 1 {
+                                Text("Confronta \(distinctStoreCount) negozi · Miglior prezzo attivo (-\(Int(savings.rounded())) €)")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(.shopDark)
+                                    .lineLimit(1)
+                            } else if distinctStoreCount > 1 {
+                                Text("Confronta \(distinctStoreCount) negozi · da \(best.formattedPrice)")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(.shopDark)
+                                    .lineLimit(1)
+                            } else {
+                                Text("Confronta \(product.offers.count) offerte · da \(best.formattedPrice)")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(.shopDark)
+                                    .lineLimit(1)
+                            }
 
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundColor(.shopPurple)
+                            Spacer(minLength: 4)
+
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundColor(.shopPurple)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(Color.shopPurpleLight.opacity(0.55))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(Color.shopPurple.opacity(0.18), lineWidth: 1)
+                        )
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(Color.shopPurpleLight.opacity(0.55))
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(Color.shopPurple.opacity(0.18), lineWidth: 1)
-                    )
                 }
                 .buttonStyle(ShopCardPressStyle.pill)
                 .padding(.top, 2)
             }
         }
+    }
+
+    @ViewBuilder
+    private var priceContextPill: some View {
+        if derived.isCurrentOfferBestOverall {
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 10.5, weight: .bold))
+                Text("Miglior prezzo")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+            }
+            .foregroundColor(.shopGreen)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(Color.shopGreenLight)
+            .clipShape(Capsule())
+        } else if derived.isCurrentOfferBestForVariant {
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 10.5, weight: .bold))
+                Text("Miglior prezzo per questo colore")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+            }
+            .foregroundColor(.shopPurple)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(Color.shopPurpleLight)
+            .clipShape(Capsule())
+        } else if let offer = currentOffer {
+            HStack(spacing: 4) {
+                Image(systemName: "tag.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text("Offerta \(offer.store_name)")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+            }
+            .foregroundColor(.shopTextMuted)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(Color.shopSurface)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(Color.shopBorder, lineWidth: 0.8))
+        }
+    }
+
+    private func cheaperSameVariantBanner(_ cheaper: ProductDetailCheaperOffer) -> some View {
+        let priceDiff = (currentOffer?.price ?? cheaper.offer.price) - cheaper.offer.price
+        let titleText: String = {
+            if priceDiff >= 1.0 {
+                return "Stesso colore a \(cheaper.offer.formattedPrice) su \(cheaper.offer.store_name)"
+            }
+            return "Stesso colore con sped. gratis su \(cheaper.offer.store_name)"
+        }()
+        let subtitleText: String = {
+            if priceDiff >= 1.0 {
+                return "Risparmi \(ShopPriceFormat.formatCompact(cheaper.savings)) sul totale"
+            }
+            return "Risparmi \(ShopPriceFormat.formatCompact(cheaper.savings)) con spedizione inclusa"
+        }()
+
+        return HStack(spacing: 10) {
+            Image(systemName: "arrow.down.circle.fill")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundColor(.shopGreen)
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text(titleText)
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(.shopDark)
+                    .lineLimit(2)
+
+                Text(subtitleText)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(.shopGreen)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            Button(action: {
+                ShopHaptics.tap()
+                switchToOffer(
+                    index: cheaper.index,
+                    reason: "Passato a \(cheaper.offer.store_name) (\(cheaper.offer.formattedPrice))"
+                )
+            }) {
+                Text("Passa")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.shopGreen)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(ShopCardPressStyle.pill)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(Color.shopGreenLight.opacity(0.72))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.shopGreen.opacity(0.24), lineWidth: 1)
+        )
+        .padding(.top, 2)
+    }
+
+    private func cheaperOtherVariantBanner(_ cheaper: ProductDetailCheaperOffer) -> some View {
+        let variantDesc = cheaper.offer.displayVariant ?? cheaper.offer.store_name
+
+        return HStack(spacing: 10) {
+            if let imgStr = cheaper.offer.image_url?.trimmingCharacters(in: .whitespacesAndNewlines),
+               let url = URL(string: imgStr) {
+                ShopCachedAsyncImage(url: url, maxPixelSize: 120) { phase in
+                    if let img = phase.image {
+                        img
+                            .resizable()
+                            .scaledToFit()
+                            .padding(3)
+                    } else {
+                        Color.shopSurface
+                    }
+                }
+                .frame(width: 38, height: 38)
+                .background(Color.white)
+                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(Color.shopBorder, lineWidth: 0.8)
+                )
+            } else {
+                Image(systemName: "paintpalette.fill")
+                    .font(.system(size: 16))
+                    .foregroundColor(.shopPurple)
+                    .frame(width: 38, height: 38)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            }
+
+            VStack(alignment: .leading, spacing: 1.5) {
+                Text("Altra colorazione da \(cheaper.offer.formattedPrice)")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(.shopDark)
+                    .lineLimit(1)
+
+                Text("\(variantDesc) · -\(ShopPriceFormat.formatCompact(cheaper.savings))")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(.shopTextMuted)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            Button(action: {
+                ShopHaptics.tap()
+                switchToOffer(
+                    index: cheaper.index,
+                    reason: "Colorazione alternativa su \(cheaper.offer.store_name) (\(cheaper.offer.formattedPrice))"
+                )
+            }) {
+                Text("Vedi")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundColor(.shopPurple)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.white)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(Color.shopPurple.opacity(0.32), lineWidth: 1))
+            }
+            .buttonStyle(ShopCardPressStyle.pill)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(Color.shopSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.shopBorder, lineWidth: 1)
+        )
+        .padding(.top, 2)
     }
 
     // MARK: - 7. Smart Size Selection Pills
@@ -1469,11 +1856,11 @@ struct ProductDetailView: View {
                         .foregroundColor(isSel ? .white : (isOtherStoreOnly ? .shopTextMuted : .shopDark))
                         .frame(maxWidth: .infinity)
                         .frame(height: 38)
-                        .background(isSel ? Color.shopDark : (isOtherStoreOnly ? Color.shopSurface.opacity(0.65) : Color.white))
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(isSel ? Color.shopPurple : (isOtherStoreOnly ? Color.shopSurface.opacity(0.65) : Color.white))
+                        .clipShape(Capsule())
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(
-                                isSel ? Color.shopDark : (isPref ? Color.shopPurple.opacity(0.55) : Color(red: 226/255, green: 227/255, blue: 231/255)),
+                            Capsule().stroke(
+                                isSel ? Color.shopPurple : (isPref ? Color.shopPurple.opacity(0.55) : Color(red: 226/255, green: 227/255, blue: 231/255)),
                                 style: isOtherStoreOnly && !isSel ? StrokeStyle(lineWidth: 1, dash: [4, 3]) : StrokeStyle(lineWidth: 1)
                             )
                         )
@@ -1494,12 +1881,12 @@ struct ProductDetailView: View {
                             .frame(maxWidth: .infinity)
                             .frame(height: 38)
                             .background(Color.shopSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .clipShape(Capsule())
                             .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color(red: 226/255, green: 227/255, blue: 231/255), lineWidth: 1)
+                                Capsule().stroke(Color(red: 226/255, green: 227/255, blue: 231/255), lineWidth: 1)
                             )
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ShopCardPressStyle.pill)
                 }
             }
 
@@ -1512,23 +1899,101 @@ struct ProductDetailView: View {
         }
     }
 
-    private func selectSize(_ sz: String) {
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
-            if selectedSize == sz {
-                selectedSize = nil
-            } else {
-                selectedSize = sz
-                // Keep current offer/colorway if it already has this size;
-                // otherwise switch to the best total-price store offer carrying it.
-                let currentHasSize = product.offers.indices.contains(selectedOfferIndex)
-                    && product.offers[selectedOfferIndex].hasSize(sz)
-                if !currentHasSize,
-                   let bestForSize = product.bestOffer(for: sz),
-                   bestForSize.hasSize(sz),
-                   let idx = product.offers.firstIndex(where: { $0.id == bestForSize.id }) {
-                    selectedOfferIndex = idx
+    private func switchToOffer(index: Int, reason: String, restoreSize: String? = nil) {
+        guard product.offers.indices.contains(index) else { return }
+        let previousIndex = selectedOfferIndex
+        switchBannerTask?.cancel()
+        withAnimation(ShopMotion.pillSlide) {
+            showCartToast = false
+            selectedOfferIndex = index
+            refreshDerivedState()
+            switchBannerUndoIndex = (previousIndex != index) ? previousIndex : nil
+            switchBannerUndoSize = restoreSize
+            switchBannerMessage = reason
+        }
+        switchBannerTask = Task {
+            try? await Task.sleep(for: .seconds(4.5))
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                withAnimation(ShopMotion.stickyChrome) {
+                    self.switchBannerMessage = nil
+                    self.switchBannerUndoIndex = nil
+                    self.switchBannerUndoSize = nil
                 }
             }
+        }
+    }
+
+    private func undoOfferSwitch() {
+        ShopHaptics.tap()
+        switchBannerTask?.cancel()
+        withAnimation(ShopMotion.pillSlide) {
+            if let prevIdx = switchBannerUndoIndex, product.offers.indices.contains(prevIdx) {
+                selectedOfferIndex = prevIdx
+            }
+            if let prevSize = switchBannerUndoSize {
+                selectedSize = prevSize.isEmpty ? nil : prevSize
+            }
+            switchBannerMessage = nil
+            switchBannerUndoIndex = nil
+            switchBannerUndoSize = nil
+            refreshDerivedState()
+        }
+    }
+
+    private func selectSize(_ sz: String) {
+        let prevSize = selectedSize
+        if selectedSize == sz {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
+                selectedSize = nil
+                refreshDerivedState()
+            }
+            return
+        }
+
+        let currentHasSize = product.offers.indices.contains(selectedOfferIndex)
+            && product.offers[selectedOfferIndex].hasSize(sz)
+        if currentHasSize {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
+                selectedSize = sz
+                refreshDerivedState()
+            }
+            return
+        }
+
+        // Priority 1: keep active colorway and pick cheapest store carrying the selected size
+        let sameVariantWithSize = derived.sortedOffers.first(where: {
+            derived.sameVariantOfferIndices.contains($0.index) && $0.hasSize
+        })
+        if let match = sameVariantWithSize {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
+                selectedSize = sz
+            }
+            switchToOffer(
+                index: match.index,
+                reason: "Tg. \(sz) su \(match.offer.store_name) (\(match.offer.formattedPrice))",
+                restoreSize: prevSize ?? ""
+            )
+            return
+        }
+
+        // Priority 2: fallback to best offer across other colorways carrying the size
+        if let bestForSize = product.bestOffer(for: sz),
+           bestForSize.hasSize(sz),
+           let idx = product.offers.firstIndex(where: { $0.id == bestForSize.id }) {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
+                selectedSize = sz
+            }
+            switchToOffer(
+                index: idx,
+                reason: "Tg. \(sz) esaurita in questo colore · passato a \(bestForSize.store_name)",
+                restoreSize: prevSize ?? ""
+            )
+            return
+        }
+
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
+            selectedSize = sz
             refreshDerivedState()
         }
     }
@@ -1605,11 +2070,11 @@ struct ProductDetailView: View {
                                 .padding(.leading, opt.previewImage != nil ? 7 : 14)
                                 .padding(.trailing, 14)
                                 .frame(height: 40)
-                                .background(isSel ? Color.shopDark : Color.white)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .background(isSel ? Color.shopPurple : Color.white)
+                                .clipShape(Capsule())
                                 .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
-                                        isSel ? Color.shopDark : Color(red: 226/255, green: 227/255, blue: 231/255),
+                                    Capsule().stroke(
+                                        isSel ? Color.shopPurple : Color(red: 226/255, green: 227/255, blue: 231/255),
                                         lineWidth: isSel ? 1.5 : 1
                                     )
                                 )
@@ -1689,9 +2154,7 @@ struct ProductDetailView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
                         .padding(.horizontal, 14)
-                        .background(Color.shopPurple)
-                        .clipShape(Capsule())
-                        .shadow(color: Color.shopPurple.opacity(0.28), radius: 8, x: 0, y: 4)
+                        .shopPrimaryPill(color: .shopPurple)
                     }
                     .buttonStyle(ShopCardPressStyle.cta)
                 } else if let sz = selectedSize, let altOffer = product.bestOffer(for: sz), altOffer.hasSize(sz) {
@@ -1716,9 +2179,7 @@ struct ProductDetailView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
                         .padding(.horizontal, 14)
-                        .background(Color.shopGreen)
-                        .clipShape(Capsule())
-                        .shadow(color: Color.shopGreen.opacity(0.28), radius: 8, x: 0, y: 4)
+                        .shopPrimaryPill(color: .shopPurple)
                     }
                     .buttonStyle(ShopCardPressStyle.cta)
                 } else if let sz = selectedSize {
@@ -1751,11 +2212,7 @@ struct ProductDetailView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 48)
-                .background(Color.shopSurface)
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule().stroke(Color.shopBorder, lineWidth: 1)
-                )
+                .shopSecondaryPill()
             }
             .buttonStyle(ShopCardPressStyle.cta)
         }
@@ -1800,9 +2257,7 @@ struct ProductDetailView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.shopDark)
                     .frame(width: 42, height: 42)
-                    .background(Color.shopSurface)
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Color.shopBorder, lineWidth: 1))
+                    .shopGlassCircle(interactive: true)
             }
             .buttonStyle(ShopCardPressStyle.icon)
             .accessibilityLabel("Avviso prezzo")
@@ -1819,9 +2274,7 @@ struct ProductDetailView: View {
                     .foregroundColor(.white)
                     .padding(.horizontal, 16)
                     .frame(height: 42)
-                    .background(Color.shopPurple)
-                    .clipShape(Capsule())
-                    .shadow(color: Color.shopPurple.opacity(0.25), radius: 6, x: 0, y: 2)
+                    .shopPrimaryPill(color: .shopPurple)
                 }
                 .buttonStyle(ShopCardPressStyle.cta)
             } else if let sz = selectedSize, let altOffer = product.bestOffer(for: sz), altOffer.hasSize(sz) {
@@ -1840,8 +2293,7 @@ struct ProductDetailView: View {
                         .lineLimit(1)
                         .padding(.horizontal, 14)
                         .frame(height: 42)
-                        .background(Color.shopGreen)
-                        .clipShape(Capsule())
+                        .shopPrimaryPill(color: .shopPurple)
                 }
                 .buttonStyle(ShopCardPressStyle.cta)
             }
@@ -2136,8 +2588,12 @@ struct ProductDetailView: View {
 
     private var partnerOffersSection: some View {
         let bestId = bestMarketOffer?.id
-        let totalOfferCount = sortedOffers.count
+        let filteredOffers = filteredSortedOffers
+        let totalOfferCount = filteredOffers.count
         let displayedList = visibleSortedOffers
+        let hasColorVariants = (availableVariantOptions.count > 1 || hasMultipleDistinctOfferImages)
+            && !derived.sameVariantOfferIndices.isEmpty
+            && derived.sameVariantOfferIndices.count < sortedOffers.count
 
         return VStack(alignment: .leading, spacing: 18) {
             // Section Header
@@ -2179,7 +2635,7 @@ struct ProductDetailView: View {
             // 1. Partner Offers List (shown immediately for fast comparison)
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Text(totalOfferCount > 1 ? "Tutte le offerte (\(totalOfferCount))" : "Offerta verificata")
+                    Text(sortedOffers.count > 1 ? "Tutte le offerte (\(sortedOffers.count))" : "Offerta verificata")
                         .font(.system(size: 15.5, weight: .bold, design: .rounded))
                         .foregroundColor(.shopDark)
 
@@ -2192,6 +2648,44 @@ struct ProductDetailView: View {
                     }
                 }
                 .padding(.top, 2)
+
+                if hasColorVariants {
+                    HStack(spacing: 8) {
+                        Button(action: {
+                            ShopHaptics.tick()
+                            withAnimation(ShopMotion.pillSlide) {
+                                filterOffersToCurrentColor = false
+                            }
+                        }) {
+                            Text("Tutte (\(sortedOffers.count))")
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundColor(!filterOffersToCurrentColor ? .white : .shopDark.opacity(0.78))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(!filterOffersToCurrentColor ? Color.shopPurple : Color.shopSurfaceElevated)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Button(action: {
+                            ShopHaptics.tick()
+                            withAnimation(ShopMotion.pillSlide) {
+                                filterOffersToCurrentColor = true
+                            }
+                        }) {
+                            Text("Questo colore (\(derived.sameVariantOfferIndices.count))")
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundColor(filterOffersToCurrentColor ? .white : .shopDark.opacity(0.78))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(filterOffersToCurrentColor ? Color.shopPurple : Color.shopSurfaceElevated)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+
+                        Spacer()
+                    }
+                }
 
                 ForEach(displayedList, id: \.offer.id) { item in
                     let index = item.index
@@ -2309,9 +2803,29 @@ struct ProductDetailView: View {
 
                         // Middle Row: Badges, Availability & Shipping Detail
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 8) {
+                            HStack(spacing: 6) {
                                 if isBest {
                                     BestPriceBadge()
+                                }
+
+                                if isSelected {
+                                    Text("Selezionata")
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundColor(.shopPurple)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(Color.shopPurpleLight)
+                                        .clipShape(Capsule())
+                                }
+
+                                if hasColorVariants && !derived.sameVariantOfferIndices.contains(index) {
+                                    Text("Altro colore")
+                                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                        .foregroundColor(.shopTextMuted)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 3)
+                                        .background(Color.shopSurface)
+                                        .clipShape(Capsule())
                                 }
 
                                 Spacer()
@@ -2421,15 +2935,15 @@ struct ProductDetailView: View {
                                 }
                             }
                             .foregroundColor((isBest && hasSize) ? .white : .shopDark)
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, 16)
                             .padding(.vertical, 11)
                             .background((isBest && hasSize) ? Color.shopPurple : Color(red: 244/255, green: 245/255, blue: 248/255))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(Capsule())
                             .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous).stroke((isBest && hasSize) ? Color.clear : Color(red: 228/255, green: 229/255, blue: 234/255), lineWidth: 1)
+                                Capsule().stroke((isBest && hasSize) ? Color.clear : Color(red: 228/255, green: 229/255, blue: 234/255), lineWidth: 1)
                             )
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ShopCardPressStyle.pill)
                     }
                     .padding(14)
                     .background(isSelected ? Color.shopPurpleLight.opacity(0.25) : Color.white)
@@ -2470,8 +2984,8 @@ struct ProductDetailView: View {
                         .foregroundColor(.shopPurple)
                         .frame(maxWidth: .infinity)
                         .frame(height: 44)
-                        .background(Color.shopPurpleLight.opacity(0.5))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Color.shopPurpleLight.opacity(0.65))
+                        .clipShape(Capsule())
                     }
                     .buttonStyle(ShopCardPressStyle.pill)
                 }
@@ -2551,7 +3065,7 @@ struct ProductDetailView: View {
 
     private func shouldHydrateOffers() -> Bool {
         guard !hasHydratedOffers else { return false }
-        let candidateProductId = product.offers.first?.product_id ?? product.id_val
+        let candidateProductId = initialTappedOffer?.product_id ?? product.offers.first?.product_id ?? product.id_val
         guard let pid = candidateProductId?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty else {
             return false
         }
@@ -2561,7 +3075,7 @@ struct ProductDetailView: View {
     }
 
     private func fetchHydratedProductOffMain() async -> MatchedProduct? {
-        let candidateProductId = product.offers.first?.product_id ?? product.id_val
+        let candidateProductId = initialTappedOffer?.product_id ?? product.offers.first?.product_id ?? product.id_val
         guard let pid = candidateProductId?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty else {
             return nil
         }
@@ -2581,20 +3095,36 @@ struct ProductDetailView: View {
 
         // Ensure the exact offer tapped by the user is NEVER dropped (even if the cluster has >80 offers)
         var mergedOffers = hydrated.offers
+        let tappedNormURL = Offer.normalizedURL(initialTappedOfferURL)
         if let tapped = initialTappedOffer,
-           !tapped.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           !mergedOffers.contains(where: { $0.url == tapped.url }) {
+           let tappedKey = Offer.normalizedURL(tapped.url),
+           !mergedOffers.contains(where: { Offer.normalizedURL($0.url) == tappedKey }) {
             mergedOffers.append(tapped)
-            mergedOffers.sort { $0.price < $1.price }
+            mergedOffers.sort { $0.calculatedTotalPrice < $1.calculatedTotalPrice }
         }
 
         // Preserve the user's tapped store/offer index so the hero image, price, and link never swap unexpectedly
+        let tappedStoreLow = initialTappedStoreId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let tappedImgNorm = initialTappedOffer?.image_url?.trimmingCharacters(in: .whitespacesAndNewlines)
         var targetIdx = 0
-        if let tappedURL = initialTappedOfferURL,
-           let exactIdx = mergedOffers.firstIndex(where: { $0.url == tappedURL }) {
+        if let tappedNormURL,
+           let exactIdx = mergedOffers.firstIndex(where: { Offer.normalizedURL($0.url) == tappedNormURL }) {
             targetIdx = exactIdx
-        } else if let tappedStore = initialTappedStoreId?.lowercased(),
-                  let storeIdx = mergedOffers.firstIndex(where: { $0.store_id.lowercased() == tappedStore }) {
+        } else if let tappedStoreLow, !tappedStoreLow.isEmpty,
+                  let tappedImgNorm, !tappedImgNorm.isEmpty,
+                  let storeImgIdx = mergedOffers.firstIndex(where: {
+                      $0.store_id.lowercased() == tappedStoreLow
+                          && $0.image_url?.trimmingCharacters(in: .whitespacesAndNewlines) == tappedImgNorm
+                  }) {
+            targetIdx = storeImgIdx
+        } else if let tappedStoreLow, !tappedStoreLow.isEmpty,
+                  let tappedPrice = initialTappedOffer?.price,
+                  let storePriceIdx = mergedOffers.firstIndex(where: {
+                      $0.store_id.lowercased() == tappedStoreLow && abs($0.price - tappedPrice) <= 0.50
+                  }) {
+            targetIdx = storePriceIdx
+        } else if let tappedStoreLow, !tappedStoreLow.isEmpty,
+                  let storeIdx = mergedOffers.firstIndex(where: { $0.store_id.lowercased() == tappedStoreLow }) {
             targetIdx = storeIdx
         }
 

@@ -96,21 +96,12 @@ struct RecentlyViewedView: View {
         HStack {
             // Back Button
             Button(action: { dismiss() }) {
-                ZStack {
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 40, height: 40)
-                        .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 2)
-                        .overlay(
-                            Circle()
-                                .stroke(Color(red: 232/255, green: 233/255, blue: 238/255), lineWidth: 0.8)
-                        )
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundColor(Color(red: 25/255, green: 25/255, blue: 30/255))
-                }
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.shopDark)
+                    .shopNavCircle(size: 40)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.icon)
 
             Spacer()
 
@@ -127,19 +118,10 @@ struct RecentlyViewedView: View {
                         Label("Cancella cronologia", systemImage: "trash")
                     }
                 } label: {
-                    ZStack {
-                        Circle()
-                            .fill(Color.white)
-                            .frame(width: 40, height: 40)
-                            .shadow(color: Color.black.opacity(0.06), radius: 6, x: 0, y: 2)
-                            .overlay(
-                                Circle()
-                                    .stroke(Color(red: 232/255, green: 233/255, blue: 238/255), lineWidth: 0.8)
-                            )
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundColor(Color(red: 70/255, green: 70/255, blue: 75/255))
-                    }
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.shopDark)
+                        .shopNavCircle(size: 40)
                 }
             } else {
                 Color.clear

@@ -1516,6 +1516,13 @@ class SupabaseClient:
                 "courier": rule["courier"]
             })
 
+        best_offer_img = next((o.get("image_url") for o in offers if o.get("image_url")), None)
+        if best_offer_img:
+            p_img = best_offer_img
+            if p_img in prod_gallery:
+                prod_gallery.remove(p_img)
+            prod_gallery.insert(0, p_img)
+
         prices = [o["price"] for o in offers]
         min_p = min(prices)
         max_p = max(prices)

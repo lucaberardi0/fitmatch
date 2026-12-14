@@ -19,6 +19,8 @@ struct FollowingView: View {
     @State private var isSwitchingFilter: Bool = false
     @State private var loadError: String? = nil
     @State private var activeFeedTask: Task<Void, Never>? = nil
+    @State private var activeFeedTaskId: UUID = UUID()
+    @State private var lastLoadedFeedSignature: String = ""
 
     // Sheets, navigation & feedback
     @State private var showingManageStoresSheet: Bool = false
@@ -530,14 +532,25 @@ struct FollowingView: View {
             }
             await refreshAll(forceRefresh: false)
         }
-        .onChange(of: feedSignature) { _ in
+        .onAppear {
+            syncIfStaleOnActivation()
+        }
+        .onChange(of: isActiveTab) { _, isActive in
+            if isActive {
+                syncIfStaleOnActivation()
+            }
+        }
+        .onChange(of: feedSignature) { _, _ in
             if let selected = selectedStoreId, !followedManager.isFollowing(storeId: selected) {
                 selectedStoreId = nil
             }
-            scheduleFeedReload(forceRefresh: false, showSwitchingOpacity: !feedBundle.isEmpty)
+            reconcileFeedBundleOptimistically()
+            scheduleFeedReload(forceRefresh: false, showSwitchingOpacity: !feedBundle.isEmpty && isActiveTab)
         }
         .onDisappear {
             activeFeedTask?.cancel()
+            activeFeedTask = nil
+            isSwitchingFilter = false
             toastDismissTask?.cancel()
         }
     }
@@ -721,15 +734,13 @@ struct FollowingView: View {
                                     .font(.system(size: 13, weight: onlyMySize ? .bold : .medium, design: .rounded))
                                     .lineLimit(1)
                             }
-                            .foregroundColor(onlyMySize ? .shopPurple : .shopTextMuted)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6.5)
-                            .background(
-                                onlyMySize
-                                    ? RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.shopPurpleLight)
-                                    : nil
-                            )
-                            .contentShape(Rectangle())
+                            .foregroundColor(onlyMySize ? .white : .shopDark.opacity(0.76))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                            .background(onlyMySize ? Color.shopPurple : Color.shopSurfaceElevated)
+                            .clipShape(Capsule())
+                            .shadow(color: onlyMySize ? Color.shopPurple.opacity(0.18) : .clear, radius: 4, x: 0, y: 2)
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.88))
                     }
@@ -1216,13 +1227,122 @@ struct FollowingView: View {
         }
     }
 
+    private func syncIfStaleOnActivation() {
+        if let selected = selectedStoreId, !followedManager.isFollowing(storeId: selected) {
+            selectedStoreId = nil
+        }
+        if activeFeedTask == nil {
+            isSwitchingFilter = false
+        }
+        if fallbackShowcases.isEmpty, let cached = api.cachedHomeShowcases() {
+            fallbackShowcases = cached
+        }
+        if lastLoadedFeedSignature != feedSignature || (!followedStoreIds.isEmpty && feedBundle.isEmpty) {
+            reconcileFeedBundleOptimistically()
+            scheduleFeedReload(forceRefresh: false, showSwitchingOpacity: false)
+        }
+    }
+
+    private func reconcileFeedBundleOptimistically(with showcases: [StoreShowcase]? = nil) {
+        let followed = followedManager.followedStores
+        if followed.isEmpty {
+            feedBundle = .empty
+            isLoading = false
+            isSwitchingFilter = false
+            loadError = nil
+            lastLoadedFeedSignature = feedSignature
+            return
+        }
+
+        let followedSet = Set(followed.map { $0.store_id.lowercased() })
+        var existingById: [String: FollowingStoreSection] = [:]
+        for sec in feedBundle.stores {
+            let sid = sec.store_id.lowercased()
+            if followedSet.contains(sid) {
+                existingById[sid] = sec
+            }
+        }
+
+        let sourceShowcases = (showcases?.isEmpty == false ? showcases : nil) ?? fallbackShowcases
+        let fallbackBundle = Self.buildOptimisticBundle(
+            from: sourceShowcases,
+            followedStores: followed,
+            prefsManager: prefsManager
+        )
+        var fallbackById: [String: FollowingStoreSection] = [:]
+        for sec in fallbackBundle.stores {
+            fallbackById[sec.store_id.lowercased()] = sec
+        }
+
+        var sections: [FollowingStoreSection] = []
+        var seenSectionIds = Set<String>()
+        for item in followed {
+            let sid = item.store_id.lowercased()
+            guard seenSectionIds.insert(sid).inserted else { continue }
+            if let existing = existingById[sid], !existing.products.isEmpty {
+                sections.append(existing)
+            } else if let fallbackSec = fallbackById[sid] {
+                sections.append(fallbackSec)
+            } else if let existing = existingById[sid] {
+                sections.append(existing)
+            }
+        }
+
+        var mergedHighlights: [StoreShowcaseProduct] = []
+        var seenHighlightIds = Set<String>()
+        var storesWithHighlights = Set<String>()
+
+        for prod in feedBundle.highlights {
+            let sid = (prod.store_id ?? "").lowercased()
+            guard followedSet.contains(sid) else { continue }
+            if seenHighlightIds.insert(prod.id).inserted {
+                mergedHighlights.append(prod)
+                storesWithHighlights.insert(sid)
+            }
+        }
+
+        let needsAnyHighlight = mergedHighlights.isEmpty
+        let missingHighlightStores = followedSet.subtracting(storesWithHighlights)
+        if needsAnyHighlight || !missingHighlightStores.isEmpty {
+            var addedPerStore: [String: Int] = [:]
+            let fallbackCandidates = fallbackBundle.highlights + fallbackBundle.stores.flatMap(\.products)
+            for prod in fallbackCandidates {
+                if mergedHighlights.count >= 12 { break }
+                let sid = (prod.store_id ?? "").lowercased()
+                guard followedSet.contains(sid) else { continue }
+                guard needsAnyHighlight || missingHighlightStores.contains(sid) else { continue }
+                let count = addedPerStore[sid, default: 0]
+                guard count < 4 else { continue }
+                if seenHighlightIds.insert(prod.id).inserted {
+                    mergedHighlights.append(prod)
+                    addedPerStore[sid] = count + 1
+                }
+            }
+        }
+
+        feedBundle = FollowingFeedBundle(highlights: mergedHighlights, stores: sections)
+        if !feedBundle.isEmpty {
+            loadError = nil
+            isLoading = false
+        }
+    }
+
     private func scheduleFeedReload(forceRefresh: Bool, showSwitchingOpacity: Bool) {
         activeFeedTask?.cancel()
-        if showSwitchingOpacity {
+        if showSwitchingOpacity && !followedStoreIds.isEmpty {
             isSwitchingFilter = true
+        } else if followedStoreIds.isEmpty {
+            isSwitchingFilter = false
         }
+        let taskId = UUID()
+        activeFeedTaskId = taskId
         activeFeedTask = Task {
             await loadFeed(forceRefresh: forceRefresh)
+            await MainActor.run {
+                if self.activeFeedTaskId == taskId {
+                    self.activeFeedTask = nil
+                }
+            }
         }
     }
 
@@ -1239,6 +1359,7 @@ struct FollowingView: View {
     }
 
     private func loadFeed(forceRefresh: Bool) async {
+        let targetSignature = feedSignature
         let storeIds = followedStoreIds
         if storeIds.isEmpty {
             await MainActor.run {
@@ -1246,6 +1367,7 @@ struct FollowingView: View {
                 self.isLoading = false
                 self.isSwitchingFilter = false
                 self.loadError = nil
+                self.lastLoadedFeedSignature = targetSignature
             }
             return
         }
@@ -1265,17 +1387,23 @@ struct FollowingView: View {
         )
 
         if !forceRefresh, let cached = api.cachedFollowingFeed(for: key), !cached.isEmpty {
+            let isFresh = api.isFollowingFeedCacheFresh(for: key)
             await MainActor.run {
+                guard self.feedSignature == targetSignature else { return }
                 self.feedBundle = cached
                 self.isLoading = false
                 self.isSwitchingFilter = false
                 self.loadError = nil
+                if isFresh {
+                    self.lastLoadedFeedSignature = targetSignature
+                }
             }
-            if api.isFollowingFeedCacheFresh(for: key) {
+            if isFresh {
                 return
             }
         } else if feedBundle.isEmpty {
             await MainActor.run {
+                guard self.feedSignature == targetSignature else { return }
                 self.isLoading = true
                 self.loadError = nil
             }
@@ -1295,49 +1423,66 @@ struct FollowingView: View {
                 highlightsLimit: 12,
                 forceRefresh: forceRefresh
             )
-            if Task.isCancelled { return }
+            if Task.isCancelled {
+                await MainActor.run {
+                    if self.feedSignature == targetSignature {
+                        self.isSwitchingFilter = false
+                    }
+                }
+                return
+            }
 
             let prefetchUrls = (bundle.highlights.prefix(8) + bundle.stores.flatMap { $0.products.prefix(4) })
                 .compactMap { URL(string: $0.image_url ?? "") }
             ImageCacheManager.shared.prefetch(urls: prefetchUrls)
 
             await MainActor.run {
-                guard self.selectedMode == targetMode && self.onlyMySize == targetOnlyMySize else { return }
+                guard self.feedSignature == targetSignature else { return }
                 withAnimation(.easeOut(duration: 0.22)) {
                     self.feedBundle = bundle
+                    self.lastLoadedFeedSignature = targetSignature
                     self.isLoading = false
                     self.isSwitchingFilter = false
                     self.loadError = nil
                 }
             }
         } catch is CancellationError {
+            await MainActor.run {
+                if self.feedSignature == targetSignature {
+                    self.isSwitchingFilter = false
+                }
+            }
+            return
+        } catch let urlError as URLError where urlError.code == .cancelled {
+            await MainActor.run {
+                if self.feedSignature == targetSignature {
+                    self.isSwitchingFilter = false
+                }
+            }
             return
         } catch {
             print("FollowingView loadFeed error: \(error)")
             // Graceful fallback to home showcases if available
+            let resolvedShowcases: [StoreShowcase]?
             if let showcases = try? await api.getStoreShowcases(forceRefresh: forceRefresh), !showcases.isEmpty {
-                let fallback = Self.buildOptimisticBundle(
-                    from: showcases,
-                    followedStores: followedManager.followedStores,
-                    prefsManager: prefsManager
-                )
-                await MainActor.run {
-                    self.fallbackShowcases = showcases
-                    if self.feedBundle.isEmpty {
-                        self.feedBundle = fallback
-                    }
-                    self.isLoading = false
-                    self.isSwitchingFilter = false
-                    self.loadError = fallback.isEmpty ? "Verifica la connessione di rete e riprova." : nil
-                }
+                resolvedShowcases = showcases
+            } else if !fallbackShowcases.isEmpty {
+                resolvedShowcases = fallbackShowcases
             } else {
-                await MainActor.run {
-                    self.isLoading = false
-                    self.isSwitchingFilter = false
-                    if self.feedBundle.isEmpty {
-                        self.loadError = "Verifica la connessione di rete e riprova a sincronizzare i negozi."
-                    }
+                resolvedShowcases = api.cachedHomeShowcases()
+            }
+
+            await MainActor.run {
+                guard self.feedSignature == targetSignature else { return }
+                if let resolvedShowcases, !resolvedShowcases.isEmpty {
+                    self.fallbackShowcases = resolvedShowcases
+                    self.reconcileFeedBundleOptimistically(with: resolvedShowcases)
+                } else {
+                    self.reconcileFeedBundleOptimistically()
                 }
+                self.isLoading = false
+                self.isSwitchingFilter = false
+                self.loadError = self.feedBundle.isEmpty ? "Verifica la connessione di rete e riprova a sincronizzare i negozi." : nil
             }
         }
     }

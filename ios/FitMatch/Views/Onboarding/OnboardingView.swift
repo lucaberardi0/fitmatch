@@ -417,11 +417,11 @@ struct OnboardingView: View {
                                 }
                             }
                             .padding(.horizontal, 13)
-                            .frame(maxWidth: .infinity, minHeight: 54)
+                            .frame(maxWidth: .infinity, minHeight: 50)
                             .background(isSelected ? Color.shopPurple : Color.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .clipShape(Capsule())
                             .overlay(
-                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                Capsule()
                                     .stroke(isSelected ? Color.shopPurple : Color.black.opacity(0.07), lineWidth: 1)
                             )
                             .shadow(
@@ -480,13 +480,13 @@ struct OnboardingView: View {
                                     .foregroundColor(isSelected ? .white : .shopDark)
                                     .frame(maxWidth: .infinity, minHeight: 42)
                                     .background(isSelected ? Color.shopPurple : Color(red: 246/255, green: 246/255, blue: 248/255))
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .clipShape(Capsule())
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        Capsule()
                                             .stroke(isSelected ? Color.shopPurple : Color.black.opacity(0.05), lineWidth: 1)
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(ShopCardPressStyle.pill)
                         }
                     }
                 }
@@ -524,13 +524,13 @@ struct OnboardingView: View {
                                             .foregroundColor(isSelected ? .white : .shopDark)
                                             .frame(minWidth: 50, minHeight: 42)
                                             .background(isSelected ? Color.shopPurple : Color(red: 246/255, green: 246/255, blue: 248/255))
-                                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                            .clipShape(Capsule())
                                             .overlay(
-                                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                                Capsule()
                                                     .stroke(isSelected ? Color.shopPurple : Color.black.opacity(0.05), lineWidth: 1)
                                             )
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(ShopCardPressStyle.pill)
                                     .id(size)
                                 }
                             }
@@ -574,13 +574,13 @@ struct OnboardingView: View {
                                     .foregroundColor(isSelected ? .white : .shopDark)
                                     .frame(maxWidth: .infinity, minHeight: 42)
                                     .background(isSelected ? Color.shopPurple : Color(red: 246/255, green: 246/255, blue: 248/255))
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .clipShape(Capsule())
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        Capsule()
                                             .stroke(isSelected ? Color.shopPurple : Color.black.opacity(0.05), lineWidth: 1)
                                     )
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(ShopCardPressStyle.pill)
                         }
                     }
                 }
@@ -858,9 +858,9 @@ struct OnboardingView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 9)
                                 .background(Color.shopPurpleLight.opacity(0.65))
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .clipShape(Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(ShopCardPressStyle.pill)
                         }
                     }
                     .shopOnboardingCard()

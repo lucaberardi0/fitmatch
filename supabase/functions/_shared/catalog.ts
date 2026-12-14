@@ -38,6 +38,132 @@ export function extractJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
+export interface WebSource {
+  title: string;
+  url: string;
+  domain: string;
+}
+
+export function extractWebSourcesFromMessage(
+  message: Record<string, unknown> | null | undefined,
+  rawData?: Record<string, unknown> | null,
+  parsedJson?: Record<string, unknown> | null,
+): WebSource[] {
+  const out: WebSource[] = [];
+  const seen = new Set<string>();
+  const IGNORED_SOURCE_DOMAINS = new Set(["example.com", "localhost", "127.0.0.1", "fitmatch.it", "schema.org"]);
+
+  const pushUrl = (rawUrl: unknown, rawTitle: unknown) => {
+    const rawStr = typeof rawUrl === "string" ? rawUrl.trim() : "";
+    if (!rawStr) return;
+    let parsed: URL;
+    try {
+      parsed = new URL(rawStr);
+    } catch {
+      return;
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+    const domain = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+    if (!domain || !domain.includes(".") || IGNORED_SOURCE_DOMAINS.has(domain)) return;
+    const normUrl = parsed.toString();
+    if (seen.has(normUrl)) return;
+    seen.add(normUrl);
+    const title = typeof rawTitle === "string" && rawTitle.trim().length > 0
+      ? rawTitle.trim().slice(0, 120)
+      : domain;
+    out.push({ title, url: normUrl, domain });
+  };
+
+  if (message) {
+    const annotations = Array.isArray(message.annotations) ? message.annotations : [];
+    for (const rawAnn of annotations) {
+      if (!rawAnn || typeof rawAnn !== "object") continue;
+      const ann = rawAnn as Record<string, unknown>;
+      const uc = (ann.url_citation && typeof ann.url_citation === "object")
+        ? (ann.url_citation as Record<string, unknown>)
+        : null;
+      if (ann.type === "url_citation" || ann.type === "web_citation" || uc != null || typeof ann.url === "string") {
+        pushUrl(uc?.url ?? ann.url, uc?.title ?? ann.title);
+      }
+      if (out.length >= 5) break;
+    }
+  }
+
+  // OpenRouter / Perplexity / Sonar top-level citations or search_results arrays
+  if (out.length < 5 && rawData) {
+    const citLists = [rawData.citations, rawData.search_results];
+    for (const list of citLists) {
+      if (!Array.isArray(list)) continue;
+      for (const cit of list) {
+        if (typeof cit === "string") {
+          pushUrl(cit, null);
+        } else if (cit && typeof cit === "object") {
+          const cObj = cit as Record<string, unknown>;
+          pushUrl(cObj.url ?? cObj.uri ?? cObj.link, cObj.title ?? cObj.name);
+        }
+        if (out.length >= 5) break;
+      }
+      if (out.length >= 5) break;
+    }
+  }
+
+  // Vertex / Gemini grounding chunks if forwarded in OpenRouter metadata
+  if (out.length < 5 && rawData) {
+    const firstChoice = Array.isArray(rawData.choices) ? (rawData.choices[0] as Record<string, unknown> | undefined) : undefined;
+    const firstCand = Array.isArray(rawData.candidates) ? (rawData.candidates[0] as Record<string, unknown> | undefined) : undefined;
+    const gm = (firstChoice?.grounding_metadata ?? firstCand?.groundingMetadata) as Record<string, unknown> | undefined;
+    const chunks = gm ? (Array.isArray(gm.grounding_chunks) ? gm.grounding_chunks : Array.isArray(gm.groundingChunks) ? gm.groundingChunks : []) : [];
+    for (const ch of chunks) {
+      if (!ch || typeof ch !== "object") continue;
+      const web = (ch as Record<string, unknown>).web as Record<string, unknown> | undefined;
+      if (web) pushUrl(web.uri ?? web.url, web.title);
+      if (out.length >= 5) break;
+    }
+  }
+
+  // Grounded sources explicitly reported inside JSON payload
+  if (out.length < 5 && parsedJson && Array.isArray(parsedJson.sources)) {
+    for (const s of parsedJson.sources) {
+      if (typeof s === "string") {
+        pushUrl(s, null);
+      } else if (s && typeof s === "object") {
+        const sObj = s as Record<string, unknown>;
+        pushUrl(sObj.url ?? sObj.uri, sObj.title ?? sObj.name);
+      }
+      if (out.length >= 5) break;
+    }
+  }
+
+  // Fallback: inline markdown links in message.content or parsed answer
+  const mdTexts = [
+    typeof message?.content === "string" ? message.content : "",
+    typeof parsedJson?.answer === "string" ? parsedJson.answer : "",
+  ];
+  for (const txt of mdTexts) {
+    if (!txt || out.length >= 5) break;
+    const mdLinkRe = /\[([^\]]{1,120})\]\((https?:\/\/[^\s)]+)\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = mdLinkRe.exec(txt)) !== null) {
+      pushUrl(match[2], match[1]);
+      if (out.length >= 5) break;
+    }
+  }
+
+  return out;
+}
+
+export function didResponseUseWebSearch(
+  message: Record<string, unknown> | null | undefined,
+  rawData: Record<string, unknown> | null | undefined,
+  sources: WebSource[],
+): boolean {
+  if (sources.length > 0) return true;
+  if (message && Array.isArray(message.annotations) && message.annotations.length > 0) return true;
+  if (rawData && Array.isArray(rawData.citations) && rawData.citations.length > 0) return true;
+  if (rawData && Array.isArray(rawData.search_results) && rawData.search_results.length > 0) return true;
+  return false;
+}
+
 export async function callOpenRouterJSON(opts: {
   systemPrompt: string;
   userPrompt: string;
@@ -89,6 +215,125 @@ export async function callOpenRouterJSON(opts: {
     } catch {
       continue;
     }
+  }
+  return null;
+}
+
+export interface OpenRouterWebResult {
+  json: Record<string, unknown> | null;
+  text: string;
+  sources: WebSource[];
+  usedWebSearch: boolean;
+}
+
+export async function callOpenRouterWebJSON(opts: {
+  systemPrompt: string;
+  userPrompt: string;
+  models: string[];
+  temperature?: number;
+  maxTokens?: number;
+  title?: string;
+  timeoutMs?: number;
+  maxWebResults?: number;
+  enableWebSearch?: boolean;
+}): Promise<OpenRouterWebResult | null> {
+  const apiKey = (Deno.env.get("OPENROUTER_API_KEY") ?? "").trim();
+  if (!apiKey) return null;
+
+  const useWeb = opts.enableWebSearch !== false;
+  if (useWeb) {
+    for (const model of opts.models) {
+      if (!model) continue;
+      const isPerplexity = model.startsWith("perplexity/");
+      const payload: Record<string, unknown> = {
+        model,
+        messages: [
+          { role: "system", content: opts.systemPrompt },
+          { role: "user", content: opts.userPrompt },
+        ],
+        temperature: opts.temperature ?? 0.2,
+        max_tokens: opts.maxTokens ?? 950,
+      };
+      if (!isPerplexity) {
+        payload.tools = [{
+          type: "openrouter:web_search",
+          parameters: { max_results: opts.maxWebResults ?? 4 },
+        }];
+      }
+      try {
+        let resp = await fetch(OPENROUTER_URL, {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://fitmatch.it",
+            "X-Title": opts.title ?? "FitMatch AI",
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(opts.timeoutMs ?? 18_000),
+        });
+        if (!resp.ok && !isPerplexity) {
+          const errText = await resp.text().catch(() => "");
+          if (resp.status === 402 || (resp.status === 400 && /spend\s+limit|insufficient|quota/i.test(errText))) {
+            break;
+          }
+          // Retry with legacy web plugin if server tool not accepted by provider
+          delete payload.tools;
+          payload.plugins = [{ id: "web", max_results: opts.maxWebResults ?? 4 }];
+          resp = await fetch(OPENROUTER_URL, {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${apiKey}`,
+              "Content-Type": "application/json",
+              "HTTP-Referer": "https://fitmatch.it",
+              "X-Title": opts.title ?? "FitMatch AI",
+            },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(opts.timeoutMs ?? 18_000),
+          });
+        }
+        if (!resp.ok) {
+          if (resp.status === 402) break;
+          continue;
+        }
+        const data = await resp.json();
+        const message = (data?.choices?.[0]?.message && typeof data.choices[0].message === "object")
+          ? (data.choices[0].message as Record<string, unknown>)
+          : null;
+        const content = String(message?.content ?? "").trim();
+        if (!content) continue;
+        const parsed = extractJsonObject(content);
+        const sources = extractWebSourcesFromMessage(message, data as Record<string, unknown>, parsed);
+        return {
+          json: parsed,
+          text: content,
+          sources,
+          usedWebSearch: didResponseUseWebSearch(message, data as Record<string, unknown>, sources),
+        };
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  // Fallback without web plugin (or direct when enableWebSearch === false)
+  const fallbackJson = await callOpenRouterJSON({
+    systemPrompt: opts.systemPrompt,
+    userPrompt: opts.userPrompt,
+    models: opts.models,
+    temperature: opts.temperature ?? 0.2,
+    maxTokens: opts.maxTokens ?? 900,
+    title: opts.title ?? "FitMatch AI",
+    timeoutMs: Math.min(opts.timeoutMs ?? 15_000, 14_000),
+    disableReasoning: true,
+  });
+  if (fallbackJson) {
+    return {
+      json: fallbackJson,
+      text: "",
+      sources: [],
+      usedWebSearch: false,
+    };
   }
   return null;
 }
@@ -698,6 +943,31 @@ export function extractStoreFilter(text: string): { id: string; label: string } 
   return null;
 }
 
+const MODEL_LINE_BEFORE_NUMBER_RE = /\b(?:pegasus|vomero|structure|winflo|invincible|nimbus|cumulus|kayano|superblast|novablast|metaspeed|gt|gel|ghost|glycerin|adrenaline|hyperion|launch|clifton|bondi|rincon|mach|arahi|cielo|rocket|endorphin|triumph|ride|tempus|guide|kinvara|speedcross|sense|ultraboost|supernova|adizero|adios|boston|takumi|wave|rider|sky|inspire|rebellion|horizon|cloud|cloudmonster|cloudrunner|cloudsurfer|cloudboom|cloudstratus|rebel|more|1080|880|860|1906|2002|990|deviate|velocity|magmax|foreverrun|vaporfly|alphafly|zoom\s*fly|streakfly|forerunner|fenix|instinct|epix|venu|vivoactive|edge|pace|apex|vertix|vantage|pacer|grit|ignite|size|taglia|numero|num|misura|n|tg|eu|us|uk|v)$/i;
+const BARE_SHOE_SIZE_PRE_PRICE_RE = /\b(?:sotto|sopra|meno|pi[uù]|oltre|fino|entro|budget|prezzo|massimo|minimo|max|min|almeno|tra|da|sui|attorno|intorno|circa|sconto|a)\s*(?:i|ai|gli|le|di|dei|€)?$/i;
+
+/**
+ * Extracts a bare EU shoe size (35-48) from queries mentioning footwear (e.g. "scarpe trail Salomon 43")
+ * WITHOUT misinterpreting model version numbers like "Nike Pegasus 41" or weights/prices!
+ */
+export function extractBareFootwearSize(rawQuery: string): string | null {
+  const norm = normalizeQueryTypos(rawQuery).toLowerCase();
+  if (!/\b(?:scarp[ae]|scarpin[oi]|scarpon[ei]|sneakers?|shoes?|calzatur[ae])\b/i.test(norm)) {
+    return null;
+  }
+  const re = /(?<![\d.,€])\b(3[5-9]|4[0-8])\b(?![.,]\d|\s*(?:€|euro|eur|km|kg|chili|g\b|gr\b|grammi|mm|cm|l\b|lt\b|litr|ml|w\b|watt|%|h\b|ore|ora|min|sec|giorni|volte))/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(norm)) !== null) {
+    const before = norm.slice(Math.max(0, m.index - 40), m.index).trim();
+    if (BARE_SHOE_SIZE_PRE_PRICE_RE.test(before)) continue;
+    const prevWordMatch = before.match(/([a-z0-9àèéìòù/.\-]+)$/i);
+    const prevWord = prevWordMatch ? prevWordMatch[1] : "";
+    if (prevWord && MODEL_LINE_BEFORE_NUMBER_RE.test(prevWord)) continue;
+    return m[1];
+  }
+  return null;
+}
+
 /**
  * Extracts specific model / sub-brand / generation tokens from a query (e.g. ["forerunner", "165"] or ["zoom", "fly", "6"]).
  * Returns [] for pure category/brand queries like "leggins under armour da corsa".
@@ -717,11 +987,16 @@ export function extractSpecificEntityTokens(query: string, brand?: string | null
   t = t.replace(/\b\d+(?:[.,]\d+)?\s*(?:€|euro|eur|%)/gi, " ");
   t = t.replace(/\b\d+(?:[.,]\d+)?\s*(?:km|kg|chili|g|gr|mm|cm|l|lt|ml|min|h)\b/gi, " ");
   t = t.replace(/\b\d+(?:[.,]\d+)?(?:km|kg|ml|mm|cm|gr)\b/gi, " ");
+  t = t.replace(/\b\d+(?:[.,]\d+)?\s*(?:volte|giorn[oi]|settiman[ae]|mes[ei]|ann[oi]|sedut[ae]|allenament[oi]|uscit[ae]|scarp[ae]|paia|modelli)\b/gi, " ");
   // Remove discount percentages like "-30%" or "sconto 20%"
   t = t.replace(/(?:sconto\s*(?:almeno|minimo|di|del)?\s*)?-?\d+(?:[.,]\d+)?\s*%/gi, " ");
   // Remove size constraints (including "porto il 43", "indosso il 42,5", ranges like "42,5/43")
   t = t.replace(/\b(?:taglia|taglie|numero|num\.?|n\.?|misura|misure|size|eu|us|uk|tg\.?)\s*(?:\d{2}(?:[.,]\d|\s+[12]\/[23])?(?:\s*(?:\/|-|\bo\b|\be\b)\s*\d{2}(?:[.,]\d)?)?|[23]?x?[sml]{1,2})\b/gi, " ");
   t = t.replace(/\b(?:porto|indosso|calzo|vesto)\s+(?:il|la|un|una)?\s*(?:\d{2}(?:[.,]\d|\s+[12]\/[23])?(?:\s*(?:\/|-|\bo\b|\be\b)\s*\d{2}(?:[.,]\d)?)?|[23]?x?[sml]{1,2})\b/gi, " ");
+  const bareFootSize = extractBareFootwearSize(query);
+  if (bareFootSize) {
+    t = t.replace(new RegExp(`\\b${escapeRegExp(bareFootSize)}\\b`, "g"), " ");
+  }
   t = t.replace(/(?<![\d.,])\b(?:3[5-9]|4[0-9])[.,](?:5|3|7|2|8)\b/g, " ");
   t = t.replace(/\b(?:1\s*\/\s*[24]\s*(?:di\s+)?zip|2\s*in\s*1|2in1|calcio\s*a\s*[57])\b/g, " ");
   // Remove multi-word training/category phrases that contain words also used in real model names (e.g. "tempo run" vs "Nike Tempo")
@@ -1638,7 +1913,19 @@ export function isProductCompatible(
         if (/\b(ciabatt[ae]|adilette|slides?|infradito|klapki|sandal[oi])\b/.test(fullText)) return false;
       }
       if (/\b(running|corsa|corridore|maraton[ae]|mezza\s*maratona)\b/.test(qLow) && !/\b(lifestyle|casual|sneaker|skate|tennis|padel)\b/.test(qLow)) {
-        if (/\b(vl\s*court|grand\s*court|breaknet|stan\s*smith|superstar|gazelle|samba|campus|court\s*vision|club\s*c\b|hoops\s*\d|advantage\b|arena\s*tr1)\b/.test(fullText)) {
+        if (/\b(vl\s*court|grand\s*court|breaknet|stan\s*smith|superstar|gazelle|samba|campus|court\s*vision|club\s*c\b|hoops\s*\d|advantage\b|arena\s*tr1|ubersonic|cybersonic|barricade|defiant|solecourt|avacourt|gel[\s-]*resolution|court\s*ff|solution\s*speed|premura|jet\s*mach|jet\s*tera|jet\s*viva|tutte\s*(?:le\s*)?superfici|all\s*court|terra\s*battuta|clay\b)\b/.test(fullText)) {
+          return false;
+        }
+      }
+      // Cycling shoes (Sidi, Fizik, Northwave, DMT, SPD/Look cleat shoes) must NOT pollute running queries!
+      if (
+        productType === "shoes" &&
+        !/\b(bici|ciclismo|cycling|mtb|gravel|spd|strada\s+cicl|sidi|fizik|northwave)\b/.test(qLow)
+      ) {
+        if (
+          ["sidi", "fizik", "northwave", "dmt"].includes(brand) ||
+          /\b(?:spd[\s-]*sl|\bspd\b|look\s*keo|ciclismo|cycling\s*shoes?|strada\s*fast\s*\d)\b/.test(fullText)
+        ) {
           return false;
         }
       }
@@ -1659,13 +1946,13 @@ export function isProductCompatible(
           return false;
         }
       }
-      // For explicit road/marathon/half-marathon race queries without trail cues, reject dedicated trail-only lines
+      // For road/marathon/half-marathon running queries without trail/hiking cues, reject dedicated trail-only lines & hiking boots
       if (
         productType === "shoes" &&
-        !/\b(trail|sterrato|montagna|sentier[oi]|fango|trek|hiking|escursion)\b/.test(qLow) &&
-        /\b(corsa|running|maraton[ae]|mezza\s*maratona|gara|strada|asfalto)\b/.test(qLow)
+        !/\b(trail|sterrato|montagna|sentier[oi]|fango|trek|hiking|escursion|mtn\s*trainer|scarpon[ei])\b/.test(qLow) &&
+        /\b(corsa|running|maraton[ae]|mezza\s*maratona|gara|strada|asfalto|lenti)\b/.test(qLow)
       ) {
-        if (cat === "trail_running" || /\b(speedcross|speedgoat|mafate|trabuco|hierro|cascadia|bushido|ultra\s*raptor|peregrine|zegama|wildhorse|prodigio|terrex\s*agravic)\b/.test(cname)) {
+        if (cat === "trail_running" || cat === "outdoor" || /\b(speedcross|speedgoat|mafate|trabuco|hierro|cascadia|bushido|ultra\s*raptor|peregrine|zegama|wildhorse|prodigio|terrex\s*agravic|mtn\s*trainer|scarpon[ei]|mid\s+gtx|hiking|trekking)\b/.test(fullText)) {
           return false;
         }
       }
@@ -1977,6 +2264,11 @@ export function detectUseCase(query: string, productType: ProductType | null): U
   }
   if (productType === "shoes") {
     if (/\b(hyrox|crossfit|palestra|gym|pesi|forza|funzional|dropset|metcon|nano|tribase)\b/.test(q)) return "gym_hyrox";
+    const hasHeavyOrBeginnerComfortCue = /\b(?:(?:8\d|9\d|1\d{2})\s*kg|prima\s+mezza(?:\s+maratona)?|principiant|tallon|ginocch|schiena|fascite|sovrappeso)\b/.test(q);
+    const hasExplicitSpeedRaceCue = /\b(gara|gare|racing|competitiv|piastra\s+in\s+carbonio|super[\s-]*scarp|record|pb|vaporfly|alphafly|adios\s*pro|metaspeed|endorphin\s*(?:pro|elite))\b/.test(q);
+    if (hasHeavyOrBeginnerComfortCue && !hasExplicitSpeedRaceCue) {
+      return "max_cushion";
+    }
     if (/\b(mezza\s+maratona|maraton[ae]|gara|gare|racing|competitiv|piastra\s+in\s+carbonio|super[\s-]*scarp|record|pb|21k|42k|vaporfly|alphafly|adios\s*pro|metaspeed|endorphin\s*(?:pro|elite))\b/.test(q)) {
       return "road_racing";
     }
@@ -2247,8 +2539,8 @@ function checkGenderMatch(
   }
 
   const probe = `${canonicalName} ${offerMeta}`.toLowerCase();
-  const hasF = /(?:\b(?:donna|donne|wmns|woman|women|womens|femme|lady|ladies|damen|mujer)\b|\/(?:donna|woman|women|womens|wmns|femme)\/)/.test(probe);
-  const hasM = /(?:\b(?:uomo|uomini|men|mens|homme|herren|hombre)\b|\/(?:uomo|men|mens|homme)\/)/.test(probe);
+  const hasF = /(?:\b(?:donna|donne|wmns|woman|women|womens|female|femme|lady|ladies|damen|mujer)\b|\/(?:donna|woman|women|womens|wmns|femme)\/)/.test(probe);
+  const hasM = /(?:\b(?:uomo|uomini|men|mens|male|homme|herren|hombre)\b|\/(?:uomo|men|mens|homme)\/)/.test(probe);
   if (gReq === "uomo" && hasF && !hasM) return false;
   if (gReq === "donna" && hasM && !hasF) return false;
   return true;
@@ -2263,8 +2555,8 @@ export function offerMatchesGender(
   const gReq = reqGender.trim().toLowerCase();
   if (!gReq || gReq === "unisex" || gReq === "all" || gReq === "tutti") return true;
   const probe = `${rawTitle ?? ""} ${productUrl ?? ""}`.toLowerCase();
-  const hasF = /\b(?:donna|donne|wmns|woman|women|womens|femme|lady|ladies|damen|mujer)\b|\/(?:donna|woman|women|womens|wmns|femme)\//.test(probe);
-  const hasM = /\b(?:uomo|uomini|men|mens|homme|herren|hombre)\b|\/(?:uomo|men|mens|homme)\//.test(probe);
+  const hasF = /\b(?:donna|donne|wmns|woman|women|womens|female|femme|lady|ladies|damen|mujer)\b|\/(?:donna|woman|women|womens|wmns|femme)\//.test(probe);
+  const hasM = /\b(?:uomo|uomini|men|mens|male|homme|herren|hombre)\b|\/(?:uomo|men|mens|homme)\//.test(probe);
   if (gReq === "uomo" && hasF && !hasM) return false;
   if (gReq === "donna" && hasM && !hasF) return false;
   return true;
@@ -2776,7 +3068,8 @@ function scoreAndGateProducts(
     }
     prod.matched_entity_count = matchedEntities;
 
-    const pDigits = new Set<string>(pname.match(/\b\d+\b/g) ?? []);
+    const pnameForDigits = pname.replace(/\b(?:size|taglia|tg\.?|eu|us|uk)\s*\d+(?:[.,]\d+)?\b/gi, " ");
+    const pDigits = new Set<string>(pnameForDigits.match(/\b\d+\b/g) ?? []);
     const digitMatches = queryModelDigits.size > 0
       ? (isComparison
         ? Array.from(queryModelDigits).some((d) => pDigits.has(d))
@@ -2888,7 +3181,7 @@ function scoreAndGateProducts(
           score += 95;
         }
       } else {
-        if (pcat === "trail_running" || /\b(trail|speedcross|trabuco|speedgoat|cascadia|hierro|mafate|tecton|tektrel|garo[eé]|bushido|ultra\s*raptor|wildhorse|zegama|peregrine|prodigio|terrex|hiker|trek)\b/.test(pname)) {
+        if (pcat === "trail_running" || pcat === "outdoor" || /\b(trail|speedcross|trabuco|speedgoat|cascadia|hierro|mafate|tecton|tektrel|garo[eé]|bushido|ultra\s*raptor|wildhorse|zegama|peregrine|prodigio|terrex|hiker|trek|mtn\s*trainer|scarpon[ei]|hiking|mid\s+gtx)\b/.test(pname)) {
           score -= 220;
         } else if (/\b(1080|880|860|rebel|more\s*v|supercomp|clifton|bondi|mach|arahi|rincon|skyflow|pegasus|vomero|structure|vaporfly|alphafly|zoom\s*fly|invincible|novablast|nimbus|cumulus|kayano|superblast|gt\s*2000|ghost|glycerin|adrenaline|hyperion|ride|triumph|endorphin|kinvara|supernova|adizero|boston|ultraboost|wave\s*rider|wave\s*sky|wave\s*inspire|wave\s*rebellion|cloudmonster|cloudsurfer|cloudrunner|cloudboom|velocity\s*nitro|deviate\s*nitro|evo\s*sl|takumi)\b/.test(pname)) {
           score += 65;
@@ -3245,11 +3538,12 @@ export function buildCanonicalMergeKey(canonicalName: string, brand?: string | n
     .replace(/\bzm\b/g, "zoom")
     .replace(/\balphafly\s+next\s*%?\s*(\d+)\b/g, "alphafly $1")
     .replace(/\b(?:zoomx?\s+)?vaporfly(?:\s+next\s*%?)?\s*(\d+)\b/g, "vaporfly $1")
+    .replace(/\badizero\s+sl\s*(\d+)\b/g, "adizero sl $1")
     .replace(/\b(?:eliud\s+kipchoge\s+pink|hakone\s+red\s+blue|hakone\s+blue\s+red|sand\s+purple\s+gold|alabaster\s+yellow\s+gold|splash\s+fire|light\s+strike\s+pro(?:\s+notte)?|lightstrikepro|ekiden|crocus|daikanyama|glam|citron|grigiastro|verdastro|arancioni|marrone|neon|notte|tsukiakari|cobalt|fuchsia|lilac|slate|ivory|teal|coral|obsidian|anthracite|charcoal|medium\s+elettrico|elettrico|carbon\s+cosmic|limelight\s+seedling|sunny\s+sizzle|glm|polvere|brightstride|turbo\s+blk|midnight\s+orange\s+glow|sunny\s+sizzle|carrier)\b/g, " ")
     .replace(/\b2\s+in\s+1\b|\b2\s+1\b/g, "2in1")
     .replace(/\b(cappellino|cappello|berretto)\b/g, "cap")
     .replace(/\b(montre\s+connect[eé]e|activity\s+tracker|monitor\s+frecuencia\s+cardiaca|monitor\s+frequenza\s+cardiaca|connesso|smart\s*trainer|home\s*trainer|smartwatch|sportwatch|orologio|rullo|rulli|amoled|musica)\b/g, (m) => m.toLowerCase() === "musica" ? "music" : " ")
-    .replace(/\b(sneakers?|scarpe|scarpa|sollevamento\s+pesi|trainer|adulto|uomini|uomo|donne|donna|unisex|mens?|womens?|wmns|gara\s+su\s+strada|competizione|da\s+corsa|sportiv[oa]|visiera|grigiastro|notturno|sporco|plata|kaki|blk|occhial[ie]|sunglasses|sole|basket|racchett[ae]|padel|pala)\b/g, " ");
+    .replace(/\b(sneakers?|scarpe|scarpa|neutrali|neutre|neutro|sollevamento\s+pesi|trainer|adulto|uomini|uomo|donne|donna|unisex|mens?|womens?|wmns|gara\s+su\s+strada|competizione|da\s+corsa|sportiv[oa]|visiera|grigiastro|notturno|sporco|plata|kaki|blk|occhial[ie]|sunglasses|sole|basket|racchett[ae]|padel|pala)\b/g, " ");
 
   // Collapse Forerunner 265 Music -> Forerunner 265 (all 265s have Music) and strip noisy watch case sizes like "aqua 46 mm"
   s = s.replace(/\bforerunner\s+265\s+music\b/g, "forerunner 265");
@@ -4191,7 +4485,7 @@ export async function loadChatHistoryContext(
         turn_index: Number(m.turn_index ?? 0),
         query: String(m.query ?? "").trim(),
         is_follow_up: Boolean(m.is_follow_up),
-        summary: typeof m.conversational_summary === "string" ? m.conversational_summary.slice(0, 260) : null,
+        summary: typeof m.conversational_summary === "string" ? m.conversational_summary.slice(0, 400) : null,
         intent: (m.intent_json && typeof m.intent_json === "object")
           ? (m.intent_json as Record<string, unknown>)
           : null,
@@ -4229,6 +4523,8 @@ export async function saveChatTurn(
       searched_queries?: string[];
       spotlight?: unknown;
       follow_up_suggestions?: string[];
+      web_sources?: WebSource[];
+      used_web_search?: boolean;
       is_off_topic?: boolean;
       is_unsafe?: boolean;
     };
@@ -4311,6 +4607,8 @@ export async function saveChatTurn(
         featured_cards: (opts.payload.featured_cards ?? []).slice(0, 4),
         searched_queries: (opts.payload.searched_queries ?? []).slice(0, 6),
         spotlight: opts.payload.spotlight ?? null,
+        web_sources: (opts.payload.web_sources ?? []).slice(0, 5),
+        used_web_search: Boolean(opts.payload.used_web_search),
       },
       follow_up_suggestions_json: opts.payload.follow_up_suggestions ?? [],
       is_off_topic: opts.payload.is_off_topic ?? false,

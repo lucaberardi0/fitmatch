@@ -200,7 +200,7 @@ struct FitMatchEmptyStateView: View {
     var onSuggestionTap: ((String) -> Void)? = nil
     var primaryTitle: String? = nil
     var primaryIcon: String? = nil
-    var primaryColor: Color = .shopDark
+    var primaryColor: Color = .shopPurple
     var onPrimaryTap: (() -> Void)? = nil
     var secondaryTitle: String? = nil
     var secondaryIcon: String? = nil
@@ -302,8 +302,7 @@ struct FitMatchEmptyStateView: View {
                             .foregroundColor(.white)
                             .padding(.horizontal, 22)
                             .frame(height: 44)
-                            .background(primaryColor)
-                            .clipShape(Capsule())
+                            .shopPrimaryPill(color: primaryColor)
                         }
                         .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.92))
                     }

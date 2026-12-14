@@ -211,7 +211,7 @@ private struct ShopFloatingDockOverlay: View {
         Group {
             if !tabVisibility.isHidden {
                 ShopFloatingIslandDock(selectedTab: $selectedTab)
-                    .padding(.bottom, 16)
+                    .padding(.bottom, 12)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -219,7 +219,7 @@ private struct ShopFloatingDockOverlay: View {
     }
 }
 
-// MARK: - Floating Island Dock Component (Revolut-Grade Interactive Glass Pill)
+// MARK: - Floating Island Dock Component (Native iOS 26 Liquid Glass Pill Tab Bar)
 
 struct ShopFloatingIslandDock: View {
     @Binding var selectedTab: Int
@@ -228,125 +228,126 @@ struct ShopFloatingIslandDock: View {
     @State private var dockWidth: CGFloat = 0
 
     var body: some View {
-        HStack(spacing: 34) {
-            // 1. Home
-            dockButton(index: 0) {
-                Image(systemName: "house.fill")
-                    .font(.system(size: 21, weight: .semibold))
+        dockShell
+            .coordinateSpace(name: "dockSpace")
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12, coordinateSpace: .named("dockSpace"))
+                    .onChanged { value in
+                        guard abs(value.translation.width) > abs(value.translation.height) * 1.1,
+                              dockWidth > 0 else { return }
+                        let raw = Int((value.location.x / dockWidth) * 3.0)
+                        let hoveredIndex = min(2, max(0, raw))
+                        if hoveredIndex != selectedTab {
+                            ShopHaptics.tick()
+                            withAnimation(ShopMotion.pillSlide) {
+                                TabCoordinator.shared.selectTab(
+                                    hoveredIndex,
+                                    focusSearch: false,
+                                    fromSource: "dock_scrub",
+                                    haptic: false
+                                )
+                            }
+                        }
+                    }
+            )
+    }
+
+    @ViewBuilder
+    private var dockShell: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 12) {
+                dockTabsRow
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 6)
+            .frame(height: 60)
+            .background(widthReader)
+            .glassEffect(.regular, in: .capsule)
+            .shadow(color: Color.black.opacity(0.08), radius: 16, x: 0, y: 6)
+        } else {
+            dockTabsRow
+                .padding(.horizontal, 7)
+                .padding(.vertical, 6)
+                .frame(height: 60)
+                .background(widthReader)
+                .shopGlassPill(interactive: false)
+                .shadow(color: Color.black.opacity(0.08), radius: 18, x: 0, y: 8)
+        }
+    }
+
+    private var widthReader: some View {
+        GeometryReader { geo in
+            Color.clear
+                .onAppear { dockWidth = geo.size.width }
+                .onChange(of: geo.size.width) { _, w in dockWidth = w }
+        }
+    }
+
+    private var dockTabsRow: some View {
+        HStack(spacing: 4) {
+            dockButton(index: 0, label: "Home") {
+                Image(systemName: selectedTab == 0 ? "house.fill" : "house")
+                    .font(.system(size: 18.5, weight: .semibold))
                     .symbolEffect(.bounce.up.byLayer, value: selectedTab == 0)
             }
 
-            // 2. Search & Assistant (Speech bubble with sparkle)
-            dockButton(index: 1) {
+            dockButton(index: 1, label: "Cerca") {
                 ZStack {
-                    Image(systemName: "bubble.left.fill")
-                        .font(.system(size: 21, weight: .bold))
+                    Image(systemName: selectedTab == 1 ? "bubble.left.fill" : "bubble.left")
+                        .font(.system(size: 18.5, weight: .semibold))
 
                     Image(systemName: "sparkle")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundColor(selectedTab == 1 ? .white : Color(red: 245/255, green: 245/255, blue: 248/255))
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundColor(selectedTab == 1 ? .white : Color.shopPurple)
                         .offset(x: -1, y: -1)
                 }
                 .symbolEffect(.bounce.up.byLayer, value: selectedTab == 1)
             }
 
-            // 3. Salvati (Heart with Wishlist Notification Dot)
-            dockButton(index: 2) {
+            dockButton(index: 2, label: "Salvati") {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: selectedTab == 2 ? "heart.fill" : "heart")
-                        .font(.system(size: 21, weight: selectedTab == 2 ? .bold : .medium))
+                        .font(.system(size: 18.5, weight: .semibold))
                         .symbolEffect(.bounce.up.byLayer, value: selectedTab == 2)
 
                     if wishlist.items.count > 0 {
                         Circle()
                             .fill(Color.shopPurple)
-                            .frame(width: 7, height: 7)
-                            .offset(x: 3, y: -2)
+                            .frame(width: 6.5, height: 6.5)
+                            .offset(x: 3.5, y: -2)
                     }
                 }
             }
         }
-        .padding(.horizontal, 28)
-        .frame(height: 58)
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onAppear { dockWidth = geo.size.width }
-                    .onChange(of: geo.size.width) { _, w in dockWidth = w }
-            }
-        )
-        .background(
-            Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(
-                    Capsule()
-                        .fill(Color.white.opacity(0.86))
-                )
-                .overlay(
-                    Capsule()
-                        .stroke(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.95),
-                                    Color.white.opacity(0.35),
-                                    Color.black.opacity(0.06)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 1
-                        )
-                )
-        )
-        .shadow(color: Color.black.opacity(0.09), radius: 18, x: 0, y: 7)
-        .shadow(color: Color.black.opacity(0.03), radius: 5, x: 0, y: 2)
-        .coordinateSpace(name: "dockSpace")
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 12, coordinateSpace: .named("dockSpace"))
-                .onChanged { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) * 1.1,
-                          dockWidth > 0 else { return }
-                    let raw = Int((value.location.x / dockWidth) * 3.0)
-                    let hoveredIndex = min(2, max(0, raw))
-                    if hoveredIndex != selectedTab {
-                        ShopHaptics.tick()
-                        withAnimation(ShopMotion.pillSlide) {
-                            TabCoordinator.shared.selectTab(
-                                hoveredIndex,
-                                focusSearch: false,
-                                fromSource: "dock_scrub",
-                                haptic: false
-                            )
-                        }
-                    }
-                }
-        )
     }
 
-    private func dockButton<Icon: View>(index: Int, @ViewBuilder icon: () -> Icon) -> some View {
-        Button(action: {
+    private func dockButton<Icon: View>(index: Int, label: String, @ViewBuilder icon: () -> Icon) -> some View {
+        let isSelected = (selectedTab == index)
+        return Button(action: {
             let isSwitchingToSearch = (index == 1)
             TabCoordinator.shared.selectTab(index, focusSearch: isSwitchingToSearch, fromSource: "dock")
             if !isSwitchingToSearch {
                 TabCoordinator.shared.previousTab = nil
             }
         }) {
-            ZStack {
-                if selectedTab == index {
-                    Circle()
-                        .fill(Color.black.opacity(0.055))
-                        .frame(width: 44, height: 44)
+            VStack(spacing: 2) {
+                icon()
+                Text(label)
+                    .font(.system(size: 10, weight: isSelected ? .bold : .semibold, design: .rounded))
+                    .lineLimit(1)
+            }
+            .foregroundColor(isSelected ? Color.shopPurple : Color.shopDark.opacity(0.58))
+            .frame(minWidth: 80, maxHeight: .infinity)
+            .frame(height: 48)
+            .background {
+                if isSelected {
+                    Capsule()
+                        .fill(Color.shopPurple.opacity(0.12))
                         .matchedGeometryEffect(id: "dock_active_pill", in: dockNamespace)
                 }
-
-                icon()
-                    .foregroundColor(selectedTab == index ? Color(red: 20/255, green: 20/255, blue: 24/255) : Color(red: 140/255, green: 140/255, blue: 150/255))
-                    .scaleEffect(selectedTab == index ? 1.08 : 1.0)
-                    .animation(ShopMotion.pillSlide, value: selectedTab)
             }
-            .frame(width: 48, height: 48)
-            .contentShape(Rectangle())
+            .contentShape(Capsule())
         }
-        .buttonStyle(ShopCardPressStyle(scale: 0.88, pressedOpacity: 0.84))
+        .buttonStyle(ShopCardPressStyle(scale: 0.92, pressedOpacity: 0.88))
     }
 }

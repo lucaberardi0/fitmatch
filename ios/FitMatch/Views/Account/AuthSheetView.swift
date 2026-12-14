@@ -101,9 +101,7 @@ struct AuthSheetView: View {
                         .foregroundColor(.white)
                         .frame(maxWidth: .infinity)
                         .frame(height: 52)
-                        .background(Color.shopPurple)
-                        .clipShape(Capsule())
-                        .shadow(color: Color.shopPurple.opacity(0.28), radius: 8, y: 4)
+                        .shopPrimaryPill(color: .shopPurple)
                     }
                     .buttonStyle(ShopCardPressStyle(scale: 0.98, pressedOpacity: 0.92))
                     .disabled(!canSubmit)

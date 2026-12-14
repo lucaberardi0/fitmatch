@@ -323,11 +323,7 @@ struct StoreDetailView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.shopDark)
                     .frame(width: ShopLayout.navButtonSize, height: ShopLayout.navButtonSize)
-                    .background(Color.shopSurface)
-                    .clipShape(Circle())
-                    .overlay(
-                        Circle().stroke(Color.shopBorder, lineWidth: 1)
-                    )
+                    .shopGlassCircle(interactive: true)
             }
             .buttonStyle(ShopCardPressStyle.icon)
 
@@ -356,11 +352,7 @@ struct StoreDetailView: View {
             }
             .padding(.horizontal, 14)
             .frame(height: ShopLayout.navButtonSize)
-            .background(Color.shopSurface)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule().stroke(Color.shopBorder, lineWidth: 1)
-            )
+            .shopGlassPill(interactive: true)
 
             Button(action: {
                 ShopHaptics.tap()
@@ -370,11 +362,7 @@ struct StoreDetailView: View {
                     .font(.system(size: 16, weight: .medium))
                     .foregroundColor(.shopDark)
                     .frame(width: ShopLayout.navButtonSize, height: ShopLayout.navButtonSize)
-                    .background(Color.shopSurface)
-                    .clipShape(Circle())
-                    .overlay(
-                        Circle().stroke(Color.shopBorder, lineWidth: 1)
-                    )
+                    .shopGlassCircle(interactive: true)
             }
             .buttonStyle(ShopCardPressStyle.icon)
         }
@@ -459,15 +447,16 @@ struct StoreDetailView: View {
                         Text(isFollowed ? "Seguito" : "Segui")
                             .font(.system(size: 14, weight: .semibold, design: .rounded))
                     }
-                    .foregroundColor(isFollowed ? .shopDark : .white)
+                    .foregroundColor(isFollowed ? .shopPurple : .white)
                     .padding(.horizontal, 22)
                     .frame(height: 38)
-                    .background(isFollowed ? Color.shopSurface : Color.shopDark)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(isFollowed ? Color.shopPurpleLight : Color.shopPurple)
+                    .clipShape(Capsule())
                     .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(isFollowed ? Color.shopBorder : Color.clear, lineWidth: 1)
+                        Capsule()
+                            .stroke(isFollowed ? Color.shopPurple.opacity(0.25) : Color.clear, lineWidth: 1)
                     )
+                    .shadow(color: isFollowed ? .clear : Color.shopPurple.opacity(0.22), radius: 6, x: 0, y: 2)
                 }
                 .buttonStyle(ShopCardPressStyle.pill)
 
@@ -484,14 +473,9 @@ struct StoreDetailView: View {
                     .foregroundColor(.shopDark)
                     .padding(.horizontal, 18)
                     .frame(height: 38)
-                    .background(Color.shopSurface)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .stroke(Color.shopBorder, lineWidth: 1)
-                    )
+                    .shopSecondaryPill()
                 }
-                .buttonStyle(ShopCardPressStyle(scale: 0.97, pressedOpacity: 0.92))
+                .buttonStyle(ShopCardPressStyle.pill)
             }
             .padding(.top, 4)
         }
@@ -1806,11 +1790,7 @@ struct WriteReviewSheetView: View {
                             Text(isSubmitting ? "Invio in corso..." : "Pubblica recensione")
                                 .font(.system(size: 15, weight: .semibold, design: .rounded))
                         }
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 48)
-                        .background(isSubmitting ? Color.shopTextMuted : Color.shopDark)
-                        .clipShape(Capsule())
+                        .shopPrimaryPill(color: isSubmitting ? .shopTextMuted : .shopPurple)
                     }
                     .disabled(isSubmitting)
                     .buttonStyle(ShopCardPressStyle(scale: 0.98, pressedOpacity: 0.92))

@@ -2449,9 +2449,47 @@ class SupabaseManager: ObservableObject {
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
         for (k, v) in makeHeaders(isPublic: true) { req.setValue(v, forHTTPHeaderField: k) }
 
-        let (data, resp) = try await session.data(for: req)
-        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
+        var responseData: Data? = nil
+        var lastError: Error = URLError(.badServerResponse)
+
+        for attempt in 0..<2 {
+            try Task.checkCancellation()
+            do {
+                let (data, resp) = try await session.data(for: req)
+                guard let http = resp as? HTTPURLResponse else {
+                    lastError = URLError(.badServerResponse)
+                    if attempt == 0 {
+                        try await Task.sleep(nanoseconds: 450_000_000)
+                        continue
+                    }
+                    throw lastError
+                }
+                if (200...299).contains(http.statusCode) {
+                    responseData = data
+                    break
+                }
+                lastError = URLError(.badServerResponse)
+                if [500, 502, 503, 504].contains(http.statusCode), attempt == 0 {
+                    try await Task.sleep(nanoseconds: 450_000_000)
+                    continue
+                }
+                throw lastError
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let urlErr as URLError where urlErr.code == .cancelled {
+                throw urlErr
+            } catch {
+                lastError = error
+                if attempt == 0 {
+                    try await Task.sleep(nanoseconds: 450_000_000)
+                    continue
+                }
+                throw error
+            }
+        }
+
+        guard let data = responseData else {
+            throw lastError
         }
 
         let rows = try JSONDecoder().decode([FollowingFeedRow].self, from: data)
@@ -2993,6 +3031,157 @@ class SupabaseManager: ObservableObject {
             deal_score: r.deal_score,
             last_checked_at: r.last_checked_at
         )
+    }
+
+    private struct PersonalizedDealRow: Codable {
+        let id: String
+        let product_id: String?
+        let store_id: String
+        let store_name: String
+        let raw_title: String
+        let product_canonical_name: String?
+        let product_brand: String?
+        let product_category: String?
+        let product_gender: String?
+        let current_price: Double
+        let original_price: Double?
+        let discount_pct: Double?
+        let product_url: String
+        let image_url: String?
+        let available_sizes: [String]?
+        let size_count: Int?
+        let multi_store_count: Int?
+        let market_min_price: Double?
+        let market_max_price: Double?
+        let cross_store_savings: Double?
+        let is_best_market_price: Bool?
+        let is_all_time_low: Bool?
+        let price_drop_eur: Double?
+        let has_free_shipping: Bool?
+        let shipping_cost: Double?
+        let free_shipping_threshold: Double?
+        let courier: String?
+        let store_rating: Double?
+        let store_formatted_review_count: String?
+        let store_review_count: Int?
+        let store_logo_url: String?
+        let deal_score: Double?
+        let last_checked_at: String?
+        let total_matching: Int?
+    }
+
+    func fetchPersonalizedDealsFeedDirect(
+        shoeSize: String?,
+        apparelSize: String?,
+        sports: [String],
+        brands: [String],
+        followedStores: [String],
+        hiddenStores: [String],
+        gender: String?,
+        limit: Int = 40,
+        offset: Int = 0
+    ) async throws -> (deals: [StoreShowcaseProduct], totalMatching: Int) {
+        guard let rpcUrl = URL(string: "\(restURL)/rpc/get_personalized_deals_feed_v1") else {
+            throw URLError(.badURL)
+        }
+
+        var payload: [String: Any] = [
+            "p_limit": max(1, min(limit, 60)),
+            "p_offset": max(0, offset)
+        ]
+        let cleanShoe = shoeSize?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanApparel = apparelSize?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cleanGender = gender?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if !cleanShoe.isEmpty { payload["p_shoe_size"] = cleanShoe }
+        if !cleanApparel.isEmpty { payload["p_apparel_size"] = cleanApparel }
+        if !sports.isEmpty { payload["p_sports"] = sports }
+        if !brands.isEmpty { payload["p_brands"] = brands }
+        if !followedStores.isEmpty { payload["p_followed_stores"] = followedStores }
+        if !hiddenStores.isEmpty { payload["p_hidden_stores"] = hiddenStores }
+        if cleanGender == "uomo" || cleanGender == "donna" { payload["p_gender"] = cleanGender }
+
+        var req = URLRequest(url: rpcUrl)
+        req.httpMethod = "POST"
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        for (k, v) in makeHeaders(isPublic: true) { req.setValue(v, forHTTPHeaderField: k) }
+
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
+
+        let rows = try JSONDecoder().decode([PersonalizedDealRow].self, from: data)
+        let mapped: [StoreShowcaseProduct] = rows.map { r in
+            let extractedBrand: String = {
+                if let b = r.product_brand?.trimmingCharacters(in: .whitespacesAndNewlines), !b.isEmpty {
+                    return b
+                }
+                return ProductBrandHelper.extractBrand(from: r.raw_title, fallback: r.store_name)
+            }()
+            let cleanTitle = DealTitleSanitizer.clean(
+                r.raw_title,
+                brand: extractedBrand,
+                canonicalName: r.product_canonical_name
+            )
+            let cleanCanonical: String = {
+                if let c = r.product_canonical_name?.trimmingCharacters(in: .whitespacesAndNewlines), !c.isEmpty {
+                    return DealTitleSanitizer.clean(c, brand: extractedBrand)
+                }
+                return cleanTitle
+            }()
+            let resolvedShip: Double = {
+                if let s = r.shipping_cost { return s }
+                if let t = r.free_shipping_threshold, t > 0, r.current_price >= t { return 0.0 }
+                if let rule = DynamicCatalogRegistry.shared.shippingRule(for: r.store_id) {
+                    if let t = r.free_shipping_threshold ?? rule.threshold, r.current_price >= t { return 0.0 }
+                    return rule.standard
+                }
+                return 0.0
+            }()
+            let isFree = r.has_free_shipping ?? (resolvedShip == 0.0)
+            let ratingStr = r.store_rating.map { String(format: "%.1f", $0).replacingOccurrences(of: ".", with: ",") }
+            let revStr = r.store_formatted_review_count ?? r.store_review_count.map { "\($0)" }
+
+            return StoreShowcaseProduct(
+                id: r.id,
+                title: cleanTitle,
+                brand: extractedBrand,
+                image_url: r.image_url,
+                gallery_images: nil,
+                available_sizes: r.available_sizes,
+                current_price: r.current_price,
+                original_price: r.original_price,
+                discount_pct: r.discount_pct,
+                product_url: r.product_url,
+                canonical_name: cleanCanonical,
+                product_id: r.product_id,
+                shipping_cost: resolvedShip,
+                total_price: r.current_price + resolvedShip,
+                is_free_shipping: isFree,
+                shipping_label: isFree ? "Sped. Gratis" : "+ \(String(format: "%.2f", resolvedShip)) €",
+                free_shipping_threshold: r.free_shipping_threshold,
+                courier: r.courier,
+                store_id: r.store_id.lowercased(),
+                store_name: r.store_name,
+                store_rating: ratingStr,
+                store_review_count: revStr,
+                store_logo_url: r.store_logo_url,
+                product_category: r.product_category,
+                product_gender: r.product_gender,
+                size_count: r.size_count ?? r.available_sizes?.count,
+                multi_store_count: r.multi_store_count,
+                market_min_price: r.market_min_price,
+                market_max_price: r.market_max_price,
+                cross_store_savings: r.cross_store_savings,
+                is_best_market_price: r.is_best_market_price,
+                is_all_time_low: r.is_all_time_low,
+                price_drop_eur: r.price_drop_eur,
+                deal_score: r.deal_score,
+                last_checked_at: r.last_checked_at
+            )
+        }
+        let total = rows.first?.total_matching ?? (offset + mapped.count)
+        return (mapped, total)
     }
 
     func fetchTopDealsCrossStoreDirect(
@@ -4245,7 +4434,9 @@ class SupabaseManager: ObservableObject {
             comparative_cards: Array((response.comparative_cards ?? []).prefix(5)),
             featured_cards: Array((response.featured_cards ?? []).prefix(4)),
             searched_queries: Array((response.searched_queries ?? []).prefix(6)),
-            spotlight: response.spotlight
+            spotlight: response.spotlight,
+            web_sources: response.web_sources.map { Array($0.prefix(5)) },
+            used_web_search: response.used_web_search
         )
 
         let msgPayload = MessageInsertPayload(

@@ -233,10 +233,10 @@ struct PriceAlertSheet: View {
                                                 .padding(.horizontal, 10)
                                                 .padding(.vertical, 7)
                                                 .frame(maxWidth: .infinity)
-                                                .background(selectedPreset == preset ? Color.shopDark : Color.shopSurfaceElevated)
-                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                .background(selectedPreset == preset ? Color.shopPurple : Color.shopSurfaceElevated)
+                                                .clipShape(Capsule())
                                         }
-                                        .buttonStyle(.plain)
+                                        .buttonStyle(ShopCardPressStyle.pill)
                                     }
                                 }
                             }
@@ -333,7 +333,7 @@ struct PriceAlertSheet: View {
                                                         .foregroundColor(selectedSize == sz ? .white : .shopDark)
                                                         .padding(.horizontal, 13)
                                                         .padding(.vertical, 6.5)
-                                                        .background(selectedSize == sz ? Color.shopDark : Color.shopSurfaceElevated)
+                                                        .background(selectedSize == sz ? Color.shopPurple : Color.shopSurfaceElevated)
                                                         .clipShape(Capsule())
                                                 }
                                                 .buttonStyle(.plain)
@@ -359,8 +359,7 @@ struct PriceAlertSheet: View {
                             .foregroundColor(.white)
                             .frame(maxWidth: .infinity)
                             .frame(height: 50)
-                            .background(isAlertEnabled ? Color.shopPurple : Color.shopDark)
-                            .clipShape(Capsule())
+                            .shopPrimaryPill(color: isAlertEnabled ? Color.shopPurple : Color.shopDark)
                     }
                     .buttonStyle(ShopCardPressStyle(scale: 0.98, pressedOpacity: 0.92))
                     .padding(.top, 4)
