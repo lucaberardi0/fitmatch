@@ -2,8 +2,8 @@ name: FitMatch Stale Catalog Sweep
 
 on:
   schedule:
-    # Twice-daily sweep of large non-Awin stores to keep long-tail catalogs fresh
-    - cron: "17 10,18 * * *"
+    # Daily sweep of large non-Awin stores to keep long-tail catalogs fresh
+    - cron: "17 14 * * *"
   workflow_dispatch:
     inputs:
       stores:
@@ -14,7 +14,7 @@ on:
       stale_refresh_limit:
         description: "Oldest existing DB offers to live-refresh per store"
         required: false
-        default: "600"
+        default: "350"
         type: string
       verify_limit:
         description: "Stalest active offers to audit for 404/OOS per store"
@@ -94,7 +94,7 @@ jobs:
           SCRAPER_PROXY_STORES: ${{ secrets.SCRAPER_PROXY_STORES }}
           SCRAPER_PROXY_NENCINI: ${{ secrets.SCRAPER_PROXY_NENCINI }}
           SCRAPER_PROXY_SPORTLER: ${{ secrets.SCRAPER_PROXY_SPORTLER }}
-          STALE_REFRESH_LIMIT: ${{ inputs.stale_refresh_limit || '600' }}
+          STALE_REFRESH_LIMIT: ${{ inputs.stale_refresh_limit || '350' }}
           VERIFY_LIMIT: ${{ inputs.verify_limit || '80' }}
         run: |
           python3 scripts/matrix_sync_store.py \

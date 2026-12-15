@@ -484,7 +484,7 @@ struct ShopAgentThinkingCardView: View {
             SearchThinkingStep(
                 id: "init",
                 status: .running,
-                title: "Sto pensando…",
+                title: "Analisi della domanda",
                 detail: localDetail,
                 elapsedMs: nil
             )
@@ -504,6 +504,9 @@ struct ShopAgentThinkingCardView: View {
 
         if id == "init" || id == "context" || id == "parse" || lowerTitle.contains("analizz") || lowerTitle.contains("recupero") || lowerTitle.contains("interpret") {
             return "Sto pensando…"
+        }
+        if id == "model_resolve" || lowerTitle.contains("identifico il modello") || lowerTitle.contains("modello identificato") {
+            return active.status == .done ? "Cerco il modello trovato…" : "Identifico il modello…"
         }
         if id == "catalog" || lowerTitle.contains("cerco") || lowerTitle.contains("catalogo") {
             return active.status == .done ? "Confronto i prezzi…" : "Cerco prodotti…"
@@ -553,7 +556,18 @@ struct ShopAgentThinkingCardView: View {
                             .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     }
 
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 8)
+
+                    TimelineView(.periodic(from: startedAt, by: 1.0)) { context in
+                        let elapsed = max(0, Int(context.date.timeIntervalSince(startedAt)))
+                        if elapsed >= 1 {
+                            Text("\(elapsed)s")
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundColor(.shopTextMuted.opacity(0.75))
+                                .transition(.opacity)
+                        }
+                    }
                 }
                 .contentShape(Rectangle())
             }
@@ -568,7 +582,7 @@ struct ShopAgentThinkingCardView: View {
 
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: isDone ? "checkmark" : (isRunning ? "circle.fill" : "minus"))
-                                .font(.system(size: isRunning ? 6 : 9.5, weight: .bold))
+                                .font(.system(size: isRunning ? 6.5 : 9.5, weight: .bold))
                                 .foregroundColor(isDone || isRunning ? .shopPurple : .shopTextMuted)
                                 .frame(width: 12, height: 16)
 
@@ -594,7 +608,7 @@ struct ShopAgentThinkingCardView: View {
                         .frame(width: 1.5),
                     alignment: .leading
                 )
-                .padding(.leading, 8)
+                .padding(.leading, 8.25)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
@@ -719,35 +733,41 @@ struct ShopSearchRecentChatsSkeletonSection: View {
     var rowCount: Int = 3
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             ShopSkeletonTextLine(width: 184, height: 19, cornerRadius: 6)
                 .padding(.horizontal, ShopLayout.screenPadding)
 
-            VStack(spacing: 10) {
+            VStack(spacing: 0) {
                 ForEach(0..<rowCount, id: \.self) { index in
-                    HStack(spacing: 13) {
-                        ShopSkeletonBlock(cornerRadius: 13, width: 48, height: 48)
+                    HStack(spacing: 12) {
+                        ShopSkeletonBlock(cornerRadius: 12, width: 44, height: 44)
 
                         VStack(alignment: .leading, spacing: 6) {
-                            ShopSkeletonTextLine(width: index == 1 ? 190 : 155, height: 14, cornerRadius: 5)
-                            ShopSkeletonTextLine(width: index == 2 ? 120 : 92, height: 11, cornerRadius: 4)
+                            ShopSkeletonTextLine(width: index == 1 ? 185 : 150, height: 14, cornerRadius: 5)
+                            ShopSkeletonTextLine(width: index == 2 ? 115 : 88, height: 11, cornerRadius: 4)
                         }
 
                         Spacer(minLength: 6)
 
-                        ShopSkeletonBlock(cornerRadius: 3, width: 8, height: 13)
+                        ShopSkeletonBlock(cornerRadius: 3, width: 8, height: 12)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 11)
-                    .background(Color.white)
-                    .cornerRadius(16)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(Color.black.opacity(0.06), lineWidth: 1)
-                    )
-                    .shadow(color: Color.black.opacity(0.03), radius: 8, y: 2)
+
+                    if index < rowCount - 1 {
+                        Divider()
+                            .background(Color.black.opacity(0.06))
+                            .padding(.leading, 68)
+                    }
                 }
             }
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.shopBorder, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.03), radius: 8, x: 0, y: 2)
             .padding(.horizontal, ShopLayout.screenPadding)
         }
     }

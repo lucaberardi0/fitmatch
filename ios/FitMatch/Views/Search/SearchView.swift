@@ -90,6 +90,8 @@ struct SearchView: View {
 
     @State private var resultsViewMode: SearchResultsViewMode = .byModel
     @State private var expandedSectionSheet: CuratedProductSection? = nil
+    @Namespace private var searchModeNamespace
+    @State private var copiedTurnId: String? = nil
 
     // User Recent Activity & Preferences
     @ObservedObject private var recentManager = RecentActivityManager.shared
@@ -463,7 +465,10 @@ struct SearchView: View {
                             aiDeepDiveContentView
                         }
 
+                        SearchBottomFadeScrim(height: 96)
+                            .zIndex(15)
                         followUpInputBar(isModalSheet: true)
+                            .zIndex(25)
                     }
                     .background(Color.white)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -508,7 +513,7 @@ struct SearchView: View {
                     }
                 }
             }
-            .onChange(of: tabCoordinator.selectedTab) { newTab in
+            .onChange(of: tabCoordinator.selectedTab) { _, newTab in
                 if newTab == 1 {
                     consumePendingCoordinatorIntents()
                     Task {
@@ -520,7 +525,7 @@ struct SearchView: View {
                     tabVisibility.setHidden(false, for: "search_input")
                 }
             }
-            .onChange(of: isSearchFieldFocused) { focused in
+            .onChange(of: isSearchFieldFocused) { _, focused in
                 if focused {
                     wasSearchKeyboardActive = true
                 } else if !isFollowUpFieldFocused && !keyboardObserver.isKeyboardVisible {
@@ -528,7 +533,7 @@ struct SearchView: View {
                 }
                 updateTabBarVisibility()
             }
-            .onChange(of: isFollowUpFieldFocused) { focused in
+            .onChange(of: isFollowUpFieldFocused) { _, focused in
                 if focused {
                     wasSearchKeyboardActive = true
                 } else if !isSearchFieldFocused && !keyboardObserver.isKeyboardVisible {
@@ -536,7 +541,7 @@ struct SearchView: View {
                 }
                 updateTabBarVisibility()
             }
-            .onChange(of: keyboardObserver.isKeyboardVisible) { visible in
+            .onChange(of: keyboardObserver.isKeyboardVisible) { _, visible in
                 if !visible {
                     wasSearchKeyboardActive = false
                 }
@@ -581,12 +586,14 @@ struct SearchView: View {
                 hideAllKeyboards()
             }
             .task {
+                if !searchText.isEmpty && !hasSearched {
+                    let forceDeepDiveTest = ProcessInfo.processInfo.arguments.contains("-testAiSearchDeepDive")
+                        || ProcessInfo.processInfo.arguments.contains("-testAiSearchScrolled")
+                    executeSearch(explicitModeOverride: forceDeepDiveTest ? "deep_dive" : nil)
+                }
                 async let syncRecent: Void = recentManager.syncFromDatabase()
                 async let loadChats: Void = loadSavedChatSessions()
                 _ = await (syncRecent, loadChats)
-                if !searchText.isEmpty && !hasSearched {
-                    executeSearch()
-                }
             }
         }
     }
@@ -667,7 +674,7 @@ struct SearchView: View {
                             .transition(.opacity)
                     }
 
-                    Spacer(minLength: 150)
+                    Spacer(minLength: 176)
                 }
                 .padding(.top, 10)
                 .animation(.easeOut(duration: 0.24), value: recentManager.isSyncingDatabase)
@@ -687,17 +694,24 @@ struct SearchView: View {
             }
             }
 
+            SearchBottomFadeScrim(
+                height: (wasSearchKeyboardActive || isAnyKeyboardFocused) && keyboardObserver.effectiveKeyboardOffset > 0 ? 104 : 172
+            )
+            .zIndex(15)
+
             // Autocomplete live suggestions overlay when typing
             if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasSearched {
                 liveSearchSuggestionsCard
                     .padding(.horizontal, 16)
-                    .padding(.bottom, floatingBarBottomPadding + 70)
+                    .padding(.bottom, floatingBarBottomPadding + 68)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(20)
             }
 
             // Floating Bottom Search Pill Bar
             floatingSearchInputBar
                 .padding(.bottom, floatingBarBottomPadding)
+                .zIndex(25)
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
     }
@@ -785,7 +799,8 @@ struct SearchView: View {
 
     // MARK: - Section 2: Conversazioni recenti (Persistent DB Chats)
     private var savedChatSessionsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let visibleSessions = Array(savedChatSessions.prefix(5))
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Text("Conversazioni recenti")
                     .font(.system(size: 19, weight: .bold))
@@ -795,11 +810,24 @@ struct SearchView: View {
             }
             .padding(.horizontal, ShopLayout.screenPadding)
 
-            VStack(spacing: 10) {
-                ForEach(savedChatSessions.prefix(5)) { session in
+            VStack(spacing: 0) {
+                ForEach(Array(visibleSessions.enumerated()), id: \.element.id) { idx, session in
                     savedChatSessionRow(session)
+
+                    if idx < visibleSessions.count - 1 {
+                        Divider()
+                            .background(Color.black.opacity(0.06))
+                            .padding(.leading, 68)
+                    }
                 }
             }
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.shopBorder, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.03), radius: 8, x: 0, y: 2)
             .padding(.horizontal, ShopLayout.screenPadding)
         }
     }
@@ -853,69 +881,64 @@ struct SearchView: View {
         return Button(action: {
             restoreChatSession(session)
         }) {
-            HStack(spacing: 13) {
+            HStack(spacing: 12) {
                 if let imgUrl = session.preview_image_url, !imgUrl.isEmpty {
                     ShopProductThumbnail(
                         imageUrl: imgUrl,
                         systemIcon: "bubble.left.and.bubble.right.fill",
-                        cornerRadius: 13,
-                        size: CGSize(width: 48, height: 48)
+                        cornerRadius: 12,
+                        size: CGSize(width: 44, height: 44)
                     )
                 } else {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color.shopPurple.opacity(0.12), Color.shopPurple.opacity(0.05)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 48, height: 48)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.shopPurpleLight)
+                            .frame(width: 44, height: 44)
 
-                        Image(systemName: "bubble.left.and.bubble.right")
-                            .font(.system(size: 17, weight: .semibold))
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 16, weight: .semibold))
                             .foregroundColor(.shopPurple)
                     }
                 }
 
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(session.title)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 14.5, weight: .semibold))
                         .foregroundColor(.shopDark)
                         .lineLimit(1)
 
                     if let sub = cleanSubtitle {
                         Text(sub)
                             .font(.system(size: 12.5, weight: .regular))
-                            .foregroundColor(Color(red: 110/255, green: 110/255, blue: 124/255))
+                            .foregroundColor(.shopTextMuted)
                             .lineLimit(1)
                     }
-
-                    Text(turnsCount > 1 ? "\(turnsCount) messaggi · \(session.formattedUpdatedDate)" : session.formattedUpdatedDate)
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundColor(Color(red: 145/255, green: 145/255, blue: 158/255))
-                        .lineLimit(1)
                 }
 
                 Spacer(minLength: 6)
 
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(session.formattedUpdatedDate)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(Color(red: 150/255, green: 150/255, blue: 162/255))
+                        .lineLimit(1)
+
+                    if turnsCount > 1 {
+                        Text("\(turnsCount) msg")
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(.shopPurple)
+                    }
+                }
+
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(Color(red: 175/255, green: 175/255, blue: 185/255))
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 11)
-            .background(Color.white)
-            .cornerRadius(16)
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(Color.black.opacity(0.06), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.03), radius: 8, y: 2)
             .contentShape(Rectangle())
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(ShopCardPressStyle.row)
         .contextMenu {
             Button(role: .destructive) {
                 deleteSavedChatSession(session)
@@ -1029,25 +1052,53 @@ struct SearchView: View {
     }
 
     // MARK: - Autocomplete Live Suggestions Overlay
+    private func isAdvisorySuggestion(_ text: String) -> Bool {
+        let low = text.lowercased()
+        return low.contains("?")
+            || low.contains("sotto")
+            || low.contains("miglior")
+            || low.contains("confront")
+            || low.contains("economich")
+            || low.contains("senza")
+            || low.contains("consigl")
+            || low.contains(" per ")
+    }
+
+    private func highlightedSuggestionText(_ text: String, query: String) -> AttributedString {
+        var attr = AttributedString(text)
+        attr.foregroundColor = .shopDark
+        let cleanQ = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanQ.isEmpty else { return attr }
+        if let range = attr.range(of: cleanQ, options: [.caseInsensitive, .diacriticInsensitive]) {
+            attr[range].font = .system(size: 14.5, weight: .bold)
+            attr[range].foregroundColor = .shopPurple
+        }
+        return attr
+    }
+
     private var liveSearchSuggestionsCard: some View {
-        let suggestions = filteredSuggestions(for: searchText)
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suggestions = Array(filteredSuggestions(for: searchText).prefix(5))
+        let showAskAiRow = trimmed.count >= 4 && !(suggestions.first?.caseInsensitiveCompare(trimmed) == .orderedSame)
         return Group {
-            if !suggestions.isEmpty {
+            if !suggestions.isEmpty || showAskAiRow {
                 VStack(spacing: 0) {
-                    ForEach(Array(suggestions.prefix(4).enumerated()), id: \.offset) { idx, suggestion in
+                    ForEach(Array(suggestions.enumerated()), id: \.offset) { idx, suggestion in
+                        let isAiIntent = isAdvisorySuggestion(suggestion)
                         Button(action: {
+                            ShopHaptics.tap()
                             searchText = suggestion
                             isSearchFieldFocused = false
                             handleSearchOrComparison(query: suggestion)
                         }) {
                             HStack(spacing: 12) {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(Color(red: 140/255, green: 140/255, blue: 150/255))
+                                Image(systemName: isAiIntent ? "sparkles" : "magnifyingglass")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundColor(isAiIntent ? .shopPurple : Color(red: 140/255, green: 140/255, blue: 150/255))
+                                    .frame(width: 20)
 
-                                Text(suggestion)
+                                Text(highlightedSuggestionText(suggestion, query: trimmed))
                                     .font(.system(size: 14.5, weight: .medium))
-                                    .foregroundColor(.shopDark)
                                     .lineLimit(1)
 
                                 Spacer()
@@ -1062,26 +1113,66 @@ struct SearchView: View {
                                 }
                                 .buttonStyle(PlainButtonStyle())
                             }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 11)
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 10.5)
                         }
-                        .buttonStyle(PlainButtonStyle())
+                        .buttonStyle(ShopCardPressStyle.row)
 
-                        if idx < min(3, suggestions.count - 1) {
+                        if idx < suggestions.count - 1 || showAskAiRow {
                             Divider()
-                                .padding(.leading, 42)
+                                .background(Color.black.opacity(0.06))
+                                .padding(.leading, 47)
                         }
+                    }
+
+                    if showAskAiRow {
+                        Button(action: {
+                            ShopHaptics.tap()
+                            isSearchFieldFocused = false
+                            handleSearchOrComparison(query: trimmed)
+                        }) {
+                            HStack(spacing: 12) {
+                                Circle()
+                                    .fill(Color.shopPurpleLight)
+                                    .frame(width: 24, height: 24)
+                                    .overlay(
+                                        Image(systemName: "sparkles")
+                                            .font(.system(size: 11, weight: .bold))
+                                            .foregroundColor(.shopPurple)
+                                    )
+
+                                Text("Chiedi all'AI: «\(trimmed)»")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(.shopPurple)
+                                    .lineLimit(1)
+
+                                Spacer()
+
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .foregroundColor(.shopPurple)
+                            }
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 11.5)
+                            .background(Color.shopPurpleLight.opacity(0.32))
+                        }
+                        .buttonStyle(ShopCardPressStyle.row)
                     }
                 }
                 .background(
-                    RoundedRectangle(cornerRadius: 18)
-                        .fill(Color.white)
-                        .shadow(color: Color.black.opacity(0.12), radius: 14, y: 4)
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(.ultraThinMaterial)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 18)
-                                .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .fill(Color.white.opacity(0.92))
                         )
                 )
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(Color.black.opacity(0.07), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.11), radius: 18, x: 0, y: 6)
             }
         }
     }
@@ -1156,20 +1247,26 @@ struct SearchView: View {
 
     // MARK: - Floating Bottom Search Bar
     private var floatingSearchInputBar: some View {
-        HStack(spacing: 10) {
-            // Main Pill
+        let hasText = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let showDismiss = isSearchFieldFocused || (wasSearchKeyboardActive && keyboardObserver.isKeyboardVisible)
+        return HStack(spacing: 10) {
+            // Main Liquid Glass Pill
             HStack(spacing: 10) {
                 Button(action: {
+                    ShopHaptics.tap()
                     hideAllKeyboards()
                     showVisualSearch = true
                 }) {
                     Image(systemName: "camera")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundColor(Color(red: 110/255, green: 110/255, blue: 120/255))
+                        .font(.system(size: 16.5, weight: .medium))
+                        .foregroundColor(Color(red: 95/255, green: 95/255, blue: 108/255))
+                        .frame(width: 36, height: 36)
+                        .background(Color.black.opacity(0.04))
+                        .clipShape(Circle())
                 }
-                .padding(.leading, 4)
+                .buttonStyle(ShopCardPressStyle.icon)
 
-                TextField("Cerca o chiedi qualsiasi cosa...", text: $searchText)
+                TextField("Cerca prodotti o chiedi all'AI...", text: $searchText)
                     .font(.system(size: 16))
                     .foregroundColor(.shopDark)
                     .focused($isSearchFieldFocused)
@@ -1190,61 +1287,57 @@ struct SearchView: View {
                 }
 
                 Button(action: {
+                    ShopHaptics.tap()
                     handleSearchOrComparison(query: searchText)
                 }) {
                     Circle()
-                        .fill(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color(red: 235/255, green: 235/255, blue: 238/255) : Color.shopDark)
+                        .fill(hasText ? Color.shopPurple : Color.shopSurfaceElevated)
                         .frame(width: 36, height: 36)
                         .overlay(
-                            Image(systemName: "arrow.right")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color(red: 140/255, green: 140/255, blue: 150/255) : .white)
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 14.5, weight: .bold))
+                                .foregroundColor(hasText ? .white : Color(red: 145/255, green: 145/255, blue: 156/255))
                         )
+                        .shadow(color: hasText ? Color.shopPurple.opacity(0.24) : .clear, radius: 6, y: 2)
                 }
-                .disabled(searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .buttonStyle(ShopCardPressStyle.icon)
+                .disabled(!hasText)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.leading, 10)
+            .padding(.trailing, 10)
+            .padding(.vertical, 9)
             .frame(minHeight: 56)
-            .background(Color.white)
-            .cornerRadius(28)
-            .overlay(
-                RoundedRectangle(cornerRadius: 28)
-                    .stroke(Color.black.opacity(0.12), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.08), radius: 10, y: 3)
-            .contentShape(Rectangle())
+            .shopGlassPill(interactive: true, fallbackFill: Color.white.opacity(0.92))
+            .contentShape(Capsule())
             .onTapGesture {
                 if !isSearchFieldFocused {
                     isSearchFieldFocused = true
                 }
             }
 
-            // Dismiss Button (Image 1: circular button with 'X' right next to capsule when typing/focused)
-            if isSearchFieldFocused || (wasSearchKeyboardActive && keyboardObserver.isKeyboardVisible) {
+            // Dismiss Button (circular Liquid Glass button next to capsule when keyboard/focus active)
+            if showDismiss {
                 Button(action: {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    ShopHaptics.tap()
                     hideAllKeyboards()
                 }) {
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 56, height: 56)
-                        .overlay(
-                            Circle()
-                                .stroke(Color.black.opacity(0.12), lineWidth: 1)
-                        )
-                        .overlay(
-                            Image(systemName: "xmark")
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundColor(.shopDark)
-                        )
-                        .shadow(color: Color.black.opacity(0.08), radius: 10, y: 3)
+                    ZStack {
+                        Color.clear
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundColor(.shopDark)
+                    }
+                    .frame(width: 56, height: 56)
+                    .contentShape(Circle())
+                    .shopGlassCircle(interactive: true, fallbackFill: Color.white.opacity(0.94))
                 }
+                .buttonStyle(ShopCardPressStyle.icon)
+                .contentShape(Circle())
                 .transition(.scale.combined(with: .opacity))
             }
         }
         .padding(.horizontal, 16)
-        .animation(.easeOut(duration: 0.22), value: isSearchFieldFocused || (wasSearchKeyboardActive && keyboardObserver.isKeyboardVisible))
+        .animation(.easeOut(duration: 0.22), value: showDismiss)
     }
 
     // MARK: - Dual-Mode Results Container View
@@ -1264,9 +1357,17 @@ struct SearchView: View {
 
             // Bottom Sticky Bar: full follow-up bar in Agent mode, or Shop floating AI teaser bar in Classic mode
             if isDeepDiveMode {
+                SearchBottomFadeScrim(
+                    height: (wasSearchKeyboardActive || isAnyKeyboardFocused) && keyboardObserver.effectiveKeyboardOffset > 0 ? 96 : 172
+                )
+                .zIndex(15)
                 stickyFollowUpInputBar
+                    .zIndex(25)
             } else if !isLoading && !filteredAndSortedResults.isEmpty {
+                SearchBottomFadeScrim(height: 228, solidStartLocation: 0.24)
+                    .zIndex(15)
                 classicFloatingAiTeaserBar
+                    .zIndex(25)
             }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -1276,77 +1377,102 @@ struct SearchView: View {
         let cleaned = conversationalSummary
             .replacingOccurrences(of: "**", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let raw: String
         if !cleaned.isEmpty {
-            return cleaned
+            raw = cleaned
+        } else {
+            let qTitle = rootQuery.isEmpty ? searchText : rootQuery
+            raw = "Ho trovato \(filteredAndSortedResults.count) offerte per \(qTitle)"
         }
-        let qTitle = rootQuery.isEmpty ? searchText : rootQuery
-        return "Ho trovato \(filteredAndSortedResults.count) offerte per \(qTitle)"
+        let maxLen = 58
+        guard raw.count > maxLen else { return raw }
+        let prefix = String(raw.prefix(maxLen))
+        if let lastSpace = prefix.lastIndex(of: " "), prefix.distance(from: prefix.startIndex, to: lastSpace) >= 34 {
+            return String(prefix[..<lastSpace]) + "…"
+        }
+        return prefix + "…"
     }
 
     private var classicFloatingAiTeaserBar: some View {
-        Button(action: {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let frontProduct = filteredAndSortedResults.first
+        let backProduct = filteredAndSortedResults.count > 1 ? filteredAndSortedResults[1] : nil
+        return Button(action: {
+            ShopHaptics.tap()
             openAgentSheetFromClassic()
         }) {
-            HStack(spacing: 11) {
-                if let firstImg = filteredAndSortedResults.first?.image_url, let url = URL(string: firstImg) {
-                    ShopCachedAsyncImage(url: url, maxPixelSize: 160) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFit()
-                        } else {
-                            Color.shopSurface
+            HStack(alignment: .center, spacing: 14) {
+                // Stacked 2-card product thumbnail deck (matches Shop bottom agent teaser)
+                ZStack(alignment: .center) {
+                    if let backImg = backProduct?.cardImageUrl, let backUrl = URL(string: backImg) {
+                        ShopCachedAsyncImage(url: backUrl, maxPixelSize: 160) { phase in
+                            if let image = phase.image {
+                                image.resizable().scaledToFit().padding(3)
+                            } else {
+                                Color.white
+                            }
                         }
-                    }
-                    .frame(width: 42, height: 42)
-                    .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Color.black.opacity(0.08), lineWidth: 1)
-                    )
-                } else {
-                    Circle()
-                        .fill(Color.shopPurpleLight)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 44, height: 44)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                         .overlay(
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundColor(.shopPurple)
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .stroke(Color.black.opacity(0.06), lineWidth: 1)
                         )
+                        .shadow(color: Color.black.opacity(0.08), radius: 5, x: 0, y: 2)
+                        .scaleEffect(0.90)
+                        .offset(y: 7)
+                    }
+
+                    if let frontImg = frontProduct?.cardImageUrl, let frontUrl = URL(string: frontImg) {
+                        ShopCachedAsyncImage(url: frontUrl, maxPixelSize: 180) { phase in
+                            if let image = phase.image {
+                                image.resizable().scaledToFit().padding(4)
+                            } else {
+                                Color.shopSurface
+                            }
+                        }
+                        .frame(width: 48, height: 48)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(Color.black.opacity(0.06), lineWidth: 1)
+                        )
+                        .shadow(color: Color.black.opacity(0.10), radius: 7, x: 0, y: 3)
+                    } else {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.shopPurpleLight)
+                            .frame(width: 46, height: 46)
+                            .overlay(
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 16, weight: .bold))
+                                    .foregroundColor(.shopPurple)
+                            )
+                            .shadow(color: Color.black.opacity(0.08), radius: 6, x: 0, y: 2)
+                    }
                 }
+                .frame(width: 50, height: 56)
 
                 (
-                    Text(plainTeaserPreviewText() + "  ")
-                        .font(.system(size: 13.5, weight: .regular))
+                    Text(plainTeaserPreviewText())
+                        .font(.system(size: 15, weight: .regular))
                         .foregroundColor(.shopDark)
-                    + Text("Visualizza altro ›")
-                        .font(.system(size: 13.5, weight: .semibold))
+                    + Text(" Visualizza altro ›")
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.shopPurple)
                 )
+                .lineSpacing(3)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
 
-                Spacer(minLength: 2)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .fill(Color.white.opacity(0.82))
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(Color.black.opacity(0.08), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.10), radius: 14, x: 0, y: 4)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(ShopCardPressStyle(scale: 0.985, pressedOpacity: 0.95))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 86)
+        .buttonStyle(ShopCardPressStyle(scale: 0.985, pressedOpacity: 0.90))
+        .padding(.bottom, 92)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
@@ -1449,48 +1575,108 @@ struct SearchView: View {
 
     // MARK: - AI Deep Dive: Minimal Shop-Style Header Chrome (Screenshots 1–4)
     private var aiDeepDiveHeaderBar: some View {
-        HStack(spacing: 12) {
-            Button(action: {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                resetToSearchTyping(keepText: false)
-            }) {
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 40, height: 40)
-                    .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 1))
-                    .overlay(
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 14.5, weight: .semibold))
-                            .foregroundColor(.shopDark)
-                    )
-                    .shadow(color: Color.black.opacity(0.05), radius: 6, y: 2)
-            }
-            .buttonStyle(.plain)
+        let lastTurn = conversationTurns.last
+        let canSwitchToClassic = !isLoading
+            && lastTurn != nil
+            && lastTurn?.isConversationalAdvice == false
+            && lastTurn?.isOffTopic == false
+            && lastTurn?.isUnsafe == false
+            && !(lastTurn?.searchResults.isEmpty ?? true)
+        let isPureAdvisor = !isLoading && lastTurn?.isConversationalAdvice == true
 
-            Spacer()
+        return ZStack {
+            HStack(spacing: 12) {
+                Button(action: {
+                    ShopHaptics.tap()
+                    resetToSearchTyping(keepText: false, focusKeyboard: false)
+                }) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundColor(.shopDark)
+                        .shopNavCircle(size: 40)
+                }
+                .buttonStyle(ShopCardPressStyle.icon)
 
-            // New search / compose button (matches Shop top-right circular button)
-            Button(action: {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                resetToSearchTyping(keepText: false)
-            }) {
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 40, height: 40)
-                    .overlay(Circle().stroke(Color.black.opacity(0.08), lineWidth: 1))
-                    .overlay(
-                        Image(systemName: "square.and.pencil")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.shopDark)
-                    )
-                    .shadow(color: Color.black.opacity(0.05), radius: 6, y: 2)
+                Spacer()
+
+                // New search / compose button (matches Shop top-right circular button)
+                Button(action: {
+                    ShopHaptics.tap()
+                    resetToSearchTyping(keepText: false, focusKeyboard: true)
+                }) {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(.shopDark)
+                        .shopNavCircle(size: 40)
+                }
+                .buttonStyle(ShopCardPressStyle.icon)
             }
-            .buttonStyle(.plain)
+
+            if canSwitchToClassic, let turn = lastTurn {
+                HStack(spacing: 2) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("AI")
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.shopPurple))
+
+                    Button {
+                        ShopHaptics.tap()
+                        self.searchResults = turn.searchResults
+                        self.userForcedClassicMode = true
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            self.isDeepDiveMode = false
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "list.bullet")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("Lista")
+                                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        }
+                        .foregroundColor(.shopDark.opacity(0.75))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(3)
+                .background(Color.shopSurfaceElevated)
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(Color.black.opacity(0.05), lineWidth: 1)
+                )
+            } else if isPureAdvisor {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11, weight: .bold))
+                    Text("Consulente AI")
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                }
+                .foregroundColor(.shopPurple)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.shopPurpleLight)
+                .clipShape(Capsule())
+            }
         }
         .padding(.horizontal, ShopLayout.screenPadding)
         .padding(.top, 6)
-        .padding(.bottom, 6)
-        .background(Color.white.opacity(0.96))
+        .padding(.bottom, 8)
+        .background(
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.white.opacity(0.84))
+                .overlay(alignment: .bottom) {
+                    Divider().opacity(0.4)
+                }
+        )
         .zIndex(10)
     }
 
@@ -1637,7 +1823,7 @@ struct SearchView: View {
                                 }
 
                                 // Spacing at bottom for floating follow-up bar and dock
-                                Spacer(minLength: 130)
+                                Spacer(minLength: 184)
                             }
                         }
                     }
@@ -1649,7 +1835,7 @@ struct SearchView: View {
                             }
                         }
                     )
-                    .onChange(of: conversationTurns.count) { _ in
+                    .onChange(of: conversationTurns.count) { _, _ in
                         if let lastTurn = conversationTurns.last, lastTurn.isFollowUp {
                             DispatchQueue.main.async {
                                 withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
@@ -1658,7 +1844,7 @@ struct SearchView: View {
                             }
                         }
                     }
-                    .onChange(of: isFollowUpLoading) { loading in
+                    .onChange(of: isFollowUpLoading) { _, loading in
                         if loading {
                             DispatchQueue.main.async {
                                 withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
@@ -1676,7 +1862,7 @@ struct SearchView: View {
                             }
                         }
                     }
-                    .onChange(of: curatedSections) { _ in
+                    .onChange(of: curatedSections) { _, _ in
                         if ProcessInfo.processInfo.arguments.contains("-testAiSearchScrolled") {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
                                 withAnimation {
@@ -1747,8 +1933,8 @@ struct SearchView: View {
                     }
                 }
 
-                // Subtle purple "Cerca invece questo" link (Screenshot 3) to switch to Classic filterable list
-                if !turn.isOffTopic && !turn.isUnsafe && !turn.searchResults.isEmpty && turn.id == conversationTurns.last?.id {
+                // Subtle purple "Cerca invece questo" link (only shown inside Classic->AI modal sheet where header has no AI|Lista toggle)
+                if showAgentSheetFromClassic && !turn.isOffTopic && !turn.isUnsafe && !turn.isConversationalAdvice && !turn.searchResults.isEmpty && turn.id == conversationTurns.last?.id {
                     HStack {
                         Spacer()
                         Button(action: {
@@ -1775,7 +1961,7 @@ struct SearchView: View {
             .padding(.horizontal, ShopLayout.screenPadding)
             .padding(.top, turn.isFollowUp ? 6 : 2)
 
-            if turn.isConversationalAdvice && turn.searchResults.isEmpty {
+            if turn.isConversationalAdvice {
                 // MARK: - Dedicated Q&A AI Advice Card (only for pure questions without products)
                 conversationalAdviceCard(for: turn)
             } else {
@@ -1884,11 +2070,7 @@ struct SearchView: View {
                         )
                         .padding(.horizontal, ShopLayout.screenPadding)
                     } else {
-                        Text(LocalizedStringKey(turn.conversationalSummary))
-                            .font(.system(size: 16, weight: .regular))
-                            .foregroundColor(.shopDark)
-                            .lineSpacing(5)
-                            .fixedSize(horizontal: false, vertical: true)
+                        ShopMarkdownTextView(markdown: turn.conversationalSummary)
                             .padding(.horizontal, ShopLayout.screenPadding)
                     }
                 }
@@ -1937,7 +2119,7 @@ struct SearchView: View {
                     }
                 }
                 .padding(.top, 8)
-            } else if !turn.curatedSections.isEmpty {
+            } else if !turn.isConversationalAdvice && !turn.curatedSections.isEmpty {
                 if turn.curatedSections.count == 1, let singleSec = turn.curatedSections.first {
                     VStack(alignment: .leading, spacing: 6) {
                         sectionHeaderRow(title: singleSec.title, subtitle: singleSec.subtitle, section: singleSec)
@@ -1964,7 +2146,7 @@ struct SearchView: View {
                         .padding(.top, 10)
                     }
                 }
-            } else if !turn.searchResults.isEmpty {
+            } else if !turn.isConversationalAdvice && !turn.searchResults.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("I modelli selezionati")
                         .font(.system(size: 19.5, weight: .bold))
@@ -2089,12 +2271,64 @@ struct SearchView: View {
             .padding(.horizontal, ShopLayout.screenPadding)
 
             // Narrative Body: Clean ChatGPT-style Markdown answer directly on canvas
-            Text(LocalizedStringKey(turn.conversationalSummary))
-                .font(.system(size: 16, weight: .regular))
-                .foregroundColor(.shopDark)
-                .lineSpacing(5)
-                .fixedSize(horizontal: false, vertical: true)
+            ShopMarkdownTextView(markdown: turn.conversationalSummary)
                 .padding(.horizontal, ShopLayout.screenPadding)
+
+            // Interactive Recommended Models Strip (one-tap search on FitMatch)
+            if !turn.recommendedModels.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Modelli consigliati")
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .foregroundColor(.shopTextMuted)
+                        .padding(.horizontal, ShopLayout.screenPadding)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(turn.recommendedModels, id: \.self) { model in
+                                Button {
+                                    ShopHaptics.tap()
+                                    handleSearchOrComparison(query: model, isFollowUp: true)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Circle()
+                                            .fill(Color.shopPurpleLight)
+                                            .frame(width: 26, height: 26)
+                                            .overlay(
+                                                Image(systemName: "magnifyingglass")
+                                                    .font(.system(size: 11, weight: .bold))
+                                                    .foregroundColor(.shopPurple)
+                                            )
+
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(model)
+                                                .font(.system(size: 13, weight: .bold))
+                                                .foregroundColor(.shopDark)
+                                                .lineLimit(1)
+                                            Text("Cerca offerte ›")
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .foregroundColor(.shopPurple)
+                                        }
+                                    }
+                                    .frame(maxWidth: 215, alignment: .leading)
+                                    .padding(.horizontal, 11)
+                                    .padding(.vertical, 8)
+                                    .background(Color.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(Color.shopBorder, lineWidth: 1)
+                                    )
+                                    .shadow(color: Color.black.opacity(0.03), radius: 6, y: 2)
+                                }
+                                .buttonStyle(ShopCardPressStyle(scale: 0.97))
+                            }
+                        }
+                        .padding(.horizontal, ShopLayout.screenPadding)
+                        .padding(.vertical, 2)
+                    }
+                }
+                .padding(.top, 2)
+            }
 
             // Compact clickable web source pills (shown automatically when online search ran)
             if !turn.webSources.isEmpty {
@@ -2133,25 +2367,26 @@ struct SearchView: View {
                     selectedSearchDestination = SearchDetailDestination(product: refProd)
                 }) {
                     HStack(spacing: 12) {
-                        if let imgUrl = refProd.image_url, let url = URL(string: imgUrl) {
-                            AsyncImage(url: url) { phase in
+                        if let imgUrl = refProd.cardImageUrl, let url = URL(string: imgUrl) {
+                            ShopCachedAsyncImage(url: url, maxPixelSize: 180) { phase in
                                 if let img = phase.image {
-                                    img.resizable().scaledToFit()
+                                    img.resizable().scaledToFit().padding(4)
                                 } else {
-                                    Color(red: 242/255, green: 242/255, blue: 245/255)
+                                    Color.shopSurface
                                 }
                             }
-                            .frame(width: 46, height: 46)
-                            .cornerRadius(10)
+                            .frame(width: 48, height: 48)
+                            .background(Color.shopSurface)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                         }
 
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(refProd.canonical_name)
+                            Text(refProd.displayTitle)
                                 .font(.system(size: 13.5, weight: .semibold))
                                 .foregroundColor(.shopDark)
                                 .lineLimit(1)
                             if let p = refProd.best_price {
-                                Text(String(format: "Miglior offerta da € %.2f", p))
+                                Text("Miglior offerta da \(ShopPriceFormat.format(p))")
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundColor(.shopPurple)
                             }
@@ -2171,13 +2406,14 @@ struct SearchView: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
                     .background(Color.white)
-                    .cornerRadius(14)
+                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14)
-                            .stroke(Color.black.opacity(0.08), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .stroke(Color.shopBorder, lineWidth: 1)
                     )
+                    .shadow(color: Color.black.opacity(0.03), radius: 6, y: 2)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ShopCardPressStyle.row)
                 .padding(.horizontal, ShopLayout.screenPadding)
             }
         }
@@ -2341,79 +2577,112 @@ struct SearchView: View {
 
     // MARK: - Turn Feedback Bar
     private func turnFeedbackBar(for turn: SearchConversationTurn) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("L'IA può commettere errori, ricontrolla le risposte.")
-                .font(.system(size: 13, weight: .regular))
-                .foregroundColor(Color(red: 130/255, green: 130/255, blue: 140/255))
-                .padding(.horizontal, ShopLayout.screenPadding)
-                .padding(.top, 6)
-
-            HStack(spacing: 0) {
-                Button(action: {
-                    let impact = UIImpactFeedbackGenerator(style: .light)
-                    impact.impactOccurred()
-                    if let idx = conversationTurns.firstIndex(where: { $0.id == turn.id }) {
-                        withAnimation { conversationTurns[idx].userFeedback = 1 }
-                    }
-                    userFeedback = 1
-                    let qStr = turn.query.isEmpty ? (searchText.isEmpty ? "Ricerca" : searchText) : turn.query
-                    let sid = currentSessionId
-                    let tid = turn.id
-                    Task {
-                        if let sid, !sid.isEmpty {
-                            await api.submitChatTurnFeedback(sessionId: sid, turnId: tid, feedback: 1)
+        let isCopied = copiedTurnId == turn.id
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 0) {
+                    Button(action: {
+                        ShopHaptics.tap()
+                        if let idx = conversationTurns.firstIndex(where: { $0.id == turn.id }) {
+                            withAnimation { conversationTurns[idx].userFeedback = 1 }
                         }
-                        await api.submitSearchFeedback(query: qStr, feedbackType: "positive")
-                    }
-                    withAnimation { feedbackSubmittedToast = true }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                        withAnimation { feedbackSubmittedToast = false }
-                    }
-                }) {
-                    Image(systemName: turn.userFeedback == 1 ? "hand.thumbsup.fill" : "hand.thumbsup")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(turn.userFeedback == 1 ? Color(red: 22/255, green: 163/255, blue: 74/255) : Color(red: 110/255, green: 110/255, blue: 120/255))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                }
-                .buttonStyle(PlainButtonStyle())
-
-                Divider()
-                    .frame(height: 16)
-                    .background(Color.black.opacity(0.12))
-
-                Button(action: {
-                    let impact = UIImpactFeedbackGenerator(style: .light)
-                    impact.impactOccurred()
-                    if let idx = conversationTurns.firstIndex(where: { $0.id == turn.id }) {
-                        withAnimation { conversationTurns[idx].userFeedback = -1 }
-                    }
-                    userFeedback = -1
-                    if let sid = currentSessionId, !sid.isEmpty {
+                        userFeedback = 1
+                        let qStr = turn.query.isEmpty ? (searchText.isEmpty ? "Ricerca" : searchText) : turn.query
+                        let sid = currentSessionId
                         let tid = turn.id
                         Task {
-                            await api.submitChatTurnFeedback(sessionId: sid, turnId: tid, feedback: -1)
+                            if let sid, !sid.isEmpty {
+                                await api.submitChatTurnFeedback(sessionId: sid, turnId: tid, feedback: 1)
+                            }
+                            await api.submitSearchFeedback(query: qStr, feedbackType: "positive")
                         }
+                        withAnimation { feedbackSubmittedToast = true }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+                            withAnimation { feedbackSubmittedToast = false }
+                        }
+                    }) {
+                        Image(systemName: turn.userFeedback == 1 ? "hand.thumbsup.fill" : "hand.thumbsup")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundColor(turn.userFeedback == 1 ? .shopGreen : Color(red: 110/255, green: 110/255, blue: 120/255))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7.5)
                     }
-                    feedbackConfig = SearchFeedbackSheetConfig(
-                        query: turn.query.isEmpty ? (searchText.isEmpty ? "Ricerca" : searchText) : turn.query,
-                        feedbackType: "negative",
-                        products: turn.productsForFeedback,
-                        sessionId: currentSessionId,
-                        turnId: turn.id
-                    )
-                }) {
-                    Image(systemName: turn.userFeedback == -1 ? "hand.thumbsdown.fill" : "hand.thumbsdown")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(turn.userFeedback == -1 ? Color(red: 220/255, green: 38/255, blue: 38/255) : Color(red: 110/255, green: 110/255, blue: 120/255))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                    .buttonStyle(PlainButtonStyle())
+
+                    Divider()
+                        .frame(height: 15)
+                        .background(Color.black.opacity(0.10))
+
+                    Button(action: {
+                        ShopHaptics.tap()
+                        if let idx = conversationTurns.firstIndex(where: { $0.id == turn.id }) {
+                            withAnimation { conversationTurns[idx].userFeedback = -1 }
+                        }
+                        userFeedback = -1
+                        if let sid = currentSessionId, !sid.isEmpty {
+                            let tid = turn.id
+                            Task {
+                                await api.submitChatTurnFeedback(sessionId: sid, turnId: tid, feedback: -1)
+                            }
+                        }
+                        feedbackConfig = SearchFeedbackSheetConfig(
+                            query: turn.query.isEmpty ? (searchText.isEmpty ? "Ricerca" : searchText) : turn.query,
+                            feedbackType: "negative",
+                            products: turn.productsForFeedback,
+                            sessionId: currentSessionId,
+                            turnId: turn.id
+                        )
+                    }) {
+                        Image(systemName: turn.userFeedback == -1 ? "hand.thumbsdown.fill" : "hand.thumbsdown")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundColor(turn.userFeedback == -1 ? .shopRed : Color(red: 110/255, green: 110/255, blue: 120/255))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7.5)
+                    }
+                    .buttonStyle(PlainButtonStyle())
                 }
-                .buttonStyle(PlainButtonStyle())
+                .background(Color.shopSurfaceElevated)
+                .clipShape(Capsule())
+
+                if !turn.conversationalSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(action: {
+                        ShopHaptics.tap()
+                        UIPasteboard.general.string = turn.conversationalSummary
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            copiedTurnId = turn.id
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                            if copiedTurnId == turn.id {
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    copiedTurnId = nil
+                                }
+                            }
+                        }
+                    }) {
+                        HStack(spacing: 5) {
+                            Image(systemName: isCopied ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(isCopied ? "Copiato" : "Copia")
+                                .font(.system(size: 12.5, weight: .semibold))
+                        }
+                        .foregroundColor(isCopied ? .shopGreen : Color(red: 105/255, green: 105/255, blue: 118/255))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7.5)
+                        .background(isCopied ? Color.shopGreenLight : Color.shopSurfaceElevated)
+                        .clipShape(Capsule())
+                    }
+                    .buttonStyle(ShopCardPressStyle.pill)
+                }
+
+                Spacer(minLength: 0)
             }
-            .background(Color(red: 242/255, green: 243/255, blue: 246/255))
-            .cornerRadius(12)
             .padding(.horizontal, ShopLayout.screenPadding)
+            .padding(.top, 4)
+
+            Text("L'IA può commettere errori, ricontrolla le risposte e i prezzi sui negozi.")
+                .font(.system(size: 12, weight: .regular))
+                .foregroundColor(Color(red: 142/255, green: 142/255, blue: 154/255))
+                .padding(.horizontal, ShopLayout.screenPadding)
         }
     }
 
@@ -2626,72 +2895,77 @@ struct SearchView: View {
 
     // MARK: - Classic Mode: Pinned Header (Screenshot 4)
     private var classicHeaderBar: some View {
-        VStack(spacing: 0) {
+        let hasAnyClassicFilter = activeClassicFilterCount > 0 || selectedFilterCountry != nil || selectedSize != nil || sortMode != .relevance
+        return VStack(spacing: 0) {
             // Top Nav Row
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button(action: {
-                    resetToSearchTyping(keepText: false)
+                    ShopHaptics.tap()
+                    resetToSearchTyping(keepText: false, focusKeyboard: false)
                 }) {
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 42, height: 42)
-                        .overlay(Circle().stroke(Color.black.opacity(0.1), lineWidth: 1))
-                        .overlay(
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundColor(.shopDark)
-                        )
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundColor(.shopDark)
+                        .shopNavCircle(size: 40)
                 }
+                .buttonStyle(ShopCardPressStyle.icon)
 
                 Button(action: {
-                    resetToSearchTyping(keepText: true)
+                    ShopHaptics.tap()
+                    resetToSearchTyping(keepText: true, focusKeyboard: true)
                 }) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 9) {
                         Image(systemName: "magnifyingglass")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundColor(Color(red: 80/255, green: 80/255, blue: 90/255))
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundColor(Color(red: 90/255, green: 90/255, blue: 104/255))
 
                         Text(rootQuery.isEmpty ? (searchText.isEmpty ? "Cerca prodotto..." : searchText) : rootQuery)
-                            .font(.system(size: 15.5, weight: .medium))
+                            .font(.system(size: 15, weight: .medium))
                             .foregroundColor(.shopDark)
                             .lineLimit(1)
 
                         Spacer()
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10.5)
-                    .background(Color(red: 243/255, green: 243/255, blue: 245/255))
-                    .cornerRadius(24)
+                    .padding(.horizontal, 14)
+                    .frame(height: 40)
+                    .background(Color.shopSurfaceElevated)
+                    .clipShape(Capsule())
                 }
+                .buttonStyle(ShopCardPressStyle.row)
 
                 // Open Shop-Style Modal Agent Sheet
                 Button(action: {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    ShopHaptics.tap()
                     openAgentSheetFromClassic()
                 }) {
                     HStack(spacing: 4) {
                         Image(systemName: "sparkles")
                             .font(.system(size: 12, weight: .bold))
                         Text("IA")
-                            .font(.system(size: 12, weight: .bold))
+                            .font(.system(size: 12.5, weight: .bold, design: .rounded))
                     }
                     .foregroundColor(.shopPurple)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 12)
                     .frame(height: 40)
                     .background(Color.shopPurpleLight)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .clipShape(Capsule())
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.shopPurple.opacity(0.22), lineWidth: 1)
+                    )
                 }
+                .buttonStyle(ShopCardPressStyle.pill)
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
             .padding(.bottom, 10)
 
-            // Compact Utility Filter Strip
+            // Compact Capsule Utility Filter Strip
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     // Sliders Filter Icon Button -> Opens real Classic Filters Sheet
                     Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        ShopHaptics.tap()
                         showClassicFiltersSheet = true
                     }) {
                         HStack(spacing: 4) {
@@ -2700,55 +2974,60 @@ struct SearchView: View {
                                 .foregroundColor(activeClassicFilterCount > 0 ? .shopPurple : .shopDark)
                             if activeClassicFilterCount > 0 {
                                 Text("\(activeClassicFilterCount)")
-                                    .font(.system(size: 11.5, weight: .bold))
+                                    .font(.system(size: 11.5, weight: .bold, design: .rounded))
                                     .foregroundColor(.shopPurple)
                             }
                         }
-                        .padding(.horizontal, activeClassicFilterCount > 0 ? 11 : 0)
+                        .padding(.horizontal, activeClassicFilterCount > 0 ? 12 : 0)
                         .frame(minWidth: 38, minHeight: 34, maxHeight: 34)
-                        .background(activeClassicFilterCount > 0 ? Color.shopPurpleLight : Color.shopSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(activeClassicFilterCount > 0 ? Color.shopPurpleLight : Color.shopSurfaceElevated)
+                        .clipShape(Capsule())
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(activeClassicFilterCount > 0 ? Color.shopPurple.opacity(0.4) : Color.shopBorder, lineWidth: 1)
+                            Capsule()
+                                .stroke(activeClassicFilterCount > 0 ? Color.shopPurple.opacity(0.32) : Color.black.opacity(0.05), lineWidth: 1)
                         )
                     }
+                    .buttonStyle(ShopCardPressStyle.pill)
 
                     // "Vende da 🇪🇺" Filter Button
                     let isEUSelected = (selectedFilterCountry == "EU")
                     Button(action: {
+                        ShopHaptics.tap()
                         withAnimation { selectedFilterCountry = isEUSelected ? nil : "EU" }
                     }) {
                         Text("Vende da 🇪🇺")
-                            .font(.system(size: 13, weight: isEUSelected ? .bold : .medium))
+                            .font(.system(size: 13, weight: isEUSelected ? .bold : .semibold))
                             .foregroundColor(isEUSelected ? .shopPurple : .shopDark)
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 13)
                             .frame(height: 34)
-                            .background(isEUSelected ? Color.shopPurpleLight : Color.shopSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .background(isEUSelected ? Color.shopPurpleLight : Color.shopSurfaceElevated)
+                            .clipShape(Capsule())
                             .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(isEUSelected ? Color.shopPurple.opacity(0.4) : Color.shopBorder, lineWidth: 1)
+                                Capsule()
+                                    .stroke(isEUSelected ? Color.shopPurple.opacity(0.32) : Color.black.opacity(0.05), lineWidth: 1)
                             )
                     }
+                    .buttonStyle(ShopCardPressStyle.pill)
 
                     // "Vende da 🇮🇹" Filter Button
                     let isITSelected = (selectedFilterCountry == "IT")
                     Button(action: {
+                        ShopHaptics.tap()
                         withAnimation { selectedFilterCountry = isITSelected ? nil : "IT" }
                     }) {
                         Text("Vende da 🇮🇹")
-                            .font(.system(size: 13, weight: isITSelected ? .bold : .medium))
+                            .font(.system(size: 13, weight: isITSelected ? .bold : .semibold))
                             .foregroundColor(isITSelected ? .shopPurple : .shopDark)
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 13)
                             .frame(height: 34)
-                            .background(isITSelected ? Color.shopPurpleLight : Color.shopSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .background(isITSelected ? Color.shopPurpleLight : Color.shopSurfaceElevated)
+                            .clipShape(Capsule())
                             .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(isITSelected ? Color.shopPurple.opacity(0.4) : Color.shopBorder, lineWidth: 1)
+                                Capsule()
+                                    .stroke(isITSelected ? Color.shopPurple.opacity(0.32) : Color.black.opacity(0.05), lineWidth: 1)
                             )
                     }
+                    .buttonStyle(ShopCardPressStyle.pill)
 
                     // "Ordina ▾" Dropdown Menu (shows active sort mode clearly & syncs sort with server!)
                     Menu {
@@ -2785,19 +3064,19 @@ struct SearchView: View {
                         let isCustomSort = sortMode != .relevance
                         HStack(spacing: 5) {
                             Text(isCustomSort ? sortMode.rawValue : "Ordina")
-                                .font(.system(size: 13, weight: isCustomSort ? .bold : .medium))
+                                .font(.system(size: 13, weight: isCustomSort ? .bold : .semibold))
                                 .foregroundColor(isCustomSort ? .shopPurple : .shopDark)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundColor(isCustomSort ? .shopPurple : .shopTextMuted)
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 13)
                         .frame(height: 34)
-                        .background(isCustomSort ? Color.shopPurpleLight : Color.shopSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(isCustomSort ? Color.shopPurpleLight : Color.shopSurfaceElevated)
+                        .clipShape(Capsule())
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(isCustomSort ? Color.shopPurple.opacity(0.4) : Color.shopBorder, lineWidth: 1)
+                            Capsule()
+                                .stroke(isCustomSort ? Color.shopPurple.opacity(0.32) : Color.black.opacity(0.05), lineWidth: 1)
                         )
                     }
 
@@ -2842,21 +3121,48 @@ struct SearchView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Text(selectedSize == nil ? "Taglia" : "Tg. \(selectedSize!)")
-                                .font(.system(size: 13, weight: selectedSize != nil ? .bold : .medium))
+                                .font(.system(size: 13, weight: selectedSize != nil ? .bold : .semibold))
                                 .foregroundColor(selectedSize != nil ? .shopPurple : .shopDark)
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundColor(selectedSize != nil ? .shopPurple : .shopTextMuted)
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 13)
                         .frame(height: 34)
-                        .background(selectedSize != nil ? Color.shopPurpleLight : Color.shopSurface)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(selectedSize != nil ? Color.shopPurpleLight : Color.shopSurfaceElevated)
+                        .clipShape(Capsule())
                         .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(selectedSize != nil ? Color.shopPurple.opacity(0.4) : Color.shopBorder, lineWidth: 1)
+                            Capsule()
+                                .stroke(selectedSize != nil ? Color.shopPurple.opacity(0.32) : Color.black.opacity(0.05), lineWidth: 1)
                         )
                     }
+                    }
+
+                    if hasAnyClassicFilter {
+                        Button(action: {
+                            ShopHaptics.tap()
+                            overrideMaxPrice = nil
+                            selectedStore = nil
+                            selectedSize = nil
+                            selectedFilterCountry = nil
+                            classicFreeShippingOnly = false
+                            classicOnSaleOnly = false
+                            sortMode = .relevance
+                            applyClassicFilterRefinement(followUpPrompt: "Rimuovi tutti i filtri")
+                        }) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("Azzera")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                            }
+                            .foregroundColor(.shopRed)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .background(Color.shopRed.opacity(0.09))
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(ShopCardPressStyle.pill)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -2864,6 +3170,7 @@ struct SearchView: View {
             }
 
             Divider()
+                .opacity(0.45)
                 .padding(.top, 4)
         }
         .background(Color.white)
@@ -2991,7 +3298,7 @@ struct SearchView: View {
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.top, 16)
-                            .padding(.bottom, 130)
+                            .padding(.bottom, 180)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -3046,11 +3353,15 @@ struct SearchView: View {
             }
             return floatingBarBottomPadding
         }()
+        let hasText = !followUpInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let isBusy = isLoading || isFollowUpLoading
+        let showKeyboardDismiss = isFollowUpFieldFocused || (wasSearchKeyboardActive && keyboardObserver.isKeyboardVisible)
 
         return HStack(spacing: 10) {
-            // Main Frosted Glass Pill Capsule
+            // Main Liquid Glass Pill Capsule
             HStack(spacing: 10) {
                 Button(action: {
+                    ShopHaptics.tap()
                     hideAllKeyboards()
                     if isModalSheet {
                         showAgentSheetFromClassic = false
@@ -3058,15 +3369,15 @@ struct SearchView: View {
                     showVisualSearch = true
                 }) {
                     Image(systemName: "camera")
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundColor(Color(red: 110/255, green: 110/255, blue: 120/255))
-                        .frame(width: 38, height: 38)
+                        .font(.system(size: 16.5, weight: .medium))
+                        .foregroundColor(Color(red: 95/255, green: 95/255, blue: 108/255))
+                        .frame(width: 36, height: 36)
                         .background(Color.black.opacity(0.04))
                         .clipShape(Circle())
                 }
-                .buttonStyle(PlainButtonStyle())
+                .buttonStyle(ShopCardPressStyle.icon)
 
-                TextField(isModalSheet ? "Fai un'altra domanda" : "Fai una domanda di follow-up", text: $followUpInputText)
+                TextField(isModalSheet ? "Fai un'altra domanda..." : "Fai una domanda di follow-up...", text: $followUpInputText)
                     .font(.system(size: 16, weight: .regular))
                     .foregroundColor(.shopDark)
                     .focused($isFollowUpFieldFocused)
@@ -3074,9 +3385,9 @@ struct SearchView: View {
                     .onSubmit {
                         sendFollowUp()
                     }
-                    .disabled(isLoading || isFollowUpLoading)
+                    .disabled(isBusy)
 
-                if !followUpInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if hasText {
                     Button(action: {
                         followUpInputText = ""
                     }) {
@@ -3085,64 +3396,55 @@ struct SearchView: View {
                             .foregroundColor(Color(red: 170/255, green: 170/255, blue: 180/255))
                     }
                     .buttonStyle(PlainButtonStyle())
-
-                    Button(action: {
-                        sendFollowUp()
-                    }) {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 32))
-                            .foregroundColor((isLoading || isFollowUpLoading) ? Color.shopPurple.opacity(0.4) : .shopPurple)
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                    .disabled(isLoading || isFollowUpLoading)
                 }
+
+                Button(action: {
+                    ShopHaptics.tap()
+                    sendFollowUp()
+                }) {
+                    Circle()
+                        .fill((hasText && !isBusy) ? Color.shopPurple : Color.shopSurfaceElevated)
+                        .frame(width: 36, height: 36)
+                        .overlay(
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 14.5, weight: .bold))
+                                .foregroundColor((hasText && !isBusy) ? .white : Color(red: 145/255, green: 145/255, blue: 156/255))
+                        )
+                        .shadow(color: (hasText && !isBusy) ? Color.shopPurple.opacity(0.24) : .clear, radius: 6, y: 2)
+                }
+                .buttonStyle(ShopCardPressStyle.icon)
+                .disabled(!hasText || isBusy)
             }
-            .padding(.leading, 9)
-            .padding(.trailing, 14)
+            .padding(.leading, 10)
+            .padding(.trailing, 10)
             .padding(.vertical, 9)
             .frame(minHeight: 56)
-            .background(
-                Capsule()
-                    .fill(.ultraThinMaterial)
-                    .overlay(Capsule().fill(Color.white.opacity(0.68)))
-            )
-            .overlay(
-                Capsule()
-                    .stroke(Color.black.opacity(0.08), lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.09), radius: 14, x: 0, y: 4)
+            .shopGlassPill(interactive: true, fallbackFill: Color.white.opacity(0.92))
 
-            // Separate Circular X Button (matches Shop Screenshots 1–4)
-            Button(action: {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                if isFollowUpFieldFocused || keyboardObserver.isKeyboardVisible {
+            // Separate Circular X Button ONLY while keyboard/focus is active (or modal dismiss)
+            if showKeyboardDismiss {
+                Button(action: {
+                    ShopHaptics.tap()
                     hideAllKeyboards()
-                } else if isModalSheet {
-                    showAgentSheetFromClassic = false
-                } else {
-                    resetToSearchTyping(keepText: false)
-                }
-            }) {
-                Circle()
-                    .fill(.ultraThinMaterial)
-                    .overlay(Circle().fill(Color.white.opacity(0.75)))
-                    .frame(width: 56, height: 56)
-                    .overlay(
-                        Circle()
-                            .stroke(Color.black.opacity(0.08), lineWidth: 1)
-                    )
-                    .overlay(
+                }) {
+                    ZStack {
+                        Color.clear
                         Image(systemName: "xmark")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 15.5, weight: .semibold))
                             .foregroundColor(.shopDark)
-                    )
-                    .shadow(color: Color.black.opacity(0.09), radius: 14, x: 0, y: 4)
+                    }
+                    .frame(width: 56, height: 56)
+                    .contentShape(Circle())
+                    .shopGlassCircle(interactive: true, fallbackFill: Color.white.opacity(0.94))
+                }
+                .buttonStyle(ShopCardPressStyle.icon)
+                .contentShape(Circle())
+                .transition(.scale.combined(with: .opacity))
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, bottomPad)
-        .animation(.easeOut(duration: 0.22), value: isFollowUpFieldFocused || (wasSearchKeyboardActive && keyboardObserver.isKeyboardVisible))
+        .animation(.easeOut(duration: 0.22), value: showKeyboardDismiss)
     }
 
     private func hideAllKeyboards() {
@@ -3183,7 +3485,7 @@ struct SearchView: View {
         return prefs.preferences.preferredShoeSize.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func resetToSearchTyping(keepText: Bool = false) {
+    private func resetToSearchTyping(keepText: Bool = false, focusKeyboard: Bool = true) {
         activeSearchTask?.cancel()
         activeSearchTask = nil
         activeVisualSearchTask?.cancel()
@@ -3243,8 +3545,10 @@ struct SearchView: View {
         Task {
             await loadSavedChatSessions()
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            isSearchFieldFocused = true
+        if focusKeyboard {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                isSearchFieldFocused = true
+            }
         }
     }
 
@@ -3709,7 +4013,7 @@ struct SearchView: View {
     private func predictsClassicCatalogQuery(_ query: String) -> Bool {
         let low = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if low.isEmpty || low.contains("?") || low.contains("¿") { return false }
-        let pattern = #"\b(?:consigli\w*|miglior[ie]|come\s+(?:calz|vest|vanno|sono|funzion)|quanto\s+(?:dura|pesa|costa)|differenz[ae]|confronta?\w*|vs\b|versus|quale|perch[eé]|meglio|buon\s+prezzo|affare|vale\s+la\s+pena|iniziar\w*|kg\b|rotazion\w*|aiut\w*|trovami|per\s+(?:gara|maratona|mezza|trail|palestra|hyrox|triathlon|inverno|pioggia|principiant|appoggio|ginocchi|schiena))\b"#
+        let pattern = #"\b(?:consigli\w*|miglior[ie]|come\s+(?:calz|vest|vanno|sono|funzion)|quanto\s+(?:dura|pesa|costa)|differenz[ae]|confronta?\w*|vs\b|versus|quale|perch[eé]|meglio|buon\s+prezzo|affare|vale\s+la\s+pena|iniziar\w*|kg\b|rotazion\w*|aiut\w*|trovami|per\s+(?:gara|maratona|mezza|trail|palestra|hyrox|triathlon|inverno|pioggia|principiant\w*|appoggio|ginocchi[oa]?|schiena))\b"#
         return low.range(of: pattern, options: .regularExpression) == nil
     }
 
@@ -4108,6 +4412,181 @@ struct SearchView: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Bottom Scrim & Structured ChatGPT Markdown Renderer
+struct SearchBottomFadeScrim: View {
+    var height: CGFloat = 172
+    var solidStartLocation: CGFloat = 0.48
+
+    var body: some View {
+        let midLoc = max(0.05, solidStartLocation * 0.58)
+        LinearGradient(
+            stops: [
+                .init(color: Color.white.opacity(0.0), location: 0.0),
+                .init(color: Color.white.opacity(0.82), location: midLoc),
+                .init(color: Color.white, location: solidStartLocation),
+                .init(color: Color.white, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: height + 36)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, -36)
+        .allowsHitTesting(false)
+    }
+}
+
+struct ShopMarkdownTextView: View {
+    let markdown: String
+
+    private enum Block: Identifiable {
+        case heading(id: Int, text: String)
+        case bullet(id: Int, text: String)
+        case numbered(id: Int, number: String, text: String)
+        case paragraph(id: Int, text: String)
+
+        var id: Int {
+            switch self {
+            case .heading(let id, _): return id
+            case .bullet(let id, _): return id
+            case .numbered(let id, _, _): return id
+            case .paragraph(let id, _): return id
+            }
+        }
+    }
+
+    private var blocks: [Block] {
+        let normalized = markdown
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return [] }
+
+        let lines = normalized.components(separatedBy: "\n")
+        var result: [Block] = []
+        var paraLines: [String] = []
+        var nextId = 0
+
+        func flushParagraph() {
+            let joined = paraLines
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+            paraLines.removeAll()
+            guard !joined.isEmpty else { return }
+            result.append(.paragraph(id: nextId, text: joined))
+            nextId += 1
+        }
+
+        for rawLine in lines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty {
+                flushParagraph()
+                continue
+            }
+            if trimmed.hasPrefix("### ") || trimmed.hasPrefix("## ") || trimmed.hasPrefix("# ") {
+                flushParagraph()
+                let cleaned = trimmed.drop(while: { $0 == "#" || $0 == " " })
+                if !cleaned.isEmpty {
+                    result.append(.heading(id: nextId, text: String(cleaned)))
+                    nextId += 1
+                }
+                continue
+            }
+            if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("• ") {
+                flushParagraph()
+                let itemText = String(trimmed.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+                if !itemText.isEmpty {
+                    result.append(.bullet(id: nextId, text: itemText))
+                    nextId += 1
+                }
+                continue
+            }
+            if let dotIdx = trimmed.firstIndex(of: "."),
+               dotIdx > trimmed.startIndex,
+               trimmed.distance(from: trimmed.startIndex, to: dotIdx) <= 2,
+               trimmed[trimmed.startIndex..<dotIdx].allSatisfy(\.isNumber) {
+                let afterDot = trimmed.index(after: dotIdx)
+                if afterDot < trimmed.endIndex && trimmed[afterDot] == " " {
+                    flushParagraph()
+                    let numStr = String(trimmed[trimmed.startIndex..<dotIdx])
+                    let bodyStr = String(trimmed[trimmed.index(after: afterDot)...]).trimmingCharacters(in: .whitespaces)
+                    if !bodyStr.isEmpty {
+                        result.append(.numbered(id: nextId, number: numStr, text: bodyStr))
+                        nextId += 1
+                        continue
+                    }
+                }
+            }
+            paraLines.append(trimmed)
+        }
+        flushParagraph()
+        return result
+    }
+
+    private func inlineText(_ raw: String) -> Text {
+        if let attr = try? AttributedString(
+            markdown: raw,
+            options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        ) {
+            return Text(attr)
+        }
+        return Text(raw)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            ForEach(blocks) { block in
+                switch block {
+                case .heading(_, let text):
+                    inlineText(text)
+                        .font(.system(size: 16.5, weight: .bold))
+                        .foregroundColor(.shopDark)
+                        .lineSpacing(3)
+                        .padding(.top, 4)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                case .bullet(_, let text):
+                    HStack(alignment: .top, spacing: 9) {
+                        Circle()
+                            .fill(Color.shopPurple.opacity(0.75))
+                            .frame(width: 5.5, height: 5.5)
+                            .padding(.top, 8.5)
+
+                        inlineText(text)
+                            .font(.system(size: 15.5, weight: .regular))
+                            .foregroundColor(.shopDark)
+                            .lineSpacing(4.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                case .numbered(_, let number, let text):
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("\(number).")
+                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                            .foregroundColor(.shopPurple)
+                            .frame(minWidth: 18, alignment: .leading)
+                            .padding(.top, 1.5)
+
+                        inlineText(text)
+                            .font(.system(size: 15.5, weight: .regular))
+                            .foregroundColor(.shopDark)
+                            .lineSpacing(4.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                case .paragraph(_, let text):
+                    inlineText(text)
+                        .font(.system(size: 15.5, weight: .regular))
+                        .foregroundColor(.shopDark)
+                        .lineSpacing(5)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -4516,7 +4995,7 @@ struct ShopComparativeCard: View {
                         Spacer()
                         HStack {
                             Spacer()
-                            ShopTranslucentHeartButton(product: card.product)
+                            ShopWishlistHeartButton(product: card.product, style: .whiteRing)
                                 .padding(8)
                         }
                     }
@@ -4541,18 +5020,23 @@ struct ShopComparativeCard: View {
                     }
 
                     Text(card.product.displayTitle)
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 13.5, weight: .bold))
                         .foregroundColor(.shopDark)
                         .lineLimit(1)
 
                     if let best = bestOffer {
-                        HStack(spacing: 6) {
-                            Text(String(format: "€ %.2f", best.price))
-                                .font(.system(size: 13.5, weight: .heavy))
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            if card.product.offers.count > 1 {
+                                Text("da")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundColor(.shopTextMuted)
+                            }
+                            Text(ShopPriceFormat.format(best.price))
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
                                 .foregroundColor(.shopDark)
 
                             if let orig = referenceOriginalPrice {
-                                Text(String(format: "€ %.2f", orig))
+                                Text(ShopPriceFormat.formatCompact(orig))
                                     .font(.system(size: 11.5))
                                     .strikethrough()
                                     .foregroundColor(Color(red: 140/255, green: 140/255, blue: 150/255))
@@ -4563,14 +5047,15 @@ struct ShopComparativeCard: View {
                 .frame(width: 200, alignment: .leading)
 
                 Divider()
+                    .opacity(0.5)
                     .padding(.vertical, 2)
 
                 // 3. Structured Technical Specs (Modello, Ideale Per, Punto Forte - Screenshot 3)
                 VStack(alignment: .leading, spacing: 7) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Modello")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(Color(red: 120/255, green: 120/255, blue: 130/255))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.shopTextMuted)
                         Text(card.model_name.replacingOccurrences(of: "**", with: ""))
                             .font(.system(size: 12.5, weight: .bold))
                             .foregroundColor(.shopDark)
@@ -4579,38 +5064,46 @@ struct ShopComparativeCard: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Uso")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(Color(red: 120/255, green: 120/255, blue: 130/255))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.shopTextMuted)
                         Text(LocalizedStringKey(card.ideal_for))
                             .font(.system(size: 12, weight: .regular))
                             .foregroundColor(.shopDark)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.shopSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Punto Forte")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(Color(red: 120/255, green: 120/255, blue: 130/255))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.shopPurple)
                         Text(LocalizedStringKey(card.strengths))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundColor(.shopDark)
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.shopPurpleLight.opacity(0.45))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
                 .frame(width: 200, alignment: .leading)
             }
             .padding(12)
             .background(Color.white)
-            .cornerRadius(18)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 18)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .stroke(Color.black.opacity(0.08), lineWidth: 1)
             )
             .shadow(color: Color.black.opacity(0.03), radius: 6, x: 0, y: 3)
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(ShopCardPressStyle(scale: 0.98))
     }
 }
 
@@ -4748,7 +5241,7 @@ struct ShopFeaturedProductCard: View {
                             }
                             HStack {
                                 Spacer()
-                                ShopTranslucentHeartButton(product: spotlight.product)
+                                ShopWishlistHeartButton(product: spotlight.product, style: .whiteRing)
                             }
                         }
                         .padding(8)
@@ -4802,19 +5295,24 @@ struct ShopFeaturedProductCard: View {
                     }
 
                     Text(spotlight.product.displayTitle)
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: 14.5, weight: .bold))
                         .foregroundColor(.shopDark)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
 
                     if let best = bestOffer {
-                        HStack(spacing: 6) {
-                            Text(String(format: "€ %.2f", best.price))
-                                .font(.system(size: 14.5, weight: .bold))
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            if spotlight.product.offers.count > 1 {
+                                Text("da")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(.shopTextMuted)
+                            }
+                            Text(ShopPriceFormat.format(best.price))
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
                                 .foregroundColor(.shopDark)
 
                             if let orig = referenceOriginalPrice {
-                                Text(String(format: "€ %.2f", orig))
+                                Text(ShopPriceFormat.formatCompact(orig))
                                     .font(.system(size: 12.5))
                                     .strikethrough()
                                     .foregroundColor(Color(red: 145/255, green: 145/255, blue: 155/255))
@@ -4825,10 +5323,11 @@ struct ShopFeaturedProductCard: View {
                     if !spotlight.highlights.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             ForEach(spotlight.highlights.prefix(3), id: \.self) { hl in
-                                HStack(alignment: .top, spacing: 6) {
-                                    Text("•")
-                                        .font(.system(size: 12.5, weight: .bold))
-                                        .foregroundColor(Color(red: 95/255, green: 95/255, blue: 108/255))
+                                HStack(alignment: .top, spacing: 7) {
+                                    Circle()
+                                        .fill(Color.shopPurple.opacity(0.65))
+                                        .frame(width: 5, height: 5)
+                                        .padding(.top, 5.5)
                                     Text(LocalizedStringKey(hl))
                                         .font(.system(size: 12.5, weight: .regular))
                                         .foregroundColor(Color(red: 95/255, green: 95/255, blue: 108/255))
@@ -5038,20 +5537,52 @@ struct ShopFollowUpPillButton: View {
     let title: String
     let onTap: () -> Void
 
+    private var isCatalogSearchAction: Bool {
+        let low = title.lowercased()
+        return low.hasPrefix("cerca") || low.hasPrefix("mostram") || low.contains("su fitmatch") || low.contains("migliori offerte")
+    }
+
+    private var leadingIcon: String {
+        let low = title.lowercased()
+        if low.hasPrefix("cerca") || low.hasPrefix("mostram") || low.contains("offerte") || low.contains("su fitmatch") {
+            return "magnifyingglass"
+        }
+        if low.contains("sotto") || low.contains("taglia") || low.contains("filtra") || low.contains("prezzo") || low.contains("€") {
+            return "slider.horizontal.3"
+        }
+        return "arrow.turn.down.right"
+    }
+
     var body: some View {
         Button(action: {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            ShopHaptics.tap()
             onTap()
         }) {
-            Text(title)
-                .font(.system(size: 15.5, weight: .semibold))
-                .foregroundColor(Color(red: 78/255, green: 46/255, blue: 207/255))
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .background(Color(red: 239/255, green: 236/255, blue: 254/255))
-                .clipShape(Capsule())
+            HStack(spacing: 8) {
+                Image(systemName: leadingIcon)
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(.shopPurple)
+
+                Text(title)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundColor(Color(red: 72/255, green: 40/255, blue: 198/255))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                if isCatalogSearchAction {
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(.shopPurple.opacity(0.85))
+                }
+            }
+            .padding(.horizontal, 15)
+            .padding(.vertical, 10)
+            .background(Color.shopPurpleLight)
+            .clipShape(Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(Color.shopPurple.opacity(0.14), lineWidth: 1)
+            )
         }
         .buttonStyle(ShopCardPressStyle(scale: 0.97))
     }
@@ -5511,7 +6042,7 @@ struct ShopVisualSearchSheet: View {
                 }
                 .ignoresSafeArea()
             }
-            .onChange(of: selectedPhotoItem) { newItem in
+            .onChange(of: selectedPhotoItem) { _, newItem in
                 guard let newItem else { return }
                 Task {
                     if let data = try? await newItem.loadTransferable(type: Data.self),
@@ -6456,50 +6987,55 @@ extension SearchView {
     @ViewBuilder
     func searchDepthAndModeBar(for products: [MatchedProduct]) -> some View {
         let st = searchDepthStats(for: products)
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Image(systemName: "square.stack.3d.up.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundColor(.shopPurple)
-                    Text(searchDepthSummaryText(for: products))
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(.shopDark)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
+        let hasToggle = st.offers > st.models
+        let compactLabel = "\(st.models) mod. · \(st.stores) store"
+        HStack(spacing: 8) {
+            HStack(spacing: 5) {
+                Image(systemName: "square.stack.3d.up.fill")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(.shopPurple)
+                Text(hasToggle ? compactLabel : searchDepthSummaryText(for: products))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundColor(.shopDark)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
 
-            if st.offers > st.models {
-                HStack(spacing: 6) {
+            Spacer(minLength: 4)
+
+            if hasToggle {
+                HStack(spacing: 2) {
                     modeToggleButton(
-                        title: "Per modello (\(st.models))",
+                        title: "Modelli",
                         icon: "square.grid.2x2",
                         isSelected: resultsViewMode == .byModel
                     ) {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                        ShopHaptics.tap()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                             resultsViewMode = .byModel
                         }
                     }
 
                     modeToggleButton(
-                        title: "Tutte le offerte (\(st.offers))",
-                        icon: "list.bullet.rectangle.portrait",
+                        title: "Offerte (\(st.offers))",
+                        icon: "list.bullet",
                         isSelected: resultsViewMode == .allOffers
                     ) {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                        ShopHaptics.tap()
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
                             resultsViewMode = .allOffers
                         }
                     }
-                    Spacer(minLength: 0)
                 }
+                .padding(3)
+                .background(Color.shopSurfaceElevated)
+                .clipShape(Capsule())
+                .layoutPriority(1)
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(Color(red: 247/255, green: 247/255, blue: 250/255))
+        .padding(.vertical, 7)
+        .background(Color.shopSurface)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -6510,27 +7046,27 @@ extension SearchView {
 
     private func modeToggleButton(title: String, icon: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 10.5, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                     .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            .foregroundColor(isSelected ? .white : .shopDark)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6.5)
+            .foregroundColor(isSelected ? .white : .shopDark.opacity(0.76))
+            .padding(.horizontal, 9.5)
+            .padding(.vertical, 5.5)
             .background {
                 if isSelected {
-                    Capsule().fill(Color.shopPurple)
-                } else {
                     Capsule()
-                        .fill(Color.white)
-                        .overlay(Capsule().stroke(Color.black.opacity(0.08), lineWidth: 1))
+                        .fill(Color.shopPurple)
+                        .matchedGeometryEffect(id: "searchViewModePill", in: searchModeNamespace)
                 }
             }
+            .contentShape(Capsule())
         }
-        .buttonStyle(ShopCardPressStyle.pill)
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -6730,13 +7266,21 @@ struct ShopHeroComparisonCard: View {
                             onTap()
                         }
                     }) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 7) {
                             Text(off.store_name)
                                 .font(.system(size: 13, weight: idx == 0 ? .bold : .semibold))
                                 .foregroundColor(.shopDark)
                                 .lineLimit(1)
 
-                            if (off.shipping_cost ?? 0) <= 0.01 {
+                            if idx == 0 {
+                                Text("Miglior prezzo")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundColor(.shopPurple)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.shopPurpleLight)
+                                    .clipShape(Capsule())
+                            } else if (off.shipping_cost ?? 0) <= 0.01 {
                                 Text("Sped. gratis")
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundColor(.shopGreen)
@@ -6761,6 +7305,10 @@ struct ShopHeroComparisonCard: View {
                             Text(ShopPriceFormat.format(off.price))
                                 .font(.system(size: 14, weight: .bold, design: .rounded))
                                 .foregroundColor(idx == 0 ? .shopPurple : .shopDark)
+
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundColor(.shopTextMuted.opacity(0.6))
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)

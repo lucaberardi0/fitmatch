@@ -221,15 +221,19 @@ extension View {
     ) -> some View {
         if #available(iOS 26.0, *) {
             if let tint {
-                self.glassEffect(
-                    interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
-                    in: .capsule
-                )
+                self
+                    .contentShape(Capsule())
+                    .glassEffect(
+                        interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
+                        in: .capsule
+                    )
             } else {
-                self.glassEffect(
-                    interactive ? .regular.interactive() : .regular,
-                    in: .capsule
-                )
+                self
+                    .contentShape(Capsule())
+                    .glassEffect(
+                        interactive ? .regular.interactive() : .regular,
+                        in: .capsule
+                    )
             }
         } else {
             self
@@ -261,15 +265,19 @@ extension View {
     ) -> some View {
         if #available(iOS 26.0, *) {
             if let tint {
-                self.glassEffect(
-                    interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
-                    in: .circle
-                )
+                self
+                    .contentShape(Circle())
+                    .glassEffect(
+                        interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
+                        in: .circle
+                    )
             } else {
-                self.glassEffect(
-                    interactive ? .regular.interactive() : .regular,
-                    in: .circle
-                )
+                self
+                    .contentShape(Circle())
+                    .glassEffect(
+                        interactive ? .regular.interactive() : .regular,
+                        in: .circle
+                    )
             }
         } else {
             self

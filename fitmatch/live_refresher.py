@@ -557,6 +557,7 @@ class LiveOfferRefresher:
                         "status": "rotated_unmatched",
                         "reason": live.get("reason") or "search_no_url_match",
                         "updated": False,
+                        "patch": {"last_checked_at": now_iso},
                     }
         else:
             live = self._refresh_via_pdp(scraper, offer_row)
@@ -673,6 +674,7 @@ class LiveOfferRefresher:
             "new_price": resolved_price,
             "marked_oos": marked_oos,
             "merged_row": merged,
+            "patch": patch,
         }
 
     @staticmethod
@@ -1004,18 +1006,45 @@ class LiveOfferRefresher:
         # cap Shopify concurrency to <=2 workers so storefront `.js` endpoints never burst-trigger HTTP 429.
         effective_workers = min(max_workers, 2) if sid in _SHOPIFY_STORES else max_workers
         chunk_size = max(1, min(effective_workers * 2, circuit_breaker_threshold))
+        pending_patches: List[Dict[str, Any]] = []
+        pending_price_changes: Dict[str, float] = {}
+
+        def _flush_pending_patches() -> None:
+            if not pending_patches:
+                return
+            from fitmatch.supabase_client import SupabaseClient
+
+            batch_res = (
+                self.sb.patch_offers_batch(pending_patches, chunk_size=150)
+                if isinstance(self.sb, SupabaseClient)
+                else SupabaseClient.patch_offers_batch(self.sb, pending_patches, chunk_size=150)
+            )
+            if pending_price_changes and not batch_res.get("used_rpc") and batch_res.get("updated", 0) > 0:
+                try:
+                    self.sb.record_price_history_batch(pending_price_changes)
+                except Exception as exc:
+                    logger.debug(f"[LiveRefresher] Batched price_history note for '{sid}': {exc}")
+            pending_patches.clear()
+            pending_price_changes.clear()
+
         for start_idx in range(0, len(candidates), chunk_size):
             batch = candidates[start_idx : start_idx + chunk_size]
             with ThreadPoolExecutor(max_workers=min(effective_workers, len(batch))) as ex:
-                outcomes = list(ex.map(lambda r: self.refresh_single_offer(r, True, True), batch))
+                outcomes = list(ex.map(lambda r: self.refresh_single_offer(r, True, False), batch))
 
             for out in outcomes:
                 checked += 1
+                patch_dict = out.get("patch")
+                oid_ = str(out.get("offer_id") or "").strip()
+                if isinstance(patch_dict, dict) and oid_:
+                    pending_patches.append({"id": oid_, **patch_dict})
                 if out.get("updated"):
                     updated += 1
                     consecutive_errors = 0
                     if out.get("price_changed"):
                         price_changes += 1
+                        if out.get("new_price") is not None and oid_:
+                            pending_price_changes[oid_] = float(out["new_price"])
                     if out.get("marked_oos"):
                         marked_oos += 1
                 elif out.get("status") == "rotated_unmatched":
@@ -1024,6 +1053,9 @@ class LiveOfferRefresher:
                     errors += 1
                     consecutive_errors += 1
 
+            if len(pending_patches) >= 100:
+                _flush_pending_patches()
+
             if consecutive_errors >= circuit_breaker_threshold and updated == 0:
                 circuit_broken = True
                 logger.warning(
@@ -1031,6 +1063,8 @@ class LiveOfferRefresher:
                     f"after {consecutive_errors} consecutive errors."
                 )
                 break
+
+        _flush_pending_patches()
 
         return {
             "store_id": sid,
@@ -1202,28 +1236,28 @@ class LiveOfferRefresher:
         marked_oos_total = 0
         changed_prices: Dict[str, float] = {}
 
-        def _apply(entry: Tuple[str, Dict[str, Any], bool, bool, Optional[float]]) -> Tuple[bool, bool, bool, str, Optional[float]]:
-            oid_, p_, pc_, oos_, pr_ = entry
-            q_id = urllib.parse.quote(oid_, safe="")
-            resp = self.sb._request(f"store_offers?id=eq.{q_id}", method="PATCH", data=p_)
-            ok = isinstance(resp, dict) and resp.get("status") in (200, 204)
-            return ok, pc_, oos_, oid_, pr_
-
         if patches:
-            with ThreadPoolExecutor(max_workers=min(max_workers, len(patches))) as ex:
-                for ok, pc, oos, oid_, pr_ in ex.map(_apply, patches):
-                    if ok:
-                        updated += 1
-                        if oos:
-                            marked_oos_total += 1
-                        if pc and pr_ is not None:
-                            changed_prices[oid_] = pr_
+            from fitmatch.supabase_client import SupabaseClient
 
-        if changed_prices:
-            try:
-                self.sb.record_price_history_batch(changed_prices)
-            except Exception as exc:
-                logger.debug(f"[LiveRefresher] Shopify bulk price_history note for '{sid}': {exc}")
+            batch_payload = [{"id": oid_, **p_} for oid_, p_, _, _, _ in patches]
+            batch_res = (
+                self.sb.patch_offers_batch(batch_payload, chunk_size=150)
+                if isinstance(self.sb, SupabaseClient)
+                else SupabaseClient.patch_offers_batch(self.sb, batch_payload, chunk_size=150)
+            )
+            updated = int(batch_res.get("updated") or 0)
+            if updated > 0:
+                marked_oos_total = sum(1 for _, _, _, oos_, _ in patches if oos_)
+                changed_prices = {
+                    oid_: pr_
+                    for oid_, _, pc_, _, pr_ in patches
+                    if pc_ and pr_ is not None
+                }
+            if changed_prices and not batch_res.get("used_rpc"):
+                try:
+                    self.sb.record_price_history_batch(changed_prices)
+                except Exception as exc:
+                    logger.debug(f"[LiveRefresher] Shopify bulk price_history note for '{sid}': {exc}")
 
         return {
             "store_id": sid,

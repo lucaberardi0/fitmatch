@@ -857,7 +857,7 @@ class APIService: ObservableObject {
                 case .socks: effectiveCategory = "socks"
                 case .jacket: effectiveCategory = "jacket"
                 case .leggings, .pants: effectiveCategory = "pants"
-                case .top: effectiveCategory = "top"
+                case .longSleeveTop, .top: effectiveCategory = "top"
                 }
             } else if combined.range(of: #"\b(fasc(?:ia|e|ie)\s*card(?:io|o)(?:frequenzimetr[oi])?|cardiofrequenzimetr[oi]|fasc(?:ia|e|ie)\s*toracic[ae]|sensore\s*(?:cardio|frequenza\s*cardiaca|hr)|heart\s*rate\s*(?:monitor|strap|sensor)|\bhrm\b|polar\s*h(?:9|10)|verity\s*sense|wahoo\s*tickr|trackr\s*hr|coros\s*heart\s*rate)\b"#, options: .regularExpression) != nil {
                 effectiveCategory = "sensor"
@@ -1059,6 +1059,7 @@ class APIService: ObservableObject {
             case .hydration: fbKws = ["adv skin", "active skin", "salomon", "camelbak"]
             case .eyewear: fbKws = ["oakley", "sutro", "radar"]
             case .socks: fbKws = ["calze", "compressport", "uyn", "asics"]
+            case .longSleeveTop: fbKws = ["long sleeve", "manica lunga", "half zip", "1/4 zip", "maglia termica"]
             default:
                 switch effectiveCategory {
                 case "sensor":
@@ -1269,6 +1270,7 @@ class APIService: ObservableObject {
         case jacket
         case leggings
         case pants
+        case longSleeveTop
         case top
         case shoes
     }
@@ -1331,6 +1333,9 @@ class APIService: ObservableObject {
         }
         if !isShortSleeve && q.range(of: #"\b(pantaloncin[oi]|shorts?\b(?!\s*[-]?\s*sleeve)|pantalon[ie]|sprinter|ciclisti|bermuda)\b"#, options: .regularExpression) != nil {
             return .pants
+        }
+        if !isShortSleeve && q.range(of: #"\b(long[\s-]*sleeve|longsleeve|manic(?:a|he)\s*lung(?:a|he)|l\/s\b|half[\s-]*zip|quarter[\s-]*zip|mezza\s*zip|1\s*[\/\s]\s*[24][\s-]*(?:di\s+)?zip|magli[ae]\s*termic[ae]|intimo\s*termic|base[\s-]*layer|mid[\s-]*layer)\b"#, options: .regularExpression) != nil {
+            return .longSleeveTop
         }
         if isShortSleeve || q.range(of: #"\b(magli[ae]|magliett[ae]|t[\s-]*shirt|long\s*sleeve|longsleeve|manic(?:a|he)|canott[ae]|singlet|half\s*zip|1/4\s*zip|quarter\s*zip|intimo\s*termic|felp[ae]|hoodie|fleece|pile\b)\b"#, options: .regularExpression) != nil {
             return .top
@@ -1461,6 +1466,12 @@ class APIService: ObservableObject {
             }
             return fullText.range(of: #"\b(pantaloncin[oi]|shorts?\b(?!\s*[-]?\s*sleeve)|leggings?|leggins|tights?|tight|calzamagli[ae]|pantalon[ie]|fuseaux|pantacollant|sprinter|ciclisti|bermuda)\b"#, options: .regularExpression) != nil
 
+        case .longSleeveTop:
+            if fullText.range(of: #"\b(scarp[ae]|pantaloncin[oi]|shorts?\b(?!\s*[-]?\s*sleeve)|leggings|calz[ae]|orologi[o]?|zain[oi]|cappellin[oi]|cappell[oi]|visier[ae]|balaclava|scaldacollo|canott[ae]|canottier[ae]|singlet|snglt|tank\b|sleeveless|senza\s*manic|crop\b|bra\b|reggisen[oi]|short[\s-]*sleeve|manic(?:a|he)\s*cort[ae]|\bss\b|s\/s\b)\b"#, options: .regularExpression) != nil {
+                return false
+            }
+            return fullText.range(of: #"\b(long[\s-]*sleeve|longsleeve|manic(?:a|he)\s*lung(?:a|he)|l\/s\b|\bls\b|half[\s-]*zip|quarter[\s-]*zip|mezza\s*zip|1\s*[\/\s]\s*[24][\s-]*(?:di\s+)?zip|zip\s*top|base[\s-]*layer|mid[\s-]*layer|strato\s*base|termic[ao]|therma[\s-]*fit|fleece|felp[ae]|hoodie|sweatshirt|pullover|pile\b|polar\b|girocollo|crewneck)\b"#, options: .regularExpression) != nil
+
         case .top:
             if fullText.range(of: #"\b(scarp[ae]|pantaloncin[oi]|shorts?\b(?!\s*[-]?\s*sleeve)|leggings|calz[ae]|orologi[o]?|zain[oi]|cappellin[oi]|cappell[oi]|visier[ae]|balaclava|scaldacollo)\b"#, options: .regularExpression) != nil {
                 return false
@@ -1520,7 +1531,10 @@ class APIService: ObservableObject {
         size: String?,
         store: String?
     ) async -> SmartSearchResponse {
-        if response.is_off_topic == true || response.is_unsafe == true {
+        if response.is_off_topic == true
+            || response.is_unsafe == true
+            || response.is_conversational_advice == true
+            || response.intent?.is_conversational_advice == true {
             return response
         }
 
@@ -1555,10 +1569,12 @@ class APIService: ObservableObject {
         }
 
         let serverSource = response.intent?.source ?? ""
-        let isPrecisionServerV2 = serverSource.hasPrefix("supabase_edge_v2") || serverSource.hasPrefix("supabase_edge_v3")
-        // For v3 Shop-grade server responses, the server already ran strict product-type, brand, price, size, color, store & gender gating
+        let isPrecisionServerV2 = serverSource.hasPrefix("supabase_edge_v2")
+            || serverSource.hasPrefix("supabase_edge_v3")
+            || serverSource.hasPrefix("supabase_edge_v4")
+        // For v3/v4 Shop-grade server responses, the server already ran strict product-type, brand, price, size, color, store & gender gating
         // and built disjoint thematic sections + grounded featured cards — preserve them cleanly, with a defensive price ceiling check.
-        if serverSource.hasPrefix("supabase_edge_v3") {
+        if serverSource.hasPrefix("supabase_edge_v3") || serverSource.hasPrefix("supabase_edge_v4") {
             let ceiling = maxPrice ?? response.intent?.max_price
             guard let maxP = ceiling, maxP > 0 else {
                 return response
@@ -1671,6 +1687,9 @@ class APIService: ObservableObject {
                 } else {
                     fallbackKeywords = ["nike stride", "nike challenger", "adizero", "salomon", "odlo"]
                 }
+            case .longSleeveTop:
+                fallbackCategory = "top"
+                fallbackKeywords = ["long sleeve", "manica lunga", "half zip", "1/4 zip", "maglia termica"]
             case .top:
                 fallbackCategory = "top"
                 fallbackKeywords = ["adizero", "odlo", "kiprun", "nike stride", "salomon"]

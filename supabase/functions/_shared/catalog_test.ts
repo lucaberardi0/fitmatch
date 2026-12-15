@@ -23,10 +23,16 @@ import {
   isBroadeningFollowUp,
   isFringeShoeResidueOffer,
   isProductCompatible,
+  type MatchedProductOut,
+  matchesResolvedModel,
+  mergeResolvedModelResults,
   modelFamilyKey,
+  needsDescriptiveModelResolution,
   normalizeProductTypeGroup,
   normalizeSize,
   offerMatchesGender,
+  parseResolvedModelsPayload,
+  type ResolvedModelCandidate,
   sanitizeOfferSizesForCategory,
   sortByGenerationProximity,
   sortOffersForUsableBestPrice,
@@ -1319,5 +1325,476 @@ Deno.test("Eval Round-1 Regressions: bare footwear size, gender male/female, hik
     buildCanonicalMergeKey("Adidas Adizero Sl2", "Adidas"),
     buildCanonicalMergeKey("Adidas Adizero SL 2 Neutrali", "Adidas"),
     "Adizero Sl2 and SL 2 Neutrali merge into single card",
+  );
+});
+
+Deno.test("Web-Grounded Model Resolution: descriptive detector, payload parser, product matcher, fast-path guard & long_sleeve_top", () => {
+  // 1. needsDescriptiveModelResolution: positive descriptive/colloquial queries
+  for (
+    const [q, brand, ptype, ents] of [
+      ["Nike long sleeve ACG bucata", "Nike", "long_sleeve_top", ["acg"]],
+      ["nike long sleeve bucata", "Nike", "long_sleeve_top", []],
+      ["garmin con la torcia", "Garmin", "gps_watch", []],
+      ["scarpe nike con le bolle davanti", "Nike", "shoes", []],
+      ["occhiali oakley a mascherina grande", "Oakley", "eyewear", []],
+      ["quella maglia nike traforata", "Nike", "top", []],
+    ] as const
+  ) {
+    assertEq(
+      needsDescriptiveModelResolution({
+        normalizedQuery: q,
+        currentBrand: brand,
+        detProductType: ptype,
+        currentEntities: [...ents],
+        isFollowUp: false,
+        hasExplicitFilterMutation: false,
+        pureQuestion: false,
+        broadeningFollowUp: false,
+      }),
+      true,
+      `Expected descriptive model resolution for "${q}"`,
+    );
+  }
+
+  // Negative exact-SKU / standard filter / pure filter follow-ups
+  assertEq(
+    needsDescriptiveModelResolution({
+      normalizedQuery: "Nike Pegasus 41",
+      currentBrand: "Nike",
+      detProductType: null,
+      currentEntities: ["pegasus", "41"],
+      isFollowUp: false,
+      hasExplicitFilterMutation: false,
+      pureQuestion: false,
+      broadeningFollowUp: false,
+    }),
+    false,
+    "Exact SKU 'Nike Pegasus 41' skips model resolution",
+  );
+  assertEq(
+    needsDescriptiveModelResolution({
+      normalizedQuery: "Asics Nimbus 27",
+      currentBrand: "Asics",
+      detProductType: null,
+      currentEntities: ["nimbus", "27"],
+      isFollowUp: false,
+      hasExplicitFilterMutation: false,
+      pureQuestion: false,
+      broadeningFollowUp: false,
+    }),
+    false,
+    "Exact SKU 'Asics Nimbus 27' skips model resolution",
+  );
+  assertEq(
+    needsDescriptiveModelResolution({
+      normalizedQuery: "Scarpe running uomo sotto 150 euro",
+      currentBrand: null,
+      detProductType: "shoes",
+      currentEntities: [],
+      isFollowUp: false,
+      hasExplicitFilterMutation: true,
+      pureQuestion: false,
+      broadeningFollowUp: false,
+    }),
+    false,
+    "Standard budget filter query skips model resolution",
+  );
+  assertEq(
+    needsDescriptiveModelResolution({
+      normalizedQuery: "Scarpe running Brooks senza Gore-Tex sotto 110 euro",
+      currentBrand: "Brooks",
+      detProductType: "shoes",
+      currentEntities: [],
+      isFollowUp: false,
+      hasExplicitFilterMutation: true,
+      pureQuestion: false,
+      broadeningFollowUp: false,
+    }),
+    false,
+    "Standard structured query 'senza Gore-Tex' skips model resolution",
+  );
+  assertEq(
+    needsDescriptiveModelResolution({
+      normalizedQuery: "Sotto 120€",
+      currentBrand: null,
+      detProductType: null,
+      currentEntities: [],
+      isFollowUp: true,
+      hasExplicitFilterMutation: true,
+      pureQuestion: false,
+      broadeningFollowUp: false,
+    }),
+    false,
+    "Pure filter follow-up skips model resolution",
+  );
+
+  // 2. parseResolvedModelsPayload: sanitizes tokens, strips generic apparel words, caps to 3 models
+  const parsedHigh = parseResolvedModelsPayload(
+    {
+      confidence: "high",
+      reasoning_it: "Maglia traforata Nike ACG Radical AirFlow NXT / Radical AirFlow.",
+      models: [
+        {
+          brand: "Nike",
+          model_name: "Nike ACG Radical AirFlow NXT",
+          search_terms: ["Nike ACG Radical AirFlow NXT", "Radical AirFlow NXT"],
+          core_tokens: ["nike", "maglia", "long", "sleeve", "acg", "radical", "airflow", "nxt"],
+        },
+        {
+          brand: "Nike",
+          model_name: "Nike Radical AirFlow",
+          search_terms: ["Nike Radical AirFlow", "Aero-fit Radical Airflow"],
+          core_tokens: ["radical", "airflow"],
+        },
+        {
+          brand: "Nike",
+          model_name: "Model 3",
+          search_terms: ["Model 3"],
+          core_tokens: ["model", "three"],
+        },
+        {
+          brand: "Nike",
+          model_name: "Model 4 Extra",
+          search_terms: ["Model 4 Extra"],
+          core_tokens: ["extra"],
+        },
+      ],
+    },
+    "Nike",
+    "long_sleeve_top",
+  );
+  assertEq(parsedHigh.confidence, "high", "confidence high preserved");
+  assertEq(parsedHigh.models.length, 3, "caps resolved models at 3");
+  assertEq(
+    parsedHigh.models[0].core_tokens,
+    ["radical", "airflow", "nxt"],
+    "strips generic/sub-brand words and brand from core_tokens while keeping distinctive model tokens",
+  );
+
+  const parsedLow = parseResolvedModelsPayload(
+    { confidence: "low", models: [] },
+    null,
+    "shoes",
+  );
+  assertEq(parsedLow.confidence, "low", "empty low confidence preserved");
+  assertEq(parsedLow.models.length, 0, "0 models when low confidence");
+
+  // 2b. Marketing suffix cleanup & generic filler model rejection + visual descriptor stopwords
+  assertEq(
+    extractSpecificEntityTokens("scarpe nike con le bolle davanti", "Nike"),
+    [],
+    "Visual cue words 'bolle davanti' produce zero fake SKU entities",
+  );
+  const parsedCleaned = parseResolvedModelsPayload(
+    {
+      confidence: "high",
+      models: [
+        {
+          brand: "Nike",
+          model_name: "Nike ACG Radical AirFlow NXT Men's Dri-FIT Long-Sleeve Trail Running Top",
+          search_terms: ["Nike ACG Radical AirFlow NXT"],
+          core_tokens: ["acg", "radical", "airflow", "nxt"],
+        },
+        {
+          brand: "Nike",
+          model_name: "Nike Sportswear Long-Sleeve T-Shirt",
+          search_terms: ["Nike Sportswear"],
+          core_tokens: ["sportswear", "t-shirt"],
+        },
+      ],
+    },
+    "Nike",
+    "long_sleeve_top",
+  );
+  assertEq(parsedCleaned.models.length, 1, "Rejects generic Nike Sportswear filler candidate");
+  assertEq(
+    parsedCleaned.models[0].model_name,
+    "Nike ACG Radical AirFlow NXT",
+    "Strips verbose e-commerce suffix from resolved model_name",
+  );
+
+  // 2c. Brand prefix normalization & dual-web consensus merge
+  const sonarParsed = parseResolvedModelsPayload(
+    {
+      confidence: "high",
+      reasoning_it: "Maglia traforata Nike ACG Radical AirFlow NXT.",
+      models: [{
+        brand: "Nike",
+        model_name: "ACG Radical AirFlow NXT",
+        search_terms: ["ACG Radical AirFlow NXT"],
+        core_tokens: ["acg", "radical", "airflow", "nxt"],
+      }],
+    },
+    "Nike",
+    "long_sleeve_top",
+  );
+  assertEq(sonarParsed.models[0].model_name, "Nike ACG Radical AirFlow NXT", "Prepends missing parent brand prefix");
+
+  const gptParsed = parseResolvedModelsPayload(
+    {
+      confidence: "medium",
+      reasoning_it: "Nike Radical AirFlow / ACG Radical AirFlow NXT.",
+      models: [
+        {
+          brand: "Nike",
+          model_name: "Nike ACG Tech Knit Fleece",
+          search_terms: ["Nike ACG Tech Knit"],
+          core_tokens: ["knit"],
+        },
+        {
+          brand: "Nike",
+          model_name: "Nike ACG Radical AirFlow NXT",
+          search_terms: ["Nike Radical AirFlow"],
+          core_tokens: ["acg", "radical", "airflow", "nxt"],
+        },
+      ],
+    },
+    "Nike",
+    "long_sleeve_top",
+  );
+  const merged = mergeResolvedModelResults([
+    { ...sonarParsed, usedWebSearch: true },
+    { ...gptParsed, usedWebSearch: true },
+  ]);
+  assertEq(merged.confidence, "high", "Consensus produces high confidence");
+  assertEq(merged.models.length, 1, "Strict consensus drops unconfirmed single-vote filler");
+  assertEq(
+    merged.models[0].model_name,
+    "Nike ACG Radical AirFlow NXT",
+    "Consensus candidate sorted strictly first above single-resolver guesses",
+  );
+
+  // 2d. Rejects hyphenated generic Dri-FIT ADV Running Top & strips SKU codes
+  const driFitRejected = parseResolvedModelsPayload(
+    {
+      confidence: "high",
+      models: [
+        {
+          brand: "Nike",
+          model_name: "Nike Dri-FIT ADV Running Top",
+          search_terms: ["Nike Dri-FIT ADV Running Top"],
+          core_tokens: ["dri-fit", "adv"],
+        },
+        {
+          brand: "Nike",
+          model_name: "Nike ACG Radical AirFlow NXT",
+          search_terms: ["Nike ACG Radical AirFlow NXT"],
+          core_tokens: ["radical", "airflow", "nxt", "iq5848"],
+        },
+      ],
+    },
+    "Nike",
+    "long_sleeve_top",
+  );
+  assertEq(driFitRejected.models.length, 1, "Rejects generic Dri-FIT ADV Running Top");
+  assertEq(
+    driFitRejected.models[0].core_tokens,
+    ["radical", "airflow", "nxt"],
+    "Strips SKU code iq5848 from core_tokens",
+  );
+
+  // 3. matchesResolvedModel: matches exact NXT + sibling Aero-fit Radical Airflow, rejects Wildsee/Tuff Fleece
+  const makeProd = (id: string, canonicalName: string, brand: string, offerTitle: string, offerUrl: string): MatchedProductOut => ({
+    id,
+    canonical_name: canonicalName,
+    brand,
+    image_url: null,
+    gallery_images: null,
+    gender: "Uomo",
+    best_price: 134.9,
+    highest_price: 150,
+    cross_store_savings: 15.1,
+    offers: [{
+      store_id: "misterrunning",
+      store_name: "Mister Running",
+      product_id: id,
+      title: offerTitle,
+      brand,
+      price: 134.9,
+      original_price: 150,
+      discount_pct: 10,
+      savings: 15.1,
+      url: offerUrl,
+      image_url: null,
+      gallery_images: null,
+      available_sizes: ["M", "L"],
+      variant_name: null,
+      in_stock: true,
+      shipping_cost: 0,
+      total_price: 134.9,
+      is_free_shipping: true,
+      shipping_label: "Spedizione gratuita",
+      free_shipping_threshold: null,
+      courier: null,
+    }],
+  });
+
+  const airflowCandidates: ResolvedModelCandidate[] = [
+    {
+      brand: "Nike",
+      model_name: "Nike ACG Radical AirFlow NXT",
+      search_terms: ["Nike ACG Radical AirFlow NXT"],
+      core_tokens: ["acg", "radical", "airflow", "nxt"],
+    },
+    {
+      brand: "Nike",
+      model_name: "Nike Radical AirFlow",
+      search_terms: ["Nike Radical AirFlow"],
+      core_tokens: ["radical", "airflow"],
+    },
+  ];
+  assert(
+    matchesResolvedModel(
+      makeProd("p1", "Nike ACG Radical AirFlow NXT", "Nike", "Nike Acg Radical Airflow Nxt Maglia", "https://example.com/p1"),
+      airflowCandidates,
+    ).matched,
+    "Matches Nike ACG Radical AirFlow NXT",
+  );
+  assert(
+    matchesResolvedModel(
+      makeProd("p2", "Nike Aero-fit Radical Airflow Maglia", "Nike", "Nike Aero-fit Radical Airflow Maglia Cool Grey", "https://example.com/p2"),
+      airflowCandidates,
+    ).matched,
+    "Matches sibling Nike Aero-fit Radical Airflow Maglia",
+  );
+  assertEq(
+    matchesResolvedModel(
+      makeProd("p3", "Nike ACG Wildsee Maglia", "Nike", "Nike ACG Wildsee Long Sleeve", "https://example.com/p3"),
+      airflowCandidates,
+    ).matched,
+    false,
+    "Does NOT match Nike ACG Wildsee",
+  );
+  assertEq(
+    matchesResolvedModel(
+      makeProd("p4", "Nike ACG Tuff Fleece", "Nike", "Nike ACG Tuff Fleece Pullover", "https://example.com/p4"),
+      airflowCandidates,
+    ).matched,
+    false,
+    "Does NOT match Nike ACG Tuff Fleece",
+  );
+
+  const garminCandidates: ResolvedModelCandidate[] = [
+    { brand: "Garmin", model_name: "Garmin Fenix 8", search_terms: ["Garmin Fenix 8"], core_tokens: ["fenix", "8"] },
+  ];
+  assert(
+    matchesResolvedModel(
+      makeProd("g1", "Garmin Fenix 8 AMOLED 47mm", "Garmin", "Garmin Fenix 8 Sapphire AMOLED", "https://example.com/g1"),
+      garminCandidates,
+    ).matched,
+    "Matches Garmin Fenix 8",
+  );
+  assertEq(
+    matchesResolvedModel(
+      makeProd("g2", "Garmin Forerunner 55", "Garmin", "Garmin Forerunner 55 GPS", "https://example.com/g2"),
+      garminCandidates,
+    ).matched,
+    false,
+    "Does NOT match Garmin Forerunner 55",
+  );
+
+  // 4. evaluateDeterministicFastPath never skips Stage-1 when needsModelResolution is true
+  const fpClassic = evaluateDeterministicFastPath({
+    normalizedQuery: "Nike long sleeve ACG bucata",
+    mode: "classic",
+    isFollowUp: false,
+    categorySwitched: false,
+    pureQuestion: false,
+    broadeningFollowUp: false,
+    currentBrand: "Nike",
+    allQueryBrandsCount: 1,
+    currentEntities: ["acg"],
+    currentExplicitPType: "long_sleeve_top",
+    detProductType: "long_sleeve_top",
+    hasExplicitFilterMutation: false,
+    hasPriorSubject: false,
+    needsModelResolution: true,
+  });
+  assertEq(fpClassic.skipStage1, false, "Classic mode never skips model resolution when needed");
+  assertEq(fpClassic.skipStage2, true, "Classic mode still skips Stage-2 merchandising");
+
+  const fpDeep = evaluateDeterministicFastPath({
+    normalizedQuery: "garmin con la torcia",
+    mode: "deep_dive",
+    isFollowUp: false,
+    categorySwitched: false,
+    pureQuestion: false,
+    broadeningFollowUp: false,
+    currentBrand: "Garmin",
+    allQueryBrandsCount: 1,
+    currentEntities: [],
+    currentExplicitPType: "gps_watch",
+    detProductType: "gps_watch",
+    hasExplicitFilterMutation: false,
+    hasPriorSubject: false,
+    needsModelResolution: true,
+  });
+  assertEq(fpDeep.skipStage1, false, "Deep Dive mode never skips model resolution when needed");
+  assertEq(fpDeep.skipStage2, false, "Deep Dive mode keeps Stage-2 merchandising");
+
+  // 5. isProductCompatible for long_sleeve_top accepts Radical Airflow Maglia while blocking caps, tanks, short sleeves
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Nike Aero-fit Radical Airflow Maglia",
+        brand: "Nike",
+        category: "apparel",
+        gender: "Uomo",
+        best_price: 132.5,
+        offers: [{ title: "Nike Aero-fit Radical Airflow Maglia - Cool Grey/black", url: "https://misterrunning.com/ix6070" }],
+      },
+      "long_sleeve_top",
+      "nike long sleeve bucata",
+    ),
+    true,
+    "Nike Aero-fit Radical Airflow Maglia accepted as long_sleeve_top",
+  );
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Nike ACG Radical AirFlow Canotta",
+        brand: "Nike",
+        category: "apparel",
+        gender: "Uomo",
+        best_price: 89.9,
+        offers: [{ title: "Nike ACG Radical AirFlow Canotta Running", url: "https://example.com/iw0767" }],
+      },
+      "long_sleeve_top",
+      "nike long sleeve bucata",
+    ),
+    false,
+    "Canotta / singlet rejected for long_sleeve_top",
+  );
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Nike ACG Radical AirFlow Cappello",
+        brand: "Nike",
+        category: "gear",
+        gender: "Unisex",
+        best_price: 39.9,
+        offers: [{ title: "Nike ACG Radical AirFlow Cappello Trail", url: "https://example.com/ix1854" }],
+      },
+      "long_sleeve_top",
+      "nike long sleeve bucata",
+    ),
+    false,
+    "Cap / cappello rejected for long_sleeve_top",
+  );
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Nike Radical AirFlow Maglia a manica corta",
+        brand: "Nike",
+        category: "apparel",
+        gender: "Uomo",
+        best_price: 109.9,
+        offers: [{ title: "Nike Radical AirFlow Maglia a manica corta Dri-FIT", url: "https://example.com/iv5366" }],
+      },
+      "long_sleeve_top",
+      "nike long sleeve bucata",
+    ),
+    false,
+    "Short sleeve tee rejected for long_sleeve_top",
   );
 });

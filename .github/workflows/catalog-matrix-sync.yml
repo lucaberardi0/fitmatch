@@ -29,7 +29,7 @@ on:
       stale_refresh_limit:
         description: "Oldest existing DB offers to live-refresh (price/stock/sizes) per store"
         required: false
-        default: "600"
+        default: "300"
         type: string
       verify_limit:
         description: "Stalest active offers to audit for 404/OOS per store"
@@ -49,7 +49,7 @@ on:
       embed_limit:
         description: "Max new active products to generate vector embeddings for (0 to skip)"
         required: false
-        default: "500"
+        default: "400"
         type: string
 
 concurrency:
@@ -131,7 +131,7 @@ jobs:
           TARGET_LIMIT: ${{ inputs.limit_per_store || '800' }}
           ENRICH_LIMIT: ${{ inputs.enrich_limit || '60' }}
           GALLERY_LIMIT: ${{ inputs.gallery_limit || '20' }}
-          STALE_REFRESH_LIMIT: ${{ inputs.stale_refresh_limit || '600' }}
+          STALE_REFRESH_LIMIT: ${{ inputs.stale_refresh_limit || '300' }}
           VERIFY_LIMIT: ${{ inputs.verify_limit || '80' }}
         run: |
           python3 scripts/matrix_sync_store.py \
@@ -214,7 +214,7 @@ jobs:
           APNS_USE_SANDBOX: ${{ secrets.APNS_USE_SANDBOX }}
           APNS_KEY_P8: ${{ secrets.APNS_KEY_P8 }}
           RUN_RECLUSTER: ${{ github.event_name == 'workflow_dispatch' && !inputs.run_recluster && 'false' || 'true' }}
-          EMBED_LIMIT: ${{ inputs.embed_limit || '500' }}
+          EMBED_LIMIT: ${{ inputs.embed_limit || '400' }}
         run: |
           RECLUSTER_FLAG="--recluster"
           if [ "$RUN_RECLUSTER" = "false" ]; then

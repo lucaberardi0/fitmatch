@@ -231,7 +231,7 @@ struct FitMatchApp: App {
             } else if ProcessInfo.processInfo.arguments.contains("-testVisualSearch") {
                 ShopVisualSearchSheet(onSelectModel: { _, _ in })
             } else if ProcessInfo.processInfo.arguments.contains("-testSearch") {
-                MainTabView(initialTab: 1)
+                MainTabView(initialTab: 1, skipOnboarding: true)
             } else if let idx = ProcessInfo.processInfo.arguments.firstIndex(of: "-testSearchQuery"),
                       idx + 1 < ProcessInfo.processInfo.arguments.count {
                 SearchView(initialSearchQuery: ProcessInfo.processInfo.arguments[idx + 1])

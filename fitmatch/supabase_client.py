@@ -372,7 +372,12 @@ class SupabaseClient:
         except Exception:
             self.ctx = ssl.create_default_context()
 
-    def _get_headers(self, upsert: bool = False, return_representation: bool = False) -> Dict[str, str]:
+    def _get_headers(
+        self,
+        upsert: bool = False,
+        return_representation: bool = False,
+        return_minimal: bool = False,
+    ) -> Dict[str, str]:
         headers = {
             "apikey": self.api_key,
             "Authorization": f"Bearer {self.api_key}",
@@ -384,6 +389,8 @@ class SupabaseClient:
             prefer_parts.append("resolution=merge-duplicates")
         if return_representation:
             prefer_parts.append("return=representation")
+        elif return_minimal:
+            prefer_parts.append("return=minimal")
         if prefer_parts:
             headers["Prefer"] = ",".join(prefer_parts)
         return headers
@@ -400,7 +407,16 @@ class SupabaseClient:
         timeout: int = 20,
     ) -> Any:
         url = f"{self.base_url}/{endpoint}" if not endpoint.startswith("http") else endpoint
-        headers = self._get_headers(upsert=upsert, return_representation=return_representation)
+        is_table_write = (
+            method.upper() in ("POST", "PATCH", "DELETE")
+            and not endpoint.startswith("rpc/")
+            and "/rpc/" not in endpoint
+        )
+        headers = self._get_headers(
+            upsert=upsert,
+            return_representation=return_representation,
+            return_minimal=is_table_write and not return_representation,
+        )
         if count_planned:
             headers["Prefer"] = "count=planned"
         elif count_exact:
@@ -445,8 +461,8 @@ class SupabaseClient:
         all_keys = set().union(*(p.keys() for p in products))
         normalized = [{k: p.get(k) for k in all_keys} for p in products]
         succeeded: set = set()
-        for idx in range(0, len(normalized), 10):
-            chunk = normalized[idx:idx + 10]
+        for idx in range(0, len(normalized), 40):
+            chunk = normalized[idx:idx + 40]
             res = self._request("products", method="POST", data=chunk, upsert=True)
             if res.get("status") in (200, 201):
                 for row in chunk:
@@ -472,6 +488,131 @@ class SupabaseClient:
             return True
         res = self._request("store_offers", method="POST", data=offers, upsert=True)
         return res.get("status") in (200, 201)
+
+    def patch_offers_batch(
+        self,
+        patches: List[Dict[str, Any]],
+        chunk_size: int = 150,
+    ) -> Dict[str, Any]:
+        """Atomically patch store_offers via pipeline_patch_offers_batch RPC with per-row fallback."""
+        if not patches:
+            return {"updated": 0, "price_history_inserted": 0, "used_rpc": False}
+
+        deduped: Dict[str, Dict[str, Any]] = {}
+        for item in patches:
+            if not isinstance(item, dict):
+                continue
+            oid = str(item.get("id") or "").strip()
+            if oid:
+                deduped[oid] = item
+        ordered = list(deduped.values())
+        if not ordered:
+            return {"updated": 0, "price_history_inserted": 0, "used_rpc": False}
+
+        pipeline_secret = (os.environ.get("PIPELINE_ADMIN_SECRET") or "").strip()
+        total_updated = 0
+        total_ph = 0
+        used_rpc = False
+        fallback_items: List[Dict[str, Any]] = []
+
+        if len(pipeline_secret) >= 16:
+            rpc_failed = False
+            for idx in range(0, len(ordered), max(1, chunk_size)):
+                chunk = ordered[idx:idx + max(1, chunk_size)]
+                if rpc_failed:
+                    fallback_items.extend(chunk)
+                    continue
+                res = self._request(
+                    "rpc/pipeline_patch_offers_batch",
+                    method="POST",
+                    data={"p_secret": pipeline_secret, "p_patches": chunk},
+                    timeout=35,
+                )
+                data = res.get("data") if isinstance(res, dict) else None
+                if isinstance(res, dict) and res.get("status") in (200, 201) and isinstance(data, dict):
+                    used_rpc = True
+                    total_updated += int(data.get("updated") or 0)
+                    total_ph += int(data.get("price_history_inserted") or 0)
+                else:
+                    rpc_failed = True
+                    fallback_items.extend(chunk)
+        else:
+            fallback_items = ordered
+
+        for item in fallback_items:
+            oid = str(item["id"])
+            patch_body = {k: v for k, v in item.items() if k != "id"}
+            if not patch_body:
+                continue
+            q_id = urllib.parse.quote(oid, safe="")
+            resp = self._request(f"store_offers?id=eq.{q_id}", method="PATCH", data=patch_body)
+            if isinstance(resp, dict) and resp.get("status") in (200, 204):
+                total_updated += 1
+
+        return {
+            "updated": total_updated,
+            "price_history_inserted": total_ph,
+            "used_rpc": used_rpc and not fallback_items,
+        }
+
+    def mark_offers_oos_batch(
+        self,
+        offer_ids: List[str],
+        chunk_size: int = 200,
+    ) -> int:
+        """Mark stale or disappeared offers out-of-stock in batches."""
+        seen: set = set()
+        ordered_ids: List[str] = []
+        for oid in offer_ids:
+            cleaned = str(oid or "").strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                ordered_ids.append(cleaned)
+        if not ordered_ids:
+            return 0
+
+        pipeline_secret = (os.environ.get("PIPELINE_ADMIN_SECRET") or "").strip()
+        total_marked = 0
+        fallback_ids: List[str] = []
+
+        if len(pipeline_secret) >= 16:
+            rpc_failed = False
+            for idx in range(0, len(ordered_ids), max(1, chunk_size)):
+                chunk = ordered_ids[idx:idx + max(1, chunk_size)]
+                if rpc_failed:
+                    fallback_ids.extend(chunk)
+                    continue
+                res = self._request(
+                    "rpc/pipeline_mark_offers_oos_batch",
+                    method="POST",
+                    data={"p_secret": pipeline_secret, "p_offer_ids": chunk},
+                    timeout=25,
+                )
+                data = res.get("data") if isinstance(res, dict) else None
+                if (
+                    isinstance(res, dict)
+                    and res.get("status") in (200, 201)
+                    and isinstance(data, int)
+                    and not isinstance(data, bool)
+                ):
+                    total_marked += data
+                else:
+                    rpc_failed = True
+                    fallback_ids.extend(chunk)
+        else:
+            fallback_ids = ordered_ids
+
+        if fallback_ids:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            payload = {"in_stock": False, "available_sizes": [], "last_checked_at": now_iso}
+            for idx in range(0, len(fallback_ids), 80):
+                chunk = fallback_ids[idx:idx + 80]
+                encoded = ",".join(urllib.parse.quote(oid, safe="") for oid in chunk)
+                resp = self._request(f"store_offers?id=in.({encoded})", method="PATCH", data=payload)
+                if isinstance(resp, dict) and resp.get("status") in (200, 204):
+                    total_marked += len(chunk)
+
+        return total_marked
 
     def upsert_product_and_offer(
         self,

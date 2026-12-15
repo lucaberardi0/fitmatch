@@ -899,28 +899,28 @@ class AwinFeedImporter:
         sizes_filled_total = 0
         changed_prices: Dict[str, float] = {}
 
-        def _apply_patch(item: Tuple[str, Dict[str, Any], bool, bool, Optional[float]]) -> Tuple[bool, bool, bool, str, Optional[float]]:
-            oid_, p_, sf_, pc_, pr_ = item
-            q_id = urllib.parse.quote(oid_, safe="")
-            resp = sb._request(f"store_offers?id=eq.{q_id}", method="PATCH", data=p_)
-            ok = isinstance(resp, dict) and resp.get("status") in (200, 204)
-            return ok, sf_, pc_, oid_, pr_
-
         if patches:
-            with ThreadPoolExecutor(max_workers=min(max_workers, len(patches))) as ex:
-                for ok, sf, pc, oid_, pr_ in ex.map(_apply_patch, patches):
-                    if ok:
-                        updated += 1
-                        if sf:
-                            sizes_filled_total += 1
-                        if pc and pr_ is not None:
-                            changed_prices[oid_] = pr_
+            from fitmatch.supabase_client import SupabaseClient
 
-        if changed_prices:
-            try:
-                sb.record_price_history_batch(changed_prices)
-            except Exception as exc:
-                logger.debug(f"[AwinFeed] Backfill price_history note for '{sid}': {exc}")
+            batch_payload = [{"id": oid_, **p_} for oid_, p_, _, _, _ in patches]
+            batch_res = (
+                sb.patch_offers_batch(batch_payload, chunk_size=150)
+                if isinstance(sb, SupabaseClient)
+                else SupabaseClient.patch_offers_batch(sb, batch_payload, chunk_size=150)
+            )
+            updated = int(batch_res.get("updated") or 0)
+            if updated > 0:
+                sizes_filled_total = sum(1 for _, _, sf_, _, _ in patches if sf_)
+                changed_prices = {
+                    oid_: pr_
+                    for oid_, _, _, pc_, pr_ in patches
+                    if pc_ and pr_ is not None
+                }
+            if changed_prices and not batch_res.get("used_rpc"):
+                try:
+                    sb.record_price_history_batch(changed_prices)
+                except Exception as exc:
+                    logger.debug(f"[AwinFeed] Backfill price_history note for '{sid}': {exc}")
 
         # Safe disappeared-offer reconciliation: only run when feed download looks healthy
         marked_oos = 0
@@ -930,6 +930,7 @@ class AwinFeedImporter:
             and len(matched_ids) >= max(20, int(len(existing_rows) * 0.25))
         ):
             from fitmatch.live_refresher import offer_age_hours
+            from fitmatch.supabase_client import SupabaseClient
 
             oos_candidates: List[str] = []
             for row in existing_rows:
@@ -941,18 +942,12 @@ class AwinFeedImporter:
                     if len(oos_candidates) >= 500:
                         break
 
-            def _mark_oos(oid_: str) -> bool:
-                q_id = urllib.parse.quote(oid_, safe="")
-                resp = sb._request(
-                    f"store_offers?id=eq.{q_id}",
-                    method="PATCH",
-                    data={"in_stock": False, "available_sizes": [], "last_checked_at": now_iso},
-                )
-                return isinstance(resp, dict) and resp.get("status") in (200, 204)
-
             if oos_candidates:
-                with ThreadPoolExecutor(max_workers=min(max_workers, len(oos_candidates))) as ex:
-                    marked_oos = sum(1 for ok in ex.map(_mark_oos, oos_candidates) if ok)
+                marked_oos = (
+                    sb.mark_offers_oos_batch(oos_candidates, chunk_size=200)
+                    if isinstance(sb, SupabaseClient)
+                    else SupabaseClient.mark_offers_oos_batch(sb, oos_candidates, chunk_size=200)
+                )
 
         return {
             "existing_scanned": len(existing_rows),

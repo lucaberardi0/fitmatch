@@ -354,19 +354,28 @@ export async function getQueryEmbedding(text: string): Promise<number[] | null> 
         "Authorization": `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ model: "text-embedding-3-small", input: cleaned }),
+      body: JSON.stringify({ model: "text-embedding-3-small", input: cleaned, dimensions: 512 }),
       signal: AbortSignal.timeout(6_000),
     });
     if (!resp.ok) return null;
     const data = await resp.json();
     const emb = data?.data?.[0]?.embedding;
     if (Array.isArray(emb)) {
+      const targetDim = 512;
+      let normalizedEmb: number[] = emb;
+      if (emb.length > targetDim) {
+        const sliced = emb.slice(0, targetDim);
+        let normSq = 0;
+        for (let i = 0; i < sliced.length; i++) normSq += sliced[i] * sliced[i];
+        const norm = Math.sqrt(normSq);
+        normalizedEmb = norm > 0 ? sliced.map((v) => v / norm) : sliced;
+      }
       if (_embeddingCache.size >= 64) {
         const firstKey = _embeddingCache.keys().next().value;
         if (firstKey) _embeddingCache.delete(firstKey);
       }
-      _embeddingCache.set(cacheKey, emb);
-      return emb;
+      _embeddingCache.set(cacheKey, normalizedEmb);
+      return normalizedEmb;
     }
     return null;
   } catch {
@@ -809,6 +818,8 @@ export const GENERIC_ENTITY_STOPWORDS = new Set([
   "traspirante", "traspiranti", "impermeabile", "impermeabili", "antipioggia", "pioggia", "waterproof",
   "termica", "termiche", "termico", "termici", "invernale", "invernali", "estivo", "estiva", "estivi", "estive", "freddo", "caldo", "stagione", "autunno", "primavera", "estate", "inverno",
   "bucato", "bucata", "bucati", "bucate", "traforato", "traforata", "traforati", "traforate", "forato", "forata", "forati", "forate", "mesh",
+  "bolla", "bolle", "buco", "buchi", "davanti", "dietro", "torcia", "mascherina", "rotella", "filo", "pod", "pods",
+  "bacchetta", "bacchette", "virale", "tiktok", "instagram", "rete", "retina", "lente", "lenti", "lacci", "cassa", "vetro", "pannello", "cuciture",
   "elastico", "elastica", "elastici", "elastiche", "aderente", "aderenti",
   "gtx", "gore", "tex", "carbonio", "piastra", "pronazione", "pronatori", "neutro", "neutra", "supporto",
   "ginocchia", "schiena", "fascite", "peso", "chili", "kg", "km", "tasche", "tasca", "zip", "half",
@@ -1887,7 +1898,7 @@ export function isProductCompatible(
   // Category-resilience: for apparel tops/pants/jackets, if canonical_name or offer title/URL
   // unambiguously signals the target garment (e.g. "Maglia Manica Lunga" misclassified as trail_running),
   // let the switch below perform authoritative text-level gating instead of blind DB-category rejection.
-  const hasExplicitLongSleeveSignal = /\b(long[\s-]*sleeve|longsleeve|manic(?:a|he)\s*lung(?:a|he)|radical\s*airflow\s*nxt|l\/s\b|\bls\b)\b/.test(fullText);
+  const hasExplicitLongSleeveSignal = /\b(long[\s-]*sleeve|longsleeve|manic(?:a|he)\s*lung(?:a|he)|radical\s*airflow\s*nxt|aero[\s-]*fit\s*radical\s*airflow|radical\s*airflow\s*maglia|l\/s\b|\bls\b)\b/.test(fullText);
   if (blocked && cat && blocked.includes(cat)) {
     const allowCategoryOverride = productType === "long_sleeve_top" &&
       hasExplicitLongSleeveSignal &&
@@ -2004,7 +2015,7 @@ export function isProductCompatible(
       }
       // Note: "polar" matches fleece ONLY when brand is not Polar (watch brand)
       const isPolarFleece = /\bpolar\b/.test(fullText) && brand !== "polar" && !/\b(vantage|pacer|grit|ignite|h10|h9|verity|watch|orologi)\b/.test(fullText);
-      return isPolarFleece || /\b(long[\s-]*sleeve|longsleeve|long[\s-]*t\b|climate\s+shirt|manic(?:a|he)\s*lung(?:a|he)|l\/s\b|\bls\b|half[\s-]*zip|quarter[\s-]*zip|mezza\s*zip|zip\s*(?:a\s*)?1\s*[\/\s]\s*[24]|1\s*[\/\s]\s*[24][\s-]*(?:di\s+)?zip|zip\s*(?:a\s*)?met[aà]\s*lunghezza|termic[aohe]|therma[\s-]*fit|active\s*warm|warmalite|warm\b|midlayer|mid[\s-]*layer|fleece|felp[ae]|pile\b|girocollo|crewneck|crew\s*neck|pullover|mock\b|first\s*layer|base\s*layer|strato\s*base|wolf\s*grid|wolf\s*tree|wolf\s*lichen|chinati|tuff\s*fleece|radical\s*airflow\s*nxt)\b/.test(fullText);
+      return isPolarFleece || /\b(long[\s-]*sleeve|longsleeve|long[\s-]*t\b|climate\s+shirt|manic(?:a|he)\s*lung(?:a|he)|l\/s\b|\bls\b|half[\s-]*zip|quarter[\s-]*zip|mezza\s*zip|zip\s*(?:a\s*)?1\s*[\/\s]\s*[24]|1\s*[\/\s]\s*[24][\s-]*(?:di\s+)?zip|zip\s*(?:a\s*)?met[aà]\s*lunghezza|termic[aohe]|therma[\s-]*fit|active\s*warm|warmalite|warm\b|midlayer|mid[\s-]*layer|fleece|felp[ae]|pile\b|girocollo|crewneck|crew\s*neck|pullover|mock\b|first\s*layer|base\s*layer|strato\s*base|wolf\s*grid|wolf\s*tree|wolf\s*lichen|chinati|tuff\s*fleece|radical\s*airflow\s*nxt|aero[\s-]*fit\s*radical\s*airflow|radical\s*airflow\s*maglia)\b/.test(fullText);
     }
 
     case "short_sleeve_top": {
@@ -2378,10 +2389,13 @@ export function buildCatalogSearchTerms(opts: {
     }
   };
 
-  // 1. When BOTH an entity/sub-brand (e.g. "acg") AND an apparel productType (e.g. "long_sleeve_top") exist,
-  // put SPECIFIC entity + apparel-synonym terms FIRST so hats/caps/bags matching bare "Nike acg" NEVER crowd them out!
+  // 1. When ONLY an ambiguous sub-brand (e.g. "acg") AND an apparel productType exist,
+  // put SPECIFIC sub-brand + apparel-synonym terms FIRST so hats/caps/bags matching bare "Nike acg" NEVER crowd them out!
+  // For specific named models (e.g. ["radical", "airflow", "nxt"]), keywords & exact entity phrase go FIRST.
   const entityPhrase = entityTokens.join(" ");
-  if (entityTokens.length > 0 && !isComparison && pt && APPAREL_SYNONYM_TYPES.has(pt) && GENERIC_CATEGORY_SYNONYMS[pt]) {
+  const isSubBrandOnlyEntity = entityTokens.length === 1 &&
+    AMBIGUOUS_MULTI_SPORT_SUBBRANDS.has(entityTokens[0].toLowerCase());
+  if (isSubBrandOnlyEntity && !isComparison && pt && APPAREL_SYNONYM_TYPES.has(pt) && GENERIC_CATEGORY_SYNONYMS[pt]) {
     for (const syn of GENERIC_CATEGORY_SYNONYMS[pt]!.slice(0, 6)) {
       add(brand ? `${brand} ${entityPhrase} ${syn}` : `${entityPhrase} ${syn}`);
     }
@@ -2404,11 +2418,15 @@ export function buildCatalogSearchTerms(opts: {
     add(cleaned);
   }
 
-  // 3. Exact entity / model query anchor (placed BEFORE generic synonyms for non-apparel,
-  //    or AFTER specific entity+apparel terms so bare sub-brand never drowns out garment matches!)
+  // 3. Exact entity / model query anchor (placed BEFORE generic synonyms for named models)
   if (entityTokens.length > 0 && !isComparison) {
     if (brand) add(`${brand} ${entityPhrase}`);
     add(entityPhrase);
+    if (!isSubBrandOnlyEntity && pt && APPAREL_SYNONYM_TYPES.has(pt) && GENERIC_CATEGORY_SYNONYMS[pt]) {
+      for (const syn of GENERIC_CATEGORY_SYNONYMS[pt]!.slice(0, 3)) {
+        add(brand ? `${brand} ${entityPhrase} ${syn}` : `${entityPhrase} ${syn}`);
+      }
+    }
   }
 
   // 4. For category + brand (or pure category) queries without specific model tokens, expand brand-safe bilingual synonyms & flagship seeds!
@@ -4501,6 +4519,86 @@ export async function loadChatHistoryContext(
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function compactOfferForSnapshot(offer: unknown): unknown {
+  if (!offer || typeof offer !== "object") return offer;
+  const { gallery_images: _dropGallery, ...rest } = offer as Record<string, unknown>;
+  return rest;
+}
+
+function compactProductForSnapshot(product: any, maxOffers: number): any {
+  if (!product || typeof product !== "object") return product;
+  const offers = Array.isArray(product.offers)
+    ? product.offers.slice(0, Math.max(1, maxOffers)).map(compactOfferForSnapshot)
+    : [];
+  return {
+    id: product.id,
+    canonical_name: product.canonical_name,
+    brand: product.brand ?? null,
+    image_url: product.image_url ?? null,
+    gender: product.gender ?? null,
+    best_price: product.best_price ?? null,
+    highest_price: product.highest_price ?? null,
+    cross_store_savings: product.cross_store_savings ?? null,
+    distinct_store_count: product.distinct_store_count ?? null,
+    best_offer_size_count: product.best_offer_size_count ?? null,
+    broad_stock_best_price: product.broad_stock_best_price ?? null,
+    offers,
+  };
+}
+
+function compactSnapshotForStorage(payload: {
+  results?: MatchedProductOut[];
+  curated_sections?: unknown[];
+  comparative_cards?: unknown[];
+  featured_cards?: unknown[];
+  searched_queries?: string[];
+  spotlight?: unknown;
+  web_sources?: WebSource[];
+  used_web_search?: boolean;
+}) {
+  const results = (payload.results ?? []).slice(0, 14).map((p) => compactProductForSnapshot(p, 3));
+  const curatedSections = (payload.curated_sections ?? []).slice(0, 4).map((sec: any) => {
+    if (!sec || typeof sec !== "object") return sec;
+    return {
+      id: sec.id,
+      title: sec.title,
+      subtitle: sec.subtitle ?? null,
+      products: Array.isArray(sec.products)
+        ? sec.products.slice(0, 8).map((p: any) => compactProductForSnapshot(p, 2))
+        : [],
+    };
+  });
+  const comparativeCards = (payload.comparative_cards ?? []).slice(0, 3).map((card: any) => {
+    if (!card || typeof card !== "object") return card;
+    return {
+      ...card,
+      ...(card.product ? { product: compactProductForSnapshot(card.product, 2) } : {}),
+    };
+  });
+  const featuredCards = (payload.featured_cards ?? []).slice(0, 2).map((card: any) => {
+    if (!card || typeof card !== "object") return card;
+    return {
+      ...card,
+      ...(card.product ? { product: compactProductForSnapshot(card.product, 2) } : {}),
+    };
+  });
+  const rawSpotlight = payload.spotlight as any;
+  const spotlight = rawSpotlight && typeof rawSpotlight === "object" && rawSpotlight.product
+    ? { ...rawSpotlight, product: compactProductForSnapshot(rawSpotlight.product, 2) }
+    : (payload.spotlight ?? null);
+
+  return {
+    results,
+    curated_sections: curatedSections,
+    comparative_cards: comparativeCards,
+    featured_cards: featuredCards,
+    searched_queries: (payload.searched_queries ?? []).slice(0, 6),
+    spotlight,
+    web_sources: (payload.web_sources ?? []).slice(0, 5),
+    used_web_search: Boolean(payload.used_web_search),
+  };
+}
+
 export async function saveChatTurn(
   supabase: SupabaseClient,
   opts: {
@@ -4600,16 +4698,7 @@ export async function saveChatTurn(
       conversational_summary: opts.payload.conversational_summary ?? null,
       intent_json: opts.payload.intent ?? null,
       chips_json: opts.payload.chips ?? [],
-      results_snapshot_json: {
-        results: results.slice(0, 35),
-        curated_sections: (opts.payload.curated_sections ?? []).slice(0, 5),
-        comparative_cards: (opts.payload.comparative_cards ?? []).slice(0, 5),
-        featured_cards: (opts.payload.featured_cards ?? []).slice(0, 4),
-        searched_queries: (opts.payload.searched_queries ?? []).slice(0, 6),
-        spotlight: opts.payload.spotlight ?? null,
-        web_sources: (opts.payload.web_sources ?? []).slice(0, 5),
-        used_web_search: Boolean(opts.payload.used_web_search),
-      },
+      results_snapshot_json: compactSnapshotForStorage(opts.payload),
       follow_up_suggestions_json: opts.payload.follow_up_suggestions ?? [],
       is_off_topic: opts.payload.is_off_topic ?? false,
       is_unsafe: opts.payload.is_unsafe ?? false,
@@ -4637,12 +4726,604 @@ export interface FastPathInput {
   detProductType: ProductType | null;
   hasExplicitFilterMutation: boolean;
   hasPriorSubject: boolean;
+  needsModelResolution?: boolean;
 }
 
 export interface FastPathDecision {
   skipStage1: boolean;
   skipStage2: boolean;
   reason: string | null;
+}
+
+export interface ResolvedModelCandidate {
+  brand: string | null;
+  model_name: string;
+  search_terms: string[];
+  core_tokens: string[];
+  product_type?: ProductType | null;
+}
+
+export interface ModelResolutionResult {
+  models: ResolvedModelCandidate[];
+  confidence: "high" | "medium" | "low";
+  reasoning_it: string;
+  usedWebSearch: boolean;
+  fromCache: boolean;
+}
+
+export const DESCRIPTIVE_MODEL_CLUE_RE =
+  /\b(?:bucat[aoie]|traforat[aoie]|forat[aoie]|con\s+i\s+buchi|a\s+buchi|a\s+rete|retina|crochet|open[\s-]*knit|traforatura|intagliat[aoie]|con\s+le\s+bolle|bolle\s+davanti|con\s+i\s+pod|capsule\s+d['’]?aria|con\s+le\s+bacchette|bacchette\s+in\s+carbonio|suola\s+(?:alta|altissima|enorme|bucata|forata|con\s+i\s+buchi|a\s+dondolo|curva)|senza\s+lacci|col\s+filo|con\s+la\s+rotella|\bboa\b|stringhe\s+automatiche|con\s+(?:la\s+)?torcia|torcia\s+led|flashlight|ricarica\s+solare|pannello\s+solare|con\s+le\s+mappe|mappe\s+offline|con\s+(?:la\s+)?musica|con\s+ecg|cassa\s+in\s+titanio|vetro\s+zaffiro|a\s+mascherina|mascherina\s+grande|lente\s+unica|lente\s+fotocromatica|lenti\s+fotocromatiche|con\s+le\s+borracce|con\s+flask|senza\s+cuciture|a\s+compressione\s+graduata|quell[aoei]\s+(?:con|che|del|della|visto|vista|nuov[ao]|bucat[ao]|stran[ao]|famos[ao])|il\s+modello\s+(?:con|che|nuovo|virale)|la\s+maglia\s+(?:con|che|bucat)|la\s+scarpa\s+(?:con|che)|virale|diventat[ao]\s+virale|su\s+tiktok|su\s+instagram|da\s+record|del\s+record|appena\s+uscit[aoie]|nuovissim[aoie])\b/i;
+
+const NON_DISTINCTIVE_SUBBRAND_OR_LINE_TOKENS = new Set([
+  "acg", "dri", "fit", "pro", "lite", "air", "max", "zoom", "trail", "run",
+  "tech", "aero", "terrex", "adizero", "nitro", "gel", "fresh", "fuel", "wave", "cloud",
+]);
+
+const MODEL_RESOLUTION_GENERIC_WORD_RE =
+  /^(?:maglia|maglie|maglietta|magliette|long|sleeve|sleeves|longsleeve|manica|maniche|lunga|lunghe|corta|corte|scarpa|scarpe|shoe|shoes|sneaker|sneakers|orologio|orologi|smartwatch|watch|occhiale|occhiali|giacca|giacche|jacket|pantaloni|pantalone|pantaloncini|shorts|top|shirt|tee|dri|fit|uomo|donna|unisex|junior|running|corsa|trail|tecnica|tecnico|tecnici|tecniche|da|di|con|per|in|a|su)$/i;
+
+/**
+ * General detector (no hardcoded product lookup) that returns true when a user query describes
+ * a specific model visually, structurally, or by hardware features rather than naming an exact SKU.
+ */
+export function needsDescriptiveModelResolution(opts: {
+  normalizedQuery: string;
+  currentBrand: string | null;
+  detProductType: ProductType | null;
+  currentEntities: string[];
+  isFollowUp: boolean;
+  hasExplicitFilterMutation: boolean;
+  pureQuestion: boolean;
+  broadeningFollowUp: boolean;
+}): boolean {
+  const q = (opts.normalizedQuery ?? "").trim();
+  if (opts.pureQuestion || opts.broadeningFollowUp || q.length < 5) return false;
+
+  const hasDescriptiveCue = DESCRIPTIVE_MODEL_CLUE_RE.test(q);
+  if (opts.isFollowUp && opts.hasExplicitFilterMutation && !hasDescriptiveCue) {
+    return false;
+  }
+
+  const meaningfulEntities = opts.currentEntities.filter(
+    (e) => !AMBIGUOUS_MULTI_SPORT_SUBBRANDS.has(e.toLowerCase()) && !NON_DISTINCTIVE_SUBBRAND_OR_LINE_TOKENS.has(e.toLowerCase()),
+  );
+  const hasModelNumber = /\b\d{1,3}(?:\.\d)?\b/.test(q);
+  const hasRecognizedModelLine = meaningfulEntities.some((e) => MODEL_LINE_BEFORE_NUMBER_RE.test(e));
+
+  if (hasDescriptiveCue) {
+    const hasExactModelWithCue = hasModelNumber && hasRecognizedModelLine;
+    return !hasExactModelWithCue;
+  }
+
+  const hasExactModelAlready = opts.currentEntities.length >= 2 ||
+    (meaningfulEntities.length === 1 && hasModelNumber);
+
+  // Conservative phrase check: colloquial "con <feature noun>" / "a <form noun>" on a brand or category
+  // when no exact model was already parsed (excluding normal filter phrases like "con spedizione gratuita", "con piastra").
+  if (!hasExactModelAlready && (opts.currentBrand != null || opts.detProductType != null)) {
+    const cleaned = q.toLowerCase()
+      .replace(FAST_PATH_FILTER_NOISE_RE, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const hasCustomDescriptivePrep =
+      /\b(?:con\s+(?:l['’]?|il|la|lo|i|gli|le)\s+[a-zàèéìòù]{4,}|a\s+(?:mascherina|nido\s+d['’]?ape|costine|fisarmonica|punta\s+curva))\b/i.test(q) &&
+      !/\b(?:con\s+(?:spedizione|consegna|sconto|piastra|drop|supporto|ammortizz|gor?e[\s-]*tex)|senza\s+(?:gore[\s-]*tex|piastra|carbonio|cappuccio|limiti?))\b/i.test(q) &&
+      cleaned.split(/\s+/).filter((w) => w.length >= 4 && !GENERIC_ENTITY_STOPWORDS.has(w)).length >= 1;
+    if (hasCustomDescriptivePrep) return true;
+  }
+
+  return false;
+}
+
+/**
+ * Builds a filter-agnostic 7-day cache key for model resolution so price/size/gender/store
+ * refinements reuse the same resolved model entry in `smart_search_cache`.
+ */
+export function buildModelResolutionCacheKey(
+  normalizedQ: string,
+  brand: string | null,
+  productType: ProductType | null,
+): string {
+  let cleaned = normalizeQueryTypos(normalizedQ)
+    .toLowerCase()
+    .replace(/€|\$|<=|>=|<|>/g, " ")
+    .replace(/\b(?:sotto|sopra|oltre|fino\s+a|entro|meno\s+di|pi[uù]\s+di|tra)\s+\d+(?:[.,]\d+)?\s*(?:euro|eur)?\b/gi, " ")
+    .replace(/\b(?:taglia|numero|misura|size)\s*[a-z0-9.,/]+\b/gi, " ")
+    .replace(/\b(?:uomo|uomini|donna|donne|unisex|junior|uomo\/donna|pi[uù]\s+economic[hei]|in\s+sconto|spedizione\s+gratuita)\b/gi, " ");
+  for (const st of KNOWN_STORES) {
+    cleaned = cleaned.replace(new RegExp(`\\b(?:su|da|in)?\\s*${st.regex.source}\\b`, "gi"), " ");
+  }
+  cleaned = cleaned.replace(/\s+/g, " ").trim();
+  const bKey = brand ? brand.trim().toLowerCase() : "*";
+  const pKey = productType ?? "*";
+  return `model_res_v4:${bKey}|${pKey}|${cleaned}`;
+}
+
+const GENERIC_NON_MODEL_TOKENS = new Set([
+  "sportswear", "essential", "essentials", "club", "dri", "fit", "dri-fit", "aero-fit", "therma-fit", "adv", "standard",
+  "classic", "regular", "slim", "cropped", "button", "button-up", "long-sleeve", "short-sleeve", "trail", "running", "top",
+  "shirt", "tee", "mens", "womens", "men", "women", "unisex", "acg", "terrex", "tech", "fleece", "knit", "waffle", "mesh", "open", "hole", "holes",
+  "adizero", "nike", "adidas", "garmin", "oakley", "asics", "hoka", "brooks", "salomon",
+]);
+
+const MODEL_STYLE_CODE_RE = /^[a-z]{1,2}\d{3,}(?:-\d+)?$/i;
+
+function isGenericNonModelToken(tok: string): boolean {
+  const low = tok.toLowerCase().trim();
+  if (!low) return true;
+  if (GENERIC_NON_MODEL_TOKENS.has(low) || MODEL_RESOLUTION_GENERIC_WORD_RE.test(low)) return true;
+  const parts = low.split(/[\s/+-]+/).filter(Boolean);
+  if (parts.length > 1) {
+    return parts.every((p) => GENERIC_NON_MODEL_TOKENS.has(p) || MODEL_RESOLUTION_GENERIC_WORD_RE.test(p));
+  }
+  return false;
+}
+
+function cleanResolvedModelName(rawName: string): string {
+  const normalized = rawName.replace(/\s+/g, " ").trim();
+  const stripped = normalized
+    .replace(/\s+(?:(?:men['’]?s|women['’]?s|unisex|uomo|donna)\s+)?(?:(?:dri[\s-]*fit(?:\s+adv)?|aero[\s-]*fit)\s+)?(?:(?:slim|cropped|button[\s-]*up)\s+)?(?:long[\s-]*sleeve|short[\s-]*sleeve|trail\s+running|trail|running|maglia|top|t[\s-]*shirt|shirt|shoes)\b.*$/i, "")
+    .trim();
+  if (stripped.length >= 8 && stripped.split(/\s+/).length >= 2) {
+    return stripped;
+  }
+  return normalized;
+}
+
+export function parseResolvedModelsPayload(
+  raw: Record<string, unknown> | null,
+  fallbackBrand: string | null,
+  fallbackPType: ProductType | null,
+): Omit<ModelResolutionResult, "usedWebSearch" | "fromCache"> {
+  if (!raw || typeof raw !== "object") {
+    return { models: [], confidence: "low", reasoning_it: "" };
+  }
+
+  const confRaw = String(raw.confidence ?? "").trim().toLowerCase();
+  let confidence: "high" | "medium" | "low" =
+    confRaw === "high" ? "high" : confRaw === "medium" ? "medium" : "low";
+  const reasoning_it = typeof raw.reasoning_it === "string"
+    ? raw.reasoning_it.trim().slice(0, 240)
+    : "";
+
+  const rawModels = Array.isArray(raw.models) ? raw.models : [];
+  const models: ResolvedModelCandidate[] = [];
+  const seenNames = new Set<string>();
+
+  for (const item of rawModels) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const rawModelName = String(obj.model_name ?? "").replace(/\s+/g, " ").trim();
+    const cleanedName = cleanResolvedModelName(rawModelName);
+    if (cleanedName.length < 3) continue;
+
+    const rawBrandStr = typeof obj.brand === "string" ? obj.brand.trim() : "";
+    const resolvedBrand = extractBrand(rawBrandStr || cleanedName, null) ?? fallbackBrand;
+
+    // Normalize brand prefix on model_name so "ACG Radical AirFlow NXT" becomes "Nike ACG Radical AirFlow NXT"
+    const modelName = (resolvedBrand && !cleanedName.toLowerCase().startsWith(resolvedBrand.toLowerCase()))
+      ? `${resolvedBrand} ${cleanedName}`
+      : cleanedName;
+
+    const nameKey = modelName.toLowerCase();
+    if (seenNames.has(nameKey)) continue;
+    seenNames.add(nameKey);
+
+    const rawCoreTokens = Array.isArray(obj.core_tokens)
+      ? obj.core_tokens.map((t) => String(t ?? "").trim()).filter(Boolean)
+      : [];
+    const splitRawCore: string[] = [];
+    for (const tok of rawCoreTokens) {
+      for (const part of tok.split(/[\s/+]+/)) {
+        const p = part.trim();
+        if (p && !MODEL_RESOLUTION_GENERIC_WORD_RE.test(p)) splitRawCore.push(p);
+      }
+    }
+    let coreTokens = sanitizeEntityTokens(splitRawCore, resolvedBrand).filter(
+      (t) => !MODEL_RESOLUTION_GENERIC_WORD_RE.test(t) && !MODEL_STYLE_CODE_RE.test(t),
+    );
+    if (coreTokens.length === 0) {
+      coreTokens = extractSpecificEntityTokens(modelName, resolvedBrand).filter(
+        (t) => !MODEL_RESOLUTION_GENERIC_WORD_RE.test(t) && !MODEL_STYLE_CODE_RE.test(t),
+      );
+    }
+    if (coreTokens.length === 0) {
+      const brandLower = (resolvedBrand ?? "").toLowerCase();
+      coreTokens = modelName
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .split(/[^a-z0-9]+/)
+        .filter((t) => t.length >= 2 && t !== brandLower && !MODEL_RESOLUTION_GENERIC_WORD_RE.test(t) && !MODEL_STYLE_CODE_RE.test(t));
+    }
+    coreTokens = Array.from(new Set(coreTokens)).slice(0, 5);
+    const distinctiveTokens = coreTokens.filter((t) => !isGenericNonModelToken(t));
+    if (coreTokens.length === 0 || distinctiveTokens.length === 0) continue;
+
+    // Strip pure generic tokens when distinctive tokens exist so core_tokens stay crisp
+    coreTokens = distinctiveTokens.filter((t) => !["nxt", "og", "se"].includes(t)).length >= 1
+      ? distinctiveTokens
+      : coreTokens;
+
+    const baseDistinctive = distinctiveTokens.filter((t) => !["nxt", "og", "se", "v2", "pro"].includes(t));
+    const shortSiblingTerm = (baseDistinctive.length >= 1 ? baseDistinctive : distinctiveTokens)
+      .slice(0, 2);
+    const shortSiblingStr = [resolvedBrand, ...shortSiblingTerm].filter(Boolean).join(" ");
+    const rawTerms = Array.isArray(obj.search_terms)
+      ? obj.search_terms.map((t) => String(t ?? "").replace(/\s+/g, " ").trim()).filter((t) => t.length >= 3)
+      : [];
+    const searchTerms: string[] = [];
+    for (const candidateTerm of [modelName, shortSiblingStr, ...rawTerms]) {
+      if (!candidateTerm) continue;
+      if (!searchTerms.some((t) => t.toLowerCase() === candidateTerm.toLowerCase())) {
+        searchTerms.push(candidateTerm);
+      }
+      if (searchTerms.length >= 4) break;
+    }
+
+    models.push({
+      brand: resolvedBrand,
+      model_name: modelName,
+      search_terms: searchTerms,
+      core_tokens: coreTokens,
+      product_type: fallbackPType,
+    });
+    if (models.length >= 3) break;
+  }
+
+  if (models.length === 0) {
+    confidence = "low";
+  }
+
+  return { models, confidence, reasoning_it };
+}
+
+/**
+ * Merges candidate sets from parallel web-grounded resolvers (e.g. perplexity/sonar + gpt-4.1-mini),
+ * prioritizing consensus hits (found by >= 2 web resolvers) and verified web-search responses.
+ */
+export function mergeResolvedModelResults(
+  results: Array<Omit<ModelResolutionResult, "fromCache"> | null>,
+): Omit<ModelResolutionResult, "fromCache"> {
+  const valid = results.filter(
+    (r): r is Omit<ModelResolutionResult, "fromCache"> =>
+      Boolean(r && r.confidence !== "low" && r.models.length > 0),
+  );
+  if (valid.length === 0) {
+    return { models: [], confidence: "low", reasoning_it: "", usedWebSearch: false };
+  }
+
+  const webOnly = valid.filter((r) => r.usedWebSearch);
+  const pool = webOnly.length > 0 ? webOnly : valid;
+
+  const getSigTokens = (m: ResolvedModelCandidate): string[] =>
+    m.core_tokens.filter((t) => !isGenericNonModelToken(t));
+
+  const sameFamily = (a: ResolvedModelCandidate, b: ResolvedModelCandidate): boolean => {
+    const ba = (a.brand ?? "").toLowerCase();
+    const bb = (b.brand ?? "").toLowerCase();
+    if (ba && bb && ba !== bb) return false;
+    const sa = new Set(getSigTokens(a));
+    const sb = getSigTokens(b);
+    let sharedCount = 0;
+    let hasLongShared = false;
+    for (const tok of sb) {
+      if (sa.has(tok)) {
+        sharedCount++;
+        if (tok.length >= 6) hasLongShared = true;
+      }
+    }
+    return sharedCount >= 2 || hasLongShared || a.model_name.toLowerCase() === b.model_name.toLowerCase();
+  };
+
+  interface MergedBucket {
+    candidate: ResolvedModelCandidate;
+    votes: number;
+    webVotes: number;
+    highVotes: number;
+    order: number;
+  }
+  const buckets: MergedBucket[] = [];
+  let seq = 0;
+
+  for (const res of pool) {
+    for (const cand of res.models) {
+      const existing = buckets.find((b) => sameFamily(b.candidate, cand));
+      if (existing) {
+        existing.votes++;
+        if (res.usedWebSearch) existing.webVotes++;
+        if (res.confidence === "high") existing.highVotes++;
+        // Merge search_terms & core_tokens cleanly
+        for (const st of cand.search_terms) {
+          if (existing.candidate.search_terms.length >= 4) break;
+          if (!existing.candidate.search_terms.some((x) => x.toLowerCase() === st.toLowerCase())) {
+            existing.candidate.search_terms.push(st);
+          }
+        }
+        // Prefer more concise clean model_name if same vote family and brand-prefixed
+        if (cand.model_name.length > existing.candidate.model_name.length && cand.core_tokens.length > existing.candidate.core_tokens.length && cand.model_name.length <= 36) {
+          existing.candidate.model_name = cand.model_name;
+        }
+      } else {
+        buckets.push({
+          candidate: {
+            ...cand,
+            search_terms: [...cand.search_terms],
+            core_tokens: [...cand.core_tokens],
+          },
+          votes: 1,
+          webVotes: res.usedWebSearch ? 1 : 0,
+          highVotes: res.confidence === "high" ? 1 : 0,
+          order: seq++,
+        });
+      }
+    }
+  }
+
+  buckets.sort((a, b) => {
+    if (b.votes !== a.votes) return b.votes - a.votes;
+    if (b.webVotes !== a.webVotes) return b.webVotes - a.webVotes;
+    if (b.highVotes !== a.highVotes) return b.highVotes - a.highVotes;
+    return a.order - b.order;
+  });
+
+  const hasConsensus = buckets.some((b) => b.votes >= 2);
+  const mergedModels = hasConsensus
+    ? buckets.filter((b) => b.votes >= 2).slice(0, 3).map((b) => b.candidate)
+    : buckets.slice(0, 3).map((b) => b.candidate);
+
+  const anyHigh = pool.some((r) => r.confidence === "high");
+  const reasoning = pool.find((r) => r.reasoning_it.length >= 10)?.reasoning_it ?? "";
+
+  return {
+    models: mergedModels,
+    confidence: (hasConsensus || anyHigh) ? "high" : "medium",
+    reasoning_it: reasoning,
+    usedWebSearch: pool.some((r) => r.usedWebSearch),
+  };
+}
+
+/**
+ * Checks if a catalog product matches any resolved descriptive model candidate
+ * and returns a ranking score (higher = closer match).
+ */
+export function matchesResolvedModel(
+  product: MatchedProductOut,
+  models: ResolvedModelCandidate[],
+): { matched: boolean; score: number; modelName: string | null } {
+  if (!models || models.length === 0) {
+    return { matched: false, score: 0, modelName: null };
+  }
+
+  const canonLow = (product.canonical_name ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const offersLow = (product.offers ?? [])
+    .map((o) => `${o.title ?? ""} ${o.url ?? ""}`.toLowerCase())
+    .join(" ")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const fullLow = `${canonLow} ${offersLow}`;
+  const prodBrandLow = (product.brand ?? "").trim().toLowerCase();
+
+  let bestScore = 0;
+  let bestName: string | null = null;
+
+  const hasTokenIn = (haystack: string, tok: string): boolean => {
+    const clean = tok.toLowerCase().trim();
+    if (!clean) return false;
+    if (clean.length >= 5) {
+      return haystack.includes(clean);
+    }
+    const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i").test(haystack);
+  };
+
+  for (let candIdx = 0; candIdx < models.length; candIdx++) {
+    const cand = models[candIdx];
+    const candBrandLow = (cand.brand ?? "").trim().toLowerCase();
+    if (candBrandLow && prodBrandLow && candBrandLow !== prodBrandLow) {
+      continue;
+    }
+
+    const filteredDistinctive = cand.core_tokens.filter(
+      (t) => !AMBIGUOUS_MULTI_SPORT_SUBBRANDS.has(t) && t !== "acg",
+    );
+    const distinctive = filteredDistinctive.length > 0 ? filteredDistinctive : cand.core_tokens;
+    if (distinctive.length === 0) continue;
+
+    let matchedCount = 0;
+    let canonMatchedCount = 0;
+    for (const tok of distinctive) {
+      if (hasTokenIn(fullLow, tok)) {
+        matchedCount++;
+        if (hasTokenIn(canonLow, tok)) canonMatchedCount++;
+      }
+    }
+
+    const modelNameNoBrand = candBrandLow
+      ? cand.model_name.toLowerCase().replace(new RegExp(`\\b${candBrandLow}\\b`, "gi"), "").replace(/\s+/g, " ").trim()
+      : cand.model_name.toLowerCase();
+
+    let candScore = 0;
+    if (modelNameNoBrand.length >= 4 && fullLow.includes(modelNameNoBrand)) {
+      candScore = 120 + (canonLow.includes(modelNameNoBrand) ? 15 : 0);
+    } else if (matchedCount === distinctive.length) {
+      candScore = 100 + distinctive.length * 10 + (canonMatchedCount === distinctive.length ? 10 : 0);
+    } else if (distinctive.length >= 2) {
+      const longMatched = distinctive.filter((t) => t.length >= 5 && hasTokenIn(fullLow, t)).length;
+      if (longMatched >= 2) {
+        candScore = 80 + matchedCount * 8 + canonMatchedCount * 2;
+      }
+    }
+
+    if (candScore > 0) {
+      candScore += candIdx === 0 ? 25 : candIdx === 1 ? 10 : 0;
+    }
+
+    if (candScore > bestScore) {
+      bestScore = candScore;
+      bestName = cand.model_name;
+    }
+  }
+
+  return { matched: bestScore > 0, score: bestScore, modelName: bestName };
+}
+
+/**
+ * Resolves descriptive/visual/colloquial user queries to concrete commercial product models
+ * using 7-day DB cache + web-grounded LLM search (`callOpenRouterWebJSON`).
+ */
+export async function resolveDescriptiveModels(
+  supabase: SupabaseClient,
+  opts: {
+    normalizedQuery: string;
+    brand: string | null;
+    productType: ProductType | null;
+    subBrand?: string | null;
+    gender?: string | null;
+  },
+): Promise<ModelResolutionResult | null> {
+  const cacheKey = buildModelResolutionCacheKey(opts.normalizedQuery, opts.brand, opts.productType);
+
+  // 1. Check 7-day model resolution cache in smart_search_cache
+  try {
+    const { data: cachedRow } = await supabase
+      .from("smart_search_cache")
+      .select("payload, expires_at")
+      .eq("cache_key", cacheKey)
+      .maybeSingle();
+
+    if (cachedRow?.expires_at && new Date(cachedRow.expires_at).getTime() > Date.now() && cachedRow.payload) {
+      const payload = cachedRow.payload as Record<string, unknown>;
+      const parsed = parseResolvedModelsPayload(payload, opts.brand, opts.productType);
+      if (parsed.confidence !== "low" && parsed.models.length > 0) {
+        return {
+          ...parsed,
+          usedWebSearch: Boolean(payload.usedWebSearch),
+          fromCache: true,
+        };
+      }
+    }
+  } catch {
+    // Non-blocking cache lookup
+  }
+
+  // 2. Web-grounded LLM identification (search BOTH original Italian phrase for viral/Shopping hits AND English technical terms!)
+  const systemPrompt =
+    "Sei lo specialista di identificazione prodotti sportivi tecnici di FitMatch (running, trail, outdoor, ciclismo, palestra, smartwatch GPS, occhiali sportivi e abbigliamento performance 2024–2026).\n" +
+    "L'utente descrive in italiano un modello specifico usando dettagli visivi, strutturali, hardware o colloquiali.\n" +
+    "Esegui ricerche web incrociando SEMPRE DUE strategie:\n" +
+    "  A) Cerca la frase italiana esatta (es. per intercettare modelli virali su Google Shopping Italia / TikTok / blog running italiani).\n" +
+    "  B) Traduci gli indizi visivi nei termini tecnici inglesi ufficiali dei cataloghi 2024–2026 (es. maglie a rete larghe/forate/con buchi -> viral open-knit / open-hole / perforated crochet / airflow long sleeve; bolle/pod visibili davanti -> visible Air Zoom pods forefoot / Big Bubble Air Max; orologi con torcia -> built-in LED flashlight GPS watch; occhiali a mascherina grande -> oversized single-lens shield sunglasses; chiusura rotella -> BOA dial).\n\n" +
+    "REGOLE TASSATIVE:\n" +
+    "1. Identifica SOLO i 1–3 modelli signature/distintivi reali degli ultimi anni in cui quella caratteristica visiva o hardware è il segno di riconoscimento del prodotto. MAI restituire etichette generiche o tessuti generici come 'Nike Dri-FIT ADV Running Top', 'Nike Sportswear', 'Nike Essential', 'Nike Miler' o 'Nike Pro'.\n" +
+    "2. Includi la eventuale linea gemella che condivide la stessa identica costruzione (es. sia la versione linea trail sia la versione running principale), ma MAI riempire la lista con modelli casuali diversi.\n" +
+    "3. 'model_name' deve essere PULITO e BREVE: '<Brand> <Sub-line?> <Nome Modello>' (2–5 parole), SENZA testo promozionale e-commerce.\n" +
+    "4. Per ogni modello fornisci:\n" +
+    "   - 'brand': brand (es. 'Nike', 'Garmin', 'Oakley', 'Adidas').\n" +
+    "   - 'model_name': nome commerciale breve.\n" +
+    "   - 'search_terms': 2-3 query brevi ottimizzate per titoli e-commerce.\n" +
+    "   - 'core_tokens': 2-3 parole chiave distintive in minuscolo del modello (nome serie/modello). VIETA codici SKU/stile (niente 'iq5848', 'if1004') e VIETA parole generiche ('dri-fit', 'aero-fit', 'adv', 'running', 'trail', 'top', 'shirt', 'long', 'sleeve', 'bucata').\n" +
+    "5. Se la richiesta è davvero generica (es. 'scarpe comode per correre') restituisci 'confidence':'low' e 'models':[].\n" +
+    "Rispondi SOLO con JSON valido:\n" +
+    '{"confidence":"high|medium|low","reasoning_it":"Frase breve in italiano (max 140 caratteri) con i modelli identificati.","models":[{"brand":"...","model_name":"...","search_terms":["..."],"core_tokens":["..."]}]}';
+
+  const contextHints = [
+    opts.brand ? `Brand rilevato: ${opts.brand}` : null,
+    opts.subBrand ? `Sotto-linea: ${opts.subBrand}` : null,
+    opts.productType ? `Categoria: ${opts.productType}` : null,
+    opts.gender ? `Genere: ${opts.gender}` : null,
+  ].filter(Boolean).join(" | ");
+
+  const userPrompt = contextHints
+    ? `Richiesta utente: "${opts.normalizedQuery}"\nContesto rilevato: ${contextHints}`
+    : `Richiesta utente: "${opts.normalizedQuery}"`;
+
+  // Parallel dual-web LLM identification (Perplexity Sonar Pro + GPT-4.1-mini web search)
+  const [sonarRes, gptRes] = await Promise.all([
+    callOpenRouterWebJSON({
+      systemPrompt,
+      userPrompt,
+      models: ["perplexity/sonar-pro"],
+      temperature: 0.1,
+      maxTokens: 650,
+      title: "FitMatch Model Resolver (SonarPro)",
+      timeoutMs: 10_500,
+      maxWebResults: 6,
+      enableWebSearch: true,
+    }).catch(() => null),
+    callOpenRouterWebJSON({
+      systemPrompt,
+      userPrompt,
+      models: ["openai/gpt-4.1-mini"],
+      temperature: 0.1,
+      maxTokens: 650,
+      title: "FitMatch Model Resolver (Web)",
+      timeoutMs: 11_000,
+      maxWebResults: 6,
+      enableWebSearch: true,
+    }).catch(() => null),
+  ]);
+
+  const parsedSonar = sonarRes?.json
+    ? { ...parseResolvedModelsPayload(sonarRes.json, opts.brand, opts.productType), usedWebSearch: sonarRes.usedWebSearch }
+    : null;
+  const parsedGpt = gptRes?.json
+    ? { ...parseResolvedModelsPayload(gptRes.json, opts.brand, opts.productType), usedWebSearch: gptRes.usedWebSearch }
+    : null;
+
+  let merged = mergeResolvedModelResults([parsedSonar, parsedGpt]);
+
+  if (merged.confidence === "low" || merged.models.length === 0) {
+    const geminiRes = await callOpenRouterWebJSON({
+      systemPrompt,
+      userPrompt,
+      models: ["perplexity/sonar", "google/gemini-2.5-flash-lite"],
+      temperature: 0.1,
+      maxTokens: 650,
+      title: "FitMatch Model Resolver (Fallback)",
+      timeoutMs: 7_500,
+      maxWebResults: 5,
+      enableWebSearch: true,
+    }).catch(() => null);
+    if (geminiRes?.json) {
+      const parsedGem = parseResolvedModelsPayload(geminiRes.json, opts.brand, opts.productType);
+      if (parsedGem.confidence !== "low" && parsedGem.models.length > 0) {
+        merged = { ...parsedGem, usedWebSearch: geminiRes.usedWebSearch };
+      }
+    }
+  }
+
+  if (merged.confidence === "low" || merged.models.length === 0) {
+    return null;
+  }
+
+  try {
+    const now = Date.now();
+    const ttlMs = 7 * 24 * 60 * 60 * 1000;
+    await supabase.from("smart_search_cache").upsert({
+      cache_key: cacheKey,
+      payload: {
+        confidence: merged.confidence,
+        reasoning_it: merged.reasoning_it,
+        models: merged.models,
+        usedWebSearch: merged.usedWebSearch,
+      },
+      context_state: {},
+      created_at: new Date(now).toISOString(),
+      expires_at: new Date(now + ttlMs).toISOString(),
+      hit_count: 0,
+    }, { onConflict: "cache_key" });
+  } catch {
+    // Non-blocking cache write
+  }
+
+  return {
+    ...merged,
+    fromCache: false,
+  };
 }
 
 const FAST_PATH_ADVISORY_OR_CONCEPT_RE =
@@ -4672,6 +5353,14 @@ export function evaluateDeterministicFastPath(input: FastPathInput): FastPathDec
 
   const hasAdvisoryCue = FAST_PATH_ADVISORY_OR_CONCEPT_RE.test(q);
   const skipStage2 = isClassic;
+
+  if (input.needsModelResolution) {
+    return {
+      skipStage1: false,
+      skipStage2,
+      reason: skipStage2 ? "model_resolution_classic" : "model_resolution",
+    };
+  }
 
   // Case 1: Pure filter / sort / reset follow-up over an established conversation subject
   if (

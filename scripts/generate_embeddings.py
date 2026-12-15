@@ -8,6 +8,7 @@ and stores them into Supabase PostgreSQL (pgvector).
 import os
 import sys
 import json
+import math
 import time
 import argparse
 import logging
@@ -205,7 +206,8 @@ class EmbeddingGenerator:
         url = "https://openrouter.ai/api/v1/embeddings"
         payload = json.dumps({
             "model": "text-embedding-3-small",
-            "input": texts
+            "input": texts,
+            "dimensions": 512,
         }).encode("utf-8")
 
         headers = {
@@ -220,7 +222,15 @@ class EmbeddingGenerator:
                     data = json.loads(resp.read().decode("utf-8"))
                     # OpenRouter returns items sorted by index
                     items = sorted(data.get("data", []), key=lambda x: x.get("index", 0))
-                    return [item["embedding"] for item in items]
+                    out: List[List[float]] = []
+                    for item in items:
+                        vec = item["embedding"]
+                        if len(vec) > 512:
+                            sliced = [float(v) for v in vec[:512]]
+                            norm = math.sqrt(sum(v * v for v in sliced))
+                            vec = [v / norm for v in sliced] if norm > 0.0 else sliced
+                        out.append(vec)
+                    return out
             except Exception as e:
                 logger.warning(f"Batch embedding request failed (attempt {attempt + 1}/{retries}): {e}")
                 if attempt < retries - 1:
