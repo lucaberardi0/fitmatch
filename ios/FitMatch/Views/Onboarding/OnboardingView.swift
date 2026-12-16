@@ -103,32 +103,44 @@ struct OnboardingView: View {
     }
 
     private static let orbitItems: [OrbitProductItem] = [
-        OrbitProductItem(imageName: "onb_shoe", size: 106, tiltDegrees: -10),
-        OrbitProductItem(imageName: "onb_cap", size: 90, tiltDegrees: 8),
-        OrbitProductItem(imageName: "onb_glasses", size: 96, tiltDegrees: -9),
-        OrbitProductItem(imageName: "onb_red_helmet", size: 92, tiltDegrees: 7),
-        OrbitProductItem(imageName: "onb_backpack", size: 90, tiltDegrees: -6),
-        OrbitProductItem(imageName: "onb_orange_shoe", size: 104, tiltDegrees: -8),
-        OrbitProductItem(imageName: "onb_socks", size: 84, tiltDegrees: 11),
-        OrbitProductItem(imageName: "onb_samba", size: 100, tiltDegrees: -8),
-        OrbitProductItem(imageName: "onb_watch", size: 84, tiltDegrees: -7)
+        OrbitProductItem(imageName: "onb_shoe", size: 92, tiltDegrees: -10),
+        OrbitProductItem(imageName: "onb_cap", size: 78, tiltDegrees: 8),
+        OrbitProductItem(imageName: "onb_glasses", size: 84, tiltDegrees: -8),
+        OrbitProductItem(imageName: "onb_red_helmet", size: 82, tiltDegrees: 7),
+        OrbitProductItem(imageName: "onb_backpack", size: 82, tiltDegrees: -6),
+        OrbitProductItem(imageName: "onb_orange_shoe", size: 92, tiltDegrees: -8),
+        OrbitProductItem(imageName: "onb_socks", size: 78, tiltDegrees: 10),
+        OrbitProductItem(imageName: "onb_samba", size: 88, tiltDegrees: -8),
+        OrbitProductItem(imageName: "onb_watch", size: 78, tiltDegrees: -6)
     ]
 
     var body: some View {
         VStack(spacing: 0) {
             topNavigationBar
 
-            ZStack {
-                stepContent(for: currentStep)
-                    .id(currentStep.rawValue)
-                    .transition(
-                        .asymmetric(
-                            insertion: .move(edge: transitionDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
-                            removal: .move(edge: transitionDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
+            ZStack(alignment: .bottom) {
+                ZStack {
+                    stepContent(for: currentStep)
+                        .id(currentStep.rawValue)
+                        .transition(
+                            .asymmetric(
+                                insertion: .move(edge: transitionDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
+                                removal: .move(edge: transitionDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
+                            )
                         )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if currentStep == .sports || currentStep == .sizes || currentStep == .brandsAndStores {
+                    LinearGradient(
+                        colors: [stepBackgroundColor.opacity(0), stepBackgroundColor],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
+                    .frame(height: 18)
+                    .allowsHitTesting(false)
+                }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if !(currentStep == .brandsAndStores && isBrandSearchFocused) {
                 bottomActionBar
@@ -189,10 +201,15 @@ struct OnboardingView: View {
 
     private func runTrackingPreviewLoop() async {
         trackingPhase = 0
+        try? await Task.sleep(nanoseconds: 850_000_000)
+        guard !Task.isCancelled && currentStep == .notifications else { return }
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
+            trackingPhase = 1
+        }
         while !Task.isCancelled && currentStep == .notifications {
-            try? await Task.sleep(nanoseconds: 2_300_000_000)
+            try? await Task.sleep(nanoseconds: 2_700_000_000)
             guard !Task.isCancelled && currentStep == .notifications else { break }
-            withAnimation(.spring(response: 0.55, dampingFraction: 0.84)) {
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) {
                 trackingPhase = trackingPhase == 0 ? 1 : 0
             }
         }
@@ -230,46 +247,44 @@ struct OnboardingView: View {
     @ViewBuilder
     private var topNavigationBar: some View {
         if currentStep == .overview {
-            HStack(spacing: 6) {
-                Text("Scopri lo sport con")
-                    .font(.system(size: 13.5, weight: .regular))
-                    .foregroundColor(.shopTextMuted)
-
-                HStack(spacing: 5) {
-                    onboardingBrandEmblem(size: 18)
+            VStack(spacing: 3) {
+                HStack(spacing: 7) {
+                    onboardingBrandEmblem(size: 22)
                     Text("FitMatch")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
                         .foregroundColor(.shopDark)
                 }
+
+                Text("Il comparatore per lo sport")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.shopTextMuted)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 14)
+            .padding(.top, 12)
             .padding(.bottom, 6)
         } else {
+            let progress = CGFloat(currentStep.rawValue) / 4.0
+
             ZStack {
-                HStack(spacing: 6) {
-                    ForEach(OnboardingStep.allCases.filter { $0 != .overview }) { step in
-                        Capsule()
-                            .fill(step.rawValue <= currentStep.rawValue ? Color.shopPurple : Color.black.opacity(0.08))
-                            .frame(width: step == currentStep ? 24 : 16, height: 4)
-                            .animation(.spring(response: 0.34, dampingFraction: 0.85), value: currentStep)
-                    }
+                // Continuous smooth progress bar
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.black.opacity(0.08))
+                        .frame(width: 112, height: 5)
+
+                    Capsule()
+                        .fill(Color.shopPurple)
+                        .frame(width: max(20, 112 * progress), height: 5)
+                        .animation(.spring(response: 0.36, dampingFraction: 0.85), value: currentStep)
                 }
-                .frame(maxWidth: .infinity)
 
                 HStack(spacing: 12) {
                     Button(action: handleTopLeftAction) {
                         Image(systemName: (isReplay && currentStep == .sports) ? "xmark" : "chevron.left")
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundColor(.shopDark)
-                            .frame(width: 40, height: 40)
-                            .background(Color.white)
-                            .clipShape(Circle())
-                            .overlay(
-                                Circle()
-                                    .stroke(Color.black.opacity(0.06), lineWidth: 1)
-                            )
-                            .shadow(color: Color.black.opacity(0.06), radius: 8, x: 0, y: 3)
+                            .frame(width: ShopLayout.navButtonSize, height: ShopLayout.navButtonSize)
+                            .shopGlassCircle(interactive: true)
                     }
                     .buttonStyle(ShopCardPressStyle(scale: 0.92))
 
@@ -278,24 +293,18 @@ struct OnboardingView: View {
                     if currentStep != .notifications || !notifManager.isAuthorized {
                         Button(action: handleSkipButton) {
                             Text(currentStep == .notifications ? "Non ora" : "Salta")
-                                .font(.system(size: 14.5, weight: .semibold))
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
                                 .foregroundColor(.shopDark)
-                                .padding(.horizontal, 18)
-                                .frame(height: 40)
-                                .background(Color.white)
-                                .clipShape(Capsule())
-                                .overlay(
-                                    Capsule()
-                                        .stroke(Color.black.opacity(0.05), lineWidth: 1)
-                                )
-                                .shadow(color: Color.black.opacity(0.07), radius: 10, x: 0, y: 3)
+                                .padding(.horizontal, 16)
+                                .frame(height: ShopLayout.navButtonSize)
+                                .shopGlassPill(interactive: true, fallbackFill: Color.white.opacity(0.92))
                         }
                         .buttonStyle(ShopCardPressStyle(scale: 0.94))
                         .disabled(isRequestingNotifications)
                     }
                 }
             }
-            .frame(height: 40)
+            .frame(height: ShopLayout.navButtonSize)
             .padding(.horizontal, 18)
             .padding(.top, 10)
             .padding(.bottom, 8)
@@ -326,9 +335,24 @@ struct OnboardingView: View {
         GeometryReader { geo in
             let compactHeight = geo.size.height < 520
             let scaleFactor: CGFloat = compactHeight ? 0.84 : 1.0
-            let orbitRadius = min(geo.size.width * 0.50, max(130, (geo.size.height - 92) * 0.5))
+            let orbitRadius = min(geo.size.width * 0.365, max(124, (geo.size.height - 118) * 0.44))
 
             ZStack {
+                // Soft ambient lavender aura behind center headline
+                RadialGradient(
+                    colors: [Color.shopPurple.opacity(0.075), Color.shopPurple.opacity(0.02), Color.clear],
+                    center: .center,
+                    startRadius: 16,
+                    endRadius: orbitRadius * 1.45
+                )
+                .allowsHitTesting(false)
+
+                // Delicate hairline orbital track
+                Circle()
+                    .stroke(Color.shopPurple.opacity(0.085), style: StrokeStyle(lineWidth: 1, dash: [4, 6]))
+                    .frame(width: orbitRadius * 2, height: orbitRadius * 2)
+                    .allowsHitTesting(false)
+
                 CircularProductOrbitView(
                     items: Self.orbitItems,
                     radius: orbitRadius,
@@ -339,7 +363,7 @@ struct OnboardingView: View {
                 // Center editorial headline + subtle slide dots
                 VStack(spacing: 12) {
                     Text(heroHeadlines[heroSlideIndex])
-                        .font(.system(size: compactHeight ? 23 : 26, weight: .bold, design: .rounded))
+                        .font(.system(size: compactHeight ? 22 : 25, weight: .bold, design: .rounded))
                         .tracking(-0.4)
                         .foregroundColor(.shopDark)
                         .multilineTextAlignment(.center)
@@ -355,7 +379,7 @@ struct OnboardingView: View {
                         }
                     }
                 }
-                .frame(maxWidth: max(195, orbitRadius * 1.34))
+                .frame(maxWidth: max(180, orbitRadius * 1.24))
                 .padding(.vertical, 12)
                 .contentShape(Rectangle())
                 .onTapGesture {
@@ -379,65 +403,109 @@ struct OnboardingView: View {
     // MARK: - Step 1: Sport & Discipline
 
     private var sportsStepView: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 22) {
-                centeredStepHeader(
-                    title: "Quali sport pratichi?",
-                    subtitle: "Scegli una o più attività per dare priorità ai prodotti giusti nella home Per te e nell'Assistente AI."
-                )
+        let allSports = prefs.availableSports
+        let hasOddCount = allSports.count % 2 == 1
+        let gridSports = hasOddCount ? Array(allSports.dropLast()) : allSports
+        let lastSport = hasOddCount ? allSports.last : nil
+        let selectedCount = prefs.preferences.selectedSports.count
+
+        return ScrollView(showsIndicators: false) {
+            VStack(spacing: 18) {
+                VStack(spacing: 10) {
+                    centeredStepHeader(
+                        title: "Quali sport pratichi?",
+                        subtitle: "Scegli una o più attività per dare priorità ai prodotti giusti nella home Per te e nell'Assistente AI."
+                    )
+
+                    if selectedCount > 0 {
+                        Text("\(selectedCount) \(selectedCount == 1 ? "selezionato" : "selezionati")")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundColor(.shopPurple)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 4)
+                            .background(Color.shopPurpleLight)
+                            .clipShape(Capsule())
+                            .transition(.scale(scale: 0.9).combined(with: .opacity))
+                    }
+                }
+                .animation(ShopMotion.pillSlide, value: selectedCount)
 
                 LazyVGrid(
                     columns: [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)],
                     spacing: 11
                 ) {
-                    ForEach(prefs.availableSports, id: \.0) { sport in
-                        let isSelected = prefs.preferences.selectedSports.contains(sport.0)
-                        Button(action: {
-                            ShopHaptics.tap()
-                            prefs.toggleSport(sport.0)
-                        }) {
-                            HStack(spacing: 10) {
-                                Image(systemName: sport.1)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundColor(isSelected ? .white : .shopPurple)
-                                    .frame(width: 22)
-
-                                Text(sport.0)
-                                    .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
-                                    .foregroundColor(isSelected ? .white : .shopDark)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.84)
-
-                                Spacer(minLength: 0)
-
-                                if isSelected {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.system(size: 14))
-                                        .foregroundColor(.white.opacity(0.95))
-                                }
-                            }
-                            .padding(.horizontal, 13)
-                            .frame(maxWidth: .infinity, minHeight: 50)
-                            .background(isSelected ? Color.shopPurple : Color.white)
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule()
-                                    .stroke(isSelected ? Color.shopPurple : Color.black.opacity(0.07), lineWidth: 1)
-                            )
-                            .shadow(
-                                color: isSelected ? Color.shopPurple.opacity(0.22) : Color.black.opacity(0.04),
-                                radius: isSelected ? 10 : 8,
-                                x: 0,
-                                y: 3
-                            )
-                        }
-                        .buttonStyle(ShopCardPressStyle(scale: 0.97))
+                    ForEach(gridSports, id: \.0) { sport in
+                        sportTileButton(name: sport.0, icon: sport.1, subtitle: nil)
                     }
+                }
+
+                if let last = lastSport {
+                    let sub = last.0.lowercased().contains("nutriz") ? "Gel, barrette e integratori" : nil
+                    sportTileButton(name: last.0, icon: last.1, subtitle: sub)
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 24)
+            .padding(.bottom, 28)
         }
+    }
+
+    private func sportTileButton(name: String, icon: String, subtitle: String?) -> some View {
+        let isSelected = prefs.preferences.selectedSports.contains(name)
+
+        return Button(action: {
+            ShopHaptics.tap()
+            prefs.toggleSport(name)
+        }) {
+            HStack(spacing: 9) {
+                ZStack {
+                    Circle()
+                        .fill(isSelected ? Color.white.opacity(0.20) : Color.shopPurpleLight)
+                        .frame(width: 30, height: 30)
+
+                    Image(systemName: icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(isSelected ? .white : .shopPurple)
+                }
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(name)
+                        .font(.system(size: 13.5, weight: isSelected ? .bold : .semibold, design: .rounded))
+                        .foregroundColor(isSelected ? .white : .shopDark)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.76)
+
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundColor(isSelected ? .white.opacity(0.82) : .shopTextMuted)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 0)
+
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundColor(.white.opacity(0.95))
+                }
+            }
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(isSelected ? Color.shopPurple : Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(isSelected ? Color.shopPurple : Color.black.opacity(0.06), lineWidth: 1)
+            )
+            .shadow(
+                color: isSelected ? Color.shopPurple.opacity(0.22) : Color.black.opacity(0.035),
+                radius: isSelected ? 10 : 8,
+                x: 0,
+                y: 3
+            )
+        }
+        .buttonStyle(ShopCardPressStyle(scale: 0.97))
     }
 
     // MARK: - Step 2: Reparto & Taglie (Facoltative)
@@ -452,90 +520,59 @@ struct OnboardingView: View {
 
                 // Preferred Gender / Reparto card
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Label("Reparto preferito", systemImage: "person.2.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.shopDark)
+                    onboardingCardHeader(
+                        icon: "person.2.fill",
+                        title: "Reparto preferito",
+                        badgeText: prefs.preferences.hasPreferredGender ? prefs.preferences.formattedGenderLabel : nil,
+                        isHighlighted: prefs.preferences.hasPreferredGender
+                    )
 
-                        Spacer()
-
-                        Text(prefs.preferences.hasPreferredGender ? prefs.preferences.formattedGenderLabel : "Tutti")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(prefs.preferences.hasPreferredGender ? .shopPurple : .shopTextMuted)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(prefs.preferences.hasPreferredGender ? Color.shopPurpleLight : Color(red: 245/255, green: 245/255, blue: 247/255))
-                            .clipShape(Capsule())
-                    }
-
-                    HStack(spacing: 8) {
+                    HStack(spacing: 4) {
                         ForEach([("", "Tutti"), ("uomo", "Uomo"), ("donna", "Donna")], id: \.0) { value, label in
                             let isSelected = prefs.preferences.preferredGender.lowercased() == value
                             Button(action: {
                                 ShopHaptics.tap()
-                                prefs.preferences.preferredGender = value
+                                withAnimation(ShopMotion.pillSlide) {
+                                    prefs.preferences.preferredGender = value
+                                }
                             }) {
                                 Text(label)
-                                    .font(.system(size: 13.5, weight: isSelected ? .bold : .medium))
+                                    .font(.system(size: 13.5, weight: isSelected ? .bold : .semibold, design: .rounded))
                                     .foregroundColor(isSelected ? .white : .shopDark)
-                                    .frame(maxWidth: .infinity, minHeight: 42)
-                                    .background(isSelected ? Color.shopPurple : Color(red: 246/255, green: 246/255, blue: 248/255))
-                                    .clipShape(Capsule())
-                                    .overlay(
-                                        Capsule()
-                                            .stroke(isSelected ? Color.shopPurple : Color.black.opacity(0.05), lineWidth: 1)
-                                    )
+                                    .frame(maxWidth: .infinity, minHeight: 38)
+                                    .background(isSelected ? Color.shopPurple : Color.clear)
+                                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                             }
                             .buttonStyle(ShopCardPressStyle.pill)
                         }
                     }
+                    .padding(4)
+                    .background(Color.shopSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .shopOnboardingCard()
 
-                // Shoe size card (compact horizontal scroller centered on active/41)
+                // Shoe size card (edge-to-edge scroller with soft horizontal edge fade)
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Label("Taglia Scarpe (EU)", systemImage: "shoeprints.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.shopDark)
-
-                        Spacer()
-
-                        Text(prefs.preferences.hasShoeSize ? "EU \(prefs.preferences.preferredShoeSize)" : "Facoltativa")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(prefs.preferences.hasShoeSize ? .shopPurple : .shopTextMuted)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(prefs.preferences.hasShoeSize ? Color.shopPurpleLight : Color(red: 245/255, green: 245/255, blue: 247/255))
-                            .clipShape(Capsule())
-                    }
+                    onboardingCardHeader(
+                        icon: "shoeprints.fill",
+                        title: "Taglia Scarpe (EU)",
+                        badgeText: prefs.preferences.hasShoeSize ? "EU \(prefs.preferences.preferredShoeSize)" : "Opzionale",
+                        isHighlighted: prefs.preferences.hasShoeSize
+                    )
 
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 ForEach(UserPreferencesManager.shoeSizes, id: \.self) { size in
-                                    let isSelected = prefs.preferences.preferredShoeSize == size
-                                    Button(action: {
-                                        ShopHaptics.tap()
-                                        prefs.preferences.preferredShoeSize = isSelected ? "" : size
-                                    }) {
-                                        Text(size)
-                                            .font(.system(size: 13.5, weight: isSelected ? .bold : .medium))
-                                            .foregroundColor(isSelected ? .white : .shopDark)
-                                            .frame(minWidth: 50, minHeight: 42)
-                                            .background(isSelected ? Color.shopPurple : Color(red: 246/255, green: 246/255, blue: 248/255))
-                                            .clipShape(Capsule())
-                                            .overlay(
-                                                Capsule()
-                                                    .stroke(isSelected ? Color.shopPurple : Color.black.opacity(0.05), lineWidth: 1)
-                                            )
-                                    }
-                                    .buttonStyle(ShopCardPressStyle.pill)
-                                    .id(size)
+                                    shoeSizeTileButton(size: size)
+                                        .id(size)
                                 }
                             }
+                            .padding(.horizontal, 16)
                             .padding(.vertical, 2)
                         }
+                        .padding(.horizontal, -16)
                         .onAppear {
                             let target = prefs.preferences.hasShoeSize ? prefs.preferences.preferredShoeSize : "41"
                             proxy.scrollTo(target, anchor: .center)
@@ -544,25 +581,16 @@ struct OnboardingView: View {
                 }
                 .shopOnboardingCard()
 
-                // Apparel size card
+                // Apparel size card (6 equal-width rounded rectangle tiles)
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Label("Taglia Abbigliamento", systemImage: "tshirt.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.shopDark)
+                    onboardingCardHeader(
+                        icon: "tshirt.fill",
+                        title: "Taglia Abbigliamento",
+                        badgeText: prefs.preferences.hasApparelSize ? prefs.preferences.preferredApparelSize : "Opzionale",
+                        isHighlighted: prefs.preferences.hasApparelSize
+                    )
 
-                        Spacer()
-
-                        Text(prefs.preferences.hasApparelSize ? prefs.preferences.preferredApparelSize : "Facoltativa")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(prefs.preferences.hasApparelSize ? .shopPurple : .shopTextMuted)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(prefs.preferences.hasApparelSize ? Color.shopPurpleLight : Color(red: 245/255, green: 245/255, blue: 247/255))
-                            .clipShape(Capsule())
-                    }
-
-                    HStack(spacing: 8) {
+                    HStack(spacing: 7) {
                         ForEach(UserPreferencesManager.apparelSizes, id: \.self) { size in
                             let isSelected = prefs.preferences.preferredApparelSize == size
                             Button(action: {
@@ -570,14 +598,15 @@ struct OnboardingView: View {
                                 prefs.preferences.preferredApparelSize = isSelected ? "" : size
                             }) {
                                 Text(size)
-                                    .font(.system(size: 13.5, weight: isSelected ? .bold : .medium))
+                                    .font(.system(size: 13.5, weight: isSelected ? .bold : .semibold, design: .rounded))
                                     .foregroundColor(isSelected ? .white : .shopDark)
-                                    .frame(maxWidth: .infinity, minHeight: 42)
-                                    .background(isSelected ? Color.shopPurple : Color(red: 246/255, green: 246/255, blue: 248/255))
-                                    .clipShape(Capsule())
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 44)
+                                    .background(isSelected ? Color.shopPurple : Color.shopSurface)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                     .overlay(
-                                        Capsule()
-                                            .stroke(isSelected ? Color.shopPurple : Color.black.opacity(0.05), lineWidth: 1)
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: 1)
                                     )
                             }
                             .buttonStyle(ShopCardPressStyle.pill)
@@ -606,7 +635,7 @@ struct OnboardingView: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 24)
+            .padding(.bottom, 28)
         }
     }
 
@@ -626,7 +655,7 @@ struct OnboardingView: View {
                 }
             }
             for brand in prioritizedBrands {
-                if result.count >= 14 { break }
+                if result.count >= 9 { break }
                 let key = brand.lowercased()
                 if seen.insert(key).inserted {
                     result.append(brand)
@@ -647,7 +676,7 @@ struct OnboardingView: View {
 
     private var brandsAndStoresStepView: some View {
         ScrollView(showsIndicators: false) {
-            VStack(spacing: 20) {
+            VStack(spacing: 16) {
                 centeredStepHeader(
                     title: "Marchi e store preferiti",
                     subtitle: prefs.preferences.selectedSports.isEmpty
@@ -657,21 +686,16 @@ struct OnboardingView: View {
 
                 // Searchable Brands card
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Label("Brand del cuore", systemImage: "tag.fill")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.shopDark)
-                        Spacer()
-                        if !prefs.preferences.favoriteBrands.isEmpty {
-                            Text("\(prefs.preferences.favoriteBrands.count) scelti")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(.shopPurple)
-                        }
-                    }
+                    onboardingCardHeader(
+                        icon: "tag.fill",
+                        title: "Brand del cuore",
+                        badgeText: prefs.preferences.favoriteBrands.isEmpty ? nil : "\(prefs.preferences.favoriteBrands.count) scelti",
+                        isHighlighted: !prefs.preferences.favoriteBrands.isEmpty
+                    )
 
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
-                            .font(.system(size: 14, weight: .medium))
+                            .font(.system(size: 13.5, weight: .medium))
                             .foregroundColor(.shopTextMuted)
 
                         TextField(
@@ -706,9 +730,9 @@ struct OnboardingView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .frame(height: 42)
-                    .background(Color(red: 245/255, green: 245/255, blue: 247/255))
+                    .padding(.horizontal, 13)
+                    .frame(height: 40)
+                    .background(Color.shopSurface)
                     .clipShape(Capsule())
 
                     let brandsToDisplay = displayedOnboardingBrands
@@ -731,28 +755,21 @@ struct OnboardingView: View {
                                                 .font(.system(size: 10, weight: .bold))
                                         }
                                         Text(brand)
-                                            .font(.system(size: 13.5, weight: isSelected ? .semibold : .medium))
+                                            .font(.system(size: 13, weight: isSelected ? .bold : .semibold, design: .rounded))
                                             .lineLimit(1)
                                     }
                                     .foregroundColor(isSelected ? .white : .shopDark)
-                                    .padding(.horizontal, 14)
-                                    .frame(height: 38)
-                                    .background(isSelected ? Color.shopPurple : Color(red: 246/255, green: 246/255, blue: 248/255))
+                                    .padding(.horizontal, 13)
+                                    .frame(height: 36)
+                                    .background(isSelected ? Color.shopPurple : Color.shopSurface)
                                     .clipShape(Capsule())
                                     .overlay(
                                         Capsule()
-                                            .stroke(isSelected ? Color.shopPurple : Color.black.opacity(0.05), lineWidth: 1)
+                                            .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: 1)
                                     )
                                 }
                                 .buttonStyle(.plain)
                             }
-                        }
-
-                        if brandSearchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && prefs.availableBrands.count > brandsToDisplay.count {
-                            Text("Usa la ricerca sopra per trovare tutti i \(prefs.availableBrands.count) marchi del catalogo.")
-                                .font(.system(size: 12))
-                                .foregroundColor(.shopTextMuted)
-                                .padding(.top, 2)
                         }
                     }
                 }
@@ -761,17 +778,12 @@ struct OnboardingView: View {
                 // Stores to follow card (sport & brand affinity ranked)
                 if !isBrandSearchFocused {
                     VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Label("Store da seguire", systemImage: "storefront.fill")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundColor(.shopDark)
-                            Spacer()
-                            if !followedManager.followedStores.isEmpty {
-                                Text("\(followedManager.followedStores.count) seguiti")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundColor(.shopPurple)
-                            }
-                        }
+                        onboardingCardHeader(
+                            icon: "storefront.fill",
+                            title: "Store da seguire",
+                            badgeText: followedManager.followedStores.isEmpty ? nil : "\(followedManager.followedStores.count) seguiti",
+                            isHighlighted: !followedManager.followedStores.isEmpty
+                        )
 
                         let allStores = prefs.recommendedOnboardingStores()
                         let visibleStores = showAllSuggestedStores ? allStores : Array(allStores.prefix(6))
@@ -783,15 +795,19 @@ struct OnboardingView: View {
                                         storeName: store.name,
                                         showVerified: false,
                                         showLabel: false,
-                                        size: 38
+                                        size: 40
                                     )
 
                                     VStack(alignment: .leading, spacing: 2) {
-                                        HStack(spacing: 6) {
+                                        HStack(spacing: 5) {
                                             Text(store.name)
-                                                .font(.system(size: 14.5, weight: .semibold))
+                                                .font(.system(size: 14.5, weight: .bold, design: .rounded))
                                                 .foregroundColor(.shopDark)
                                                 .lineLimit(1)
+
+                                            Image(systemName: "checkmark.seal.fill")
+                                                .font(.system(size: 11))
+                                                .foregroundColor(.shopPurple)
 
                                             if let badge = store.badge {
                                                 Text(badge)
@@ -808,6 +824,7 @@ struct OnboardingView: View {
                                             .font(.system(size: 12))
                                             .foregroundColor(.shopTextMuted)
                                             .lineLimit(1)
+                                            .minimumScaleFactor(0.84)
                                     }
 
                                     Spacer(minLength: 6)
@@ -818,25 +835,29 @@ struct OnboardingView: View {
                                     }) {
                                         HStack(spacing: 4) {
                                             if isFollowed {
+                                                Text("Seguito")
                                                 Image(systemName: "checkmark")
                                                     .font(.system(size: 10, weight: .bold))
+                                            } else {
+                                                Image(systemName: "plus")
+                                                    .font(.system(size: 10, weight: .bold))
+                                                Text("Segui")
                                             }
-                                            Text(isFollowed ? "Seguito" : "Segui")
-                                                .font(.system(size: 12.5, weight: .semibold))
                                         }
-                                        .foregroundColor(isFollowed ? .shopPurple : .white)
-                                        .padding(.horizontal, 14)
+                                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                        .foregroundColor(isFollowed ? .white : .shopPurple)
+                                        .padding(.horizontal, 13)
                                         .frame(height: 32)
-                                        .background(isFollowed ? Color.shopPurpleLight : Color.shopDark)
+                                        .background(isFollowed ? Color.shopPurple : Color.shopPurpleLight)
                                         .clipShape(Capsule())
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(ShopCardPressStyle.pill)
                                 }
-                                .padding(.vertical, 10)
+                                .padding(.vertical, 9)
 
                                 if store.id != visibleStores.last?.id {
                                     Divider()
-                                        .padding(.leading, 50)
+                                        .padding(.leading, 52)
                                 }
                             }
                         }
@@ -850,7 +871,7 @@ struct OnboardingView: View {
                             }) {
                                 HStack(spacing: 6) {
                                     Text(showAllSuggestedStores ? "Mostra meno store" : "Mostra tutti i \(allStores.count) store")
-                                        .font(.system(size: 13, weight: .semibold))
+                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
                                     Image(systemName: showAllSuggestedStores ? "chevron.up" : "chevron.down")
                                         .font(.system(size: 11, weight: .semibold))
                                 }
@@ -867,7 +888,7 @@ struct OnboardingView: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 24)
+            .padding(.bottom, 28)
         }
         .scrollDismissesKeyboard(.interactively)
     }
@@ -926,84 +947,181 @@ struct OnboardingView: View {
 
     private var notificationsStepView: some View {
         GeometryReader { geo in
-            VStack(spacing: 0) {
-                VStack(spacing: 8) {
-                    Text("Segui ogni calo di prezzo\nin tempo reale")
-                        .font(.system(size: 25, weight: .bold, design: .rounded))
-                        .tracking(-0.4)
-                        .foregroundColor(.shopDark)
-                        .multilineTextAlignment(.center)
-                        .lineSpacing(2)
+            let isDropPhase = trackingPhase == 1
 
-                    if isNotificationsDenied {
-                        Text("Le notifiche sono disattivate nelle Impostazioni di iOS. Puoi riattivarle subito per ricevere gli avvisi sui prezzi.")
-                            .font(.system(size: 13.5))
-                            .foregroundColor(.shopTextMuted)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 16) {
+                    VStack(spacing: 8) {
+                        Text("Segui ogni calo di prezzo\nin tempo reale")
+                            .font(.system(size: 25, weight: .bold, design: .rounded))
+                            .tracking(-0.4)
+                            .foregroundColor(.shopDark)
                             .multilineTextAlignment(.center)
                             .lineSpacing(2)
+
+                        if isNotificationsDenied {
+                            Text("Le notifiche sono disattivate nelle Impostazioni di iOS. Puoi riattivarle subito per ricevere gli avvisi sui prezzi.")
+                                .font(.system(size: 13.5))
+                                .foregroundColor(.shopTextMuted)
+                                .multilineTextAlignment(.center)
+                                .lineSpacing(2)
+                        }
                     }
-                }
-                .padding(.top, geo.size.height > 540 ? 32 : 16)
-                .padding(.horizontal, 24)
+                    .padding(.top, geo.size.height > 560 ? 14 : 8)
+                    .padding(.horizontal, 6)
 
-                Spacer()
+                    // Centerpiece: ambient lavender aura + lock-screen push notification + live tracking card
+                    ZStack {
+                        RadialGradient(
+                            colors: [Color.shopPurple.opacity(0.09), Color.clear],
+                            center: .center,
+                            startRadius: 10,
+                            endRadius: 190
+                        )
+                        .allowsHitTesting(false)
 
-                // Centerpiece floating live price-tracking card
-                VStack(spacing: 16) {
-                    priceTrackingShowcaseCard
+                        VStack(spacing: 12) {
+                            // Simulated iOS Push Notification Banner
+                            HStack(spacing: 11) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(Color.shopSurface)
+                                    Image(previewProductAssetName)
+                                        .resizable()
+                                        .interpolation(.high)
+                                        .scaledToFit()
+                                        .padding(4)
+                                }
+                                .frame(width: 40, height: 40)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack {
+                                        Text("FitMatch")
+                                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                                            .foregroundColor(.shopDark)
+                                        Spacer()
+                                        Text("ora")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundColor(.shopTextMuted)
+                                    }
+
+                                    Text(isDropPhase ? "Prezzo calato del 30%!" : "Monitoraggio prezzi attivo")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundColor(isDropPhase ? .shopPurple : .shopDark)
+                                        .lineLimit(1)
+                                        .transaction { $0.animation = .easeInOut(duration: 0.18) }
+
+                                    Text(isDropPhase ? "Disponibile nella tua taglia a €104,99" : "Ti avvisiamo appena scende sotto €120")
+                                        .font(.system(size: 12))
+                                        .foregroundColor(.shopTextMuted)
+                                        .lineLimit(1)
+                                        .transaction { $0.animation = .easeInOut(duration: 0.18) }
+                                }
+                            }
+                            .padding(12)
+                            .background(Color.white.opacity(0.96))
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .stroke(isDropPhase ? Color.shopPurple.opacity(0.28) : Color.black.opacity(0.06), lineWidth: 1)
+                            )
+                            .shadow(color: Color.black.opacity(0.06), radius: 14, x: 0, y: 5)
+                            .opacity(isDropPhase ? 1.0 : 0.72)
+                            .scaleEffect(isDropPhase ? 1.0 : 0.97)
+
+                            priceTrackingShowcaseCard
+                        }
+                    }
 
                     if !summaryTokens.isEmpty {
                         ShopFlowLayout(spacing: 6, alignment: .center) {
                             ForEach(summaryTokens, id: \.self) { token in
-                                Text(token)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                    .foregroundColor(.shopTextMuted)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color(red: 245/255, green: 245/255, blue: 247/255))
-                                    .clipShape(Capsule())
-                                    .lineLimit(1)
+                                HStack(spacing: 4) {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                    Text(token)
+                                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                }
+                                .foregroundColor(.shopPurple)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(Color.shopPurpleLight.opacity(0.75))
+                                .clipShape(Capsule())
+                                .lineLimit(1)
                             }
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 6)
                     }
+
+                    // 3 clean minimal value rows
+                    VStack(spacing: 10) {
+                        notificationValueRow(icon: "bolt.fill", text: "Avvisi istantanei sui cali di prezzo")
+                        notificationValueRow(icon: "ruler.fill", text: "Notifiche quando torna la tua taglia")
+                        notificationValueRow(icon: "hand.raised.fill", text: "Zero spam, gestisci tutto quando vuoi")
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 2)
                 }
                 .padding(.horizontal, 18)
-
-                Spacer()
-                Spacer().frame(height: 16)
+                .padding(.bottom, 24)
+                .frame(minHeight: geo.size.height)
             }
-            .frame(width: geo.size.width, height: geo.size.height)
         }
+    }
+
+    private func notificationValueRow(icon: String, text: String) -> some View {
+        HStack(spacing: 11) {
+            ZStack {
+                Circle()
+                    .fill(Color.shopPurpleLight)
+                    .frame(width: 28, height: 28)
+
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundColor(.shopPurple)
+            }
+
+            Text(text)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundColor(.shopDark)
+                .lineLimit(1)
+
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.shopSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
     }
 
     private var priceTrackingShowcaseCard: some View {
         let isDropPhase = trackingPhase == 1
-        let progress: CGFloat = isDropPhase ? 0.78 : 0.40
+        let progress: CGFloat = isDropPhase ? 0.80 : 0.42
 
         return HStack(spacing: 14) {
-            // Left: dynamic product thumbnail inside soft #F5F5F7 rounded square
+            // Left: crisp studio product thumbnail inside soft #F5F5F7 rounded square
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color(red: 245/255, green: 245/255, blue: 247/255))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.shopSurface)
                 Image(previewProductAssetName)
                     .resizable()
+                    .interpolation(.high)
                     .scaledToFit()
                     .padding(7)
             }
-            .frame(width: 66, height: 66)
+            .frame(width: 70, height: 70)
 
-            // Center: store label, bold status, purple progress line + dot, price info
+            // Center: store label, bold status, purple progress line + dot, animated price drop
             VStack(alignment: .leading, spacing: 5) {
                 Text(previewStoreSubtitle)
-                    .font(.system(size: 12.5, weight: .regular))
+                    .font(.system(size: 12, weight: .medium))
                     .foregroundColor(.shopTextMuted)
                     .lineLimit(1)
 
-                Text(isDropPhase ? "Prezzo calato (-30%)" : "Monitoraggio attivo")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundColor(.shopDark)
-                    .contentTransition(.opacity)
+                Text(isDropPhase ? "Minimo storico" : "Monitoraggio attivo")
+                    .font(.system(size: 15.5, weight: .bold, design: .rounded))
+                    .foregroundColor(isDropPhase ? .shopGreen : .shopDark)
+                    .transaction { $0.animation = .easeInOut(duration: 0.18) }
                     .lineLimit(1)
 
                 // Purple tracking progress line with dot
@@ -1014,11 +1132,11 @@ struct OnboardingView: View {
                     ZStack(alignment: .leading) {
                         Capsule()
                             .fill(Color.shopPurple.opacity(0.18))
-                            .frame(height: 3)
+                            .frame(height: 3.5)
 
                         Capsule()
                             .fill(Color.shopPurple)
-                            .frame(width: dotX, height: 3)
+                            .frame(width: dotX, height: 3.5)
 
                         Circle()
                             .fill(Color.shopPurple)
@@ -1031,18 +1149,37 @@ struct OnboardingView: View {
                 .frame(height: 10)
                 .padding(.vertical, 1)
 
-                Text(isDropPhase ? "Miglior prezzo: €104,99" : "Prezzo attuale: €149,99")
-                    .font(.system(size: 12.5, weight: .regular))
-                    .foregroundColor(.shopTextMuted)
-                    .contentTransition(.opacity)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.86)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if isDropPhase {
+                        Text("€149,99")
+                            .font(.system(size: 12))
+                            .strikethrough()
+                            .foregroundColor(.shopTextMuted)
+
+                        Text("€104,99")
+                            .font(.system(size: 14, weight: .heavy, design: .rounded))
+                            .foregroundColor(.shopPurple)
+
+                        Text("-30%")
+                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                            .foregroundColor(.shopGreen)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.shopGreenLight)
+                            .clipShape(Capsule())
+                    } else {
+                        Text("Prezzo attuale: €149,99")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(.shopTextMuted)
+                    }
+                }
+                .lineLimit(1)
             }
 
             // Right: animated soft-3D alert/radar tile
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color(red: 245/255, green: 245/255, blue: 247/255))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.shopSurface)
 
                 ZStack {
                     Circle()
@@ -1055,10 +1192,10 @@ struct OnboardingView: View {
                                 endPoint: .bottomTrailing
                             )
                         )
-                        .frame(width: 44, height: 44)
+                        .frame(width: 42, height: 42)
 
                     Image(systemName: isDropPhase ? "bell.badge.fill" : "tag.fill")
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: 19, weight: .semibold))
                         .foregroundStyle(
                             LinearGradient(
                                 colors: isDropPhase
@@ -1072,7 +1209,7 @@ struct OnboardingView: View {
                         .scaleEffect(isDropPhase ? 1.06 : 1.0)
                 }
             }
-            .frame(width: 66, height: 66)
+            .frame(width: 60, height: 60)
         }
         .padding(14)
         .background(Color.white)
@@ -1093,6 +1230,17 @@ struct OnboardingView: View {
 
     // MARK: - Bottom CTA Bar & Footnote
 
+    private var primaryButtonIcon: String? {
+        switch currentStep {
+        case .overview, .sports, .sizes, .brandsAndStores:
+            return "arrow.right"
+        case .notifications:
+            if notifManager.isAuthorized { return "arrow.right" }
+            if isNotificationsDenied { return "arrow.up.right" }
+            return "bell.badge.fill"
+        }
+    }
+
     private var bottomActionBar: some View {
         VStack(spacing: 12) {
             Button(action: handlePrimaryAction) {
@@ -1103,13 +1251,16 @@ struct OnboardingView: View {
                             .scaleEffect(0.85)
                     }
                     Text(primaryButtonTitle)
-                        .font(.system(size: 16.5, weight: .semibold))
+                        .font(.system(size: 16.5, weight: .bold, design: .rounded))
+                    if !isRequestingNotifications, let icon = primaryButtonIcon {
+                        Image(systemName: icon)
+                            .font(.system(size: 13.5, weight: .bold))
+                    }
                 }
                 .foregroundColor(.white)
-                .frame(maxWidth: .infinity, minHeight: 54)
-                .background(Color.shopPurple)
-                .clipShape(Capsule())
-                .shadow(color: Color.shopPurple.opacity(0.24), radius: 10, x: 0, y: 4)
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .shopPrimaryPill(color: .shopPurple)
             }
             .buttonStyle(ShopCardPressStyle(scale: 0.98))
             .disabled(isRequestingNotifications)
@@ -1218,6 +1369,62 @@ struct OnboardingView: View {
     }
 
     // MARK: - Shared Helpers
+
+    private func shoeSizeTileButton(size: String) -> some View {
+        let isSelected = (prefs.preferences.preferredShoeSize == size)
+        return Button(action: {
+            ShopHaptics.tap()
+            prefs.preferences.preferredShoeSize = isSelected ? "" : size
+        }) {
+            Text(size)
+                .font(.system(size: 14, weight: isSelected ? .bold : .semibold, design: .rounded))
+                .foregroundColor(isSelected ? .white : .shopDark)
+                .minimumScaleFactor(0.88)
+                .frame(width: 54, height: 46)
+                .background(isSelected ? Color.shopPurple : Color.shopSurface)
+                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: 1)
+                )
+        }
+        .buttonStyle(ShopCardPressStyle.pill)
+    }
+
+    private func onboardingCardHeader(
+        icon: String,
+        title: String,
+        badgeText: String?,
+        isHighlighted: Bool
+    ) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.shopPurpleLight)
+                    .frame(width: 28, height: 28)
+
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundColor(.shopPurple)
+            }
+
+            Text(title)
+                .font(.system(size: 15.5, weight: .bold, design: .rounded))
+                .foregroundColor(.shopDark)
+
+            Spacer()
+
+            if let badgeText, !badgeText.isEmpty {
+                Text(badgeText)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundColor(isHighlighted ? .shopPurple : .shopTextMuted)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(isHighlighted ? Color.shopPurpleLight : Color.shopSurface)
+                    .clipShape(Capsule())
+            }
+        }
+    }
 
     private func centeredStepHeader(title: String, subtitle: String) -> some View {
         VStack(spacing: 8) {
@@ -1375,6 +1582,7 @@ private struct CircularProductOrbitView: View {
                     .interpolation(.high)
                     .scaledToFit()
                     .frame(width: itemSize, height: itemSize)
+                    .shadow(color: Color.black.opacity(0.09), radius: 10, x: 0, y: 6)
                     .rotationEffect(.degrees(item.tiltDegrees))
                     .rotationEffect(.degrees((isOrbiting && !reduceMotion) ? -360 : 0))
                     .offset(

@@ -55,6 +55,7 @@ struct WishlistView: View {
     @State private var selectedCollectionFilter: String = "Tutti"
     @State private var sortOption: WishlistSortOption = .recent
     @State private var quickFilter: WishlistQuickFilter = .all
+    @State private var scrollToTopToken: UUID? = nil
 
     // Sheets & Alerts
     @State private var showingAccountSheet: Bool = false
@@ -294,69 +295,68 @@ struct WishlistView: View {
         .animation(.spring(response: 0.3, dampingFraction: 0.84), value: toastMessage)
     }
 
+    private var isScrollViewActive: Bool {
+        embedded ? isActiveTab : (selectedTab == 2)
+    }
+
     private var mainContent: some View {
-        ScrollViewReader { scrollProxy in
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: ShopLayout.sectionSpacing) {
-                    if wishlist.isSyncingDatabase && wishlist.items.isEmpty {
-                        ShopWishlistSkeletonView()
-                            .transition(.opacity)
-                    } else if wishlist.items.isEmpty {
-                        emptySavedState
-                            .padding(.top, 24)
-                    } else {
-                        if embedded && wishlist.items.count >= 4 {
-                            inlineSearchField
-                                .padding(.horizontal, ShopLayout.screenPadding)
-                                .padding(.top, 4)
-                        }
-
-                        // 1. Collections Section Header & Horizontal Carousel
-                        collectionsSection
-                            .padding(.top, 2)
-
-                        // 2. Dynamic Savings / Target Reached Insight Banner (only when actionable)
-                        if quickFilter == .all {
-                            liveInsightsBanner
-                        }
-
-                        // 3. Active Collection Title + Manage Menu + Filter & Sort Pills
-                        VStack(alignment: .leading, spacing: 11) {
-                            collectionSectionHeader
-                            filterAndSortBar
-                        }
-
-                        // 4. Saved Products 2-Column Grid or Smart Empty State
-                        if displayItems.isEmpty {
-                            emptyFilteredState
-                                .padding(.horizontal, ShopLayout.screenPadding)
-                                .padding(.top, 6)
-                        } else {
-                            savedProductsGrid
-                                .padding(.horizontal, ShopLayout.screenPadding)
-                        }
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: ShopLayout.sectionSpacing) {
+                if wishlist.isSyncingDatabase && wishlist.items.isEmpty {
+                    ShopWishlistSkeletonView()
+                        .transition(.opacity)
+                } else if wishlist.items.isEmpty {
+                    emptySavedState
+                        .padding(.top, 24)
+                } else {
+                    if embedded && wishlist.items.count >= 4 {
+                        inlineSearchField
+                            .padding(.horizontal, ShopLayout.screenPadding)
+                            .padding(.top, 4)
                     }
 
-                    Spacer(minLength: ShopLayout.bottomDockClearance)
+                    // 1. Collections Section Header & Horizontal Carousel
+                    collectionsSection
+                        .padding(.top, 2)
+
+                    // 2. Dynamic Savings / Target Reached Insight Banner (only when actionable)
+                    if quickFilter == .all {
+                        liveInsightsBanner
+                    }
+
+                    // 3. Active Collection Title + Manage Menu + Filter & Sort Pills
+                    VStack(alignment: .leading, spacing: 11) {
+                        collectionSectionHeader
+                        filterAndSortBar
+                    }
+
+                    // 4. Saved Products 2-Column Grid or Smart Empty State
+                    if displayItems.isEmpty {
+                        emptyFilteredState
+                            .padding(.horizontal, ShopLayout.screenPadding)
+                            .padding(.top, 6)
+                    } else {
+                        savedProductsGrid
+                            .padding(.horizontal, ShopLayout.screenPadding)
+                    }
                 }
-                .id("wishlist_top")
+
+                Spacer(minLength: ShopLayout.bottomDockClearance)
             }
-            .background(Color.shopSurface)
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable {
-                await wishlist.syncWithDatabase(force: true)
+            .shopScrollToTopAnchor(triggerToken: scrollToTopToken, isActive: isScrollViewActive)
+        }
+        .background(Color.shopSurface)
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable {
+            await wishlist.syncWithDatabase(force: true)
+        }
+        .onReceive(TabCoordinator.shared.scrollToTopPublisher) { event in
+            if embedded {
+                guard event.tab == 0, isActiveTab else { return }
+            } else {
+                guard event.tab == 2, selectedTab == 2 else { return }
             }
-            .onReceive(TabCoordinator.shared.$scrollToTopEvent) { event in
-                guard let event else { return }
-                if embedded {
-                    guard event.tab == 0, isActiveTab else { return }
-                } else {
-                    guard event.tab == 2 else { return }
-                }
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                    scrollProxy.scrollTo("wishlist_top", anchor: .top)
-                }
-            }
+            scrollToTopToken = event.token
         }
     }
 

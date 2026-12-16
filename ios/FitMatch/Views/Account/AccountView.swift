@@ -321,12 +321,19 @@ struct AccountView: View {
                     ShopHaptics.impact(.medium)
                     showingAuthSheet = true
                 }) {
-                    Text("Accedi o registrati")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .shopPrimaryPill(color: .shopPurple)
+                    HStack(spacing: 8) {
+                        Text("Accedi o registrati")
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 13.5, weight: .bold))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
+                    .shopPrimaryPill(color: .shopPurple)
                 }
                 .buttonStyle(ShopCardPressStyle(scale: 0.975, pressedOpacity: 0.92))
-                .padding(.top, 2)
+                .padding(.top, 4)
             }
             .frame(maxWidth: .infinity)
         }

@@ -28,6 +28,7 @@ struct FollowingView: View {
     @State private var toastMessage: String? = nil
     @State private var undoUnfollowedStore: FollowedStoreItem? = nil
     @State private var toastDismissTask: Task<Void, Never>? = nil
+    @State private var scrollToTopToken: UUID? = nil
 
     struct StoreNavTarget: Identifiable, Hashable {
         let id: String
@@ -389,76 +390,72 @@ struct FollowingView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            ScrollViewReader { scrollProxy in
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: ShopLayout.sectionSpacing) {
-                        if isLoading && feedBundle.isEmpty && !followedManager.followedStores.isEmpty {
-                            ShopFollowingSkeletonView()
-                                .transition(.opacity)
-                        } else if followedManager.followedStores.isEmpty {
-                            // MARK: - Empty State + Recommended Stores
-                            emptyFollowedBanner
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: ShopLayout.sectionSpacing) {
+                    if isLoading && feedBundle.isEmpty && !followedManager.followedStores.isEmpty {
+                        ShopFollowingSkeletonView()
+                            .transition(.opacity)
+                    } else if followedManager.followedStores.isEmpty {
+                        // MARK: - Empty State + Recommended Stores
+                        emptyFollowedBanner
+                            .padding(.horizontal, ShopLayout.screenPadding)
+                            .padding(.top, 2)
+
+                        suggestedStoresSection(
+                            title: "Negozi consigliati",
+                            items: partnerStores,
+                            showsViewAll: false
+                        )
+                    } else {
+                        // MARK: - 1. Followed Stores Interactive Avatars Strip
+                        followedStoresStrip
+                            .padding(.top, 2)
+
+                        // MARK: - 2. Mode & Preferred Size Filter Chips
+                        filterChipsBar
+
+                        // MARK: - 3. Error / Content
+                        if let err = loadError, feedBundle.isEmpty {
+                            errorStateView(message: err)
                                 .padding(.horizontal, ShopLayout.screenPadding)
-                                .padding(.top, 2)
-
-                            suggestedStoresSection(
-                                title: "Negozi consigliati",
-                                items: partnerStores,
-                                showsViewAll: false
-                            )
-                        } else {
-                            // MARK: - 1. Followed Stores Interactive Avatars Strip
-                            followedStoresStrip
-                                .padding(.top, 2)
-
-                            // MARK: - 2. Mode & Preferred Size Filter Chips
-                            filterChipsBar
-
-                            // MARK: - 3. Error / Content
-                            if let err = loadError, feedBundle.isEmpty {
-                                errorStateView(message: err)
-                                    .padding(.horizontal, ShopLayout.screenPadding)
-                            } else if let focusedStore = selectedStoreSection {
-                                // Focused single-store 2-column grid
-                                focusedStoreContent(section: focusedStore)
-                                    .opacity(isSwitchingFilter ? 0.55 : 1.0)
-                                    .animation(.easeOut(duration: 0.18), value: isSwitchingFilter)
-                            } else {
-                                // Cross-store highlights + per-store carousels
-                                VStack(alignment: .leading, spacing: 24) {
-                                    if !feedBundle.highlights.isEmpty {
-                                        followingHighlightsSection
-                                    }
-
-                                    followedStoresCarousels
-
-                                    if !unfollowedPartnerStores.isEmpty && followedManager.followedStores.count <= 6 {
-                                        suggestedStoresSection(
-                                            title: "Scopri altri negozi",
-                                            items: Array(unfollowedPartnerStores.prefix(4)),
-                                            showsViewAll: unfollowedPartnerStores.count > 4
-                                        )
-                                        .padding(.top, 4)
-                                    }
-                                }
+                        } else if let focusedStore = selectedStoreSection {
+                            // Focused single-store 2-column grid
+                            focusedStoreContent(section: focusedStore)
                                 .opacity(isSwitchingFilter ? 0.55 : 1.0)
                                 .animation(.easeOut(duration: 0.18), value: isSwitchingFilter)
-                            }
-                        }
+                        } else {
+                            // Cross-store highlights + per-store carousels
+                            VStack(alignment: .leading, spacing: 24) {
+                                if !feedBundle.highlights.isEmpty {
+                                    followingHighlightsSection
+                                }
 
-                        Spacer(minLength: ShopLayout.bottomDockClearance)
+                                followedStoresCarousels
+
+                                if !unfollowedPartnerStores.isEmpty && followedManager.followedStores.count <= 6 {
+                                    suggestedStoresSection(
+                                        title: "Scopri altri negozi",
+                                        items: Array(unfollowedPartnerStores.prefix(4)),
+                                        showsViewAll: unfollowedPartnerStores.count > 4
+                                    )
+                                    .padding(.top, 4)
+                                }
+                            }
+                            .opacity(isSwitchingFilter ? 0.55 : 1.0)
+                            .animation(.easeOut(duration: 0.18), value: isSwitchingFilter)
+                        }
                     }
-                    .id("following_top")
+
+                    Spacer(minLength: ShopLayout.bottomDockClearance)
                 }
-                .refreshable {
-                    await refreshAll(forceRefresh: true)
-                }
-                .onReceive(TabCoordinator.shared.$scrollToTopEvent) { event in
-                    guard let event, event.tab == 0, isActiveTab else { return }
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                        scrollProxy.scrollTo("following_top", anchor: .top)
-                    }
-                }
+                .shopScrollToTopAnchor(triggerToken: scrollToTopToken, isActive: isActiveTab)
+            }
+            .refreshable {
+                await refreshAll(forceRefresh: true)
+            }
+            .onReceive(TabCoordinator.shared.scrollToTopPublisher) { event in
+                guard event.tab == 0, isActiveTab else { return }
+                scrollToTopToken = event.token
             }
 
             // MARK: - Floating Undo Toast

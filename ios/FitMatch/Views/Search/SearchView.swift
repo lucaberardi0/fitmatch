@@ -13,6 +13,9 @@ struct SearchView: View {
     @State private var wasSearchKeyboardActive: Bool = false
     @State private var hasAutoFocused: Bool = false
     @State private var showVisualSearch: Bool = false
+    @State private var homeScrollToTopToken: UUID? = nil
+    @State private var aiScrollToTopToken: UUID? = nil
+    @State private var classicScrollToTopToken: UUID? = nil
 
     @State private var searchResults: [MatchedProduct] = []
     @State private var isLoading: Bool = false
@@ -626,11 +629,12 @@ struct SearchView: View {
 
     // MARK: - Search Typing & History View
     private var searchTypingHistoryView: some View {
-        ZStack(alignment: .bottom) {
-            ScrollViewReader { scrollProxy in
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 26) {
-                        // Header Title: Cerca (with back button if navigated from Home/Product)
+        let isTypingHomeActive = tabCoordinator.selectedTab == 1 && !hasSearched
+
+        return ZStack(alignment: .bottom) {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 26) {
+                    // Header Title: Cerca (with back button if navigated from Home/Product)
                     HStack(spacing: 12) {
                         if tabCoordinator.previousTab != nil {
                             Button(action: {
@@ -679,19 +683,16 @@ struct SearchView: View {
                 .padding(.top, 10)
                 .animation(.easeOut(duration: 0.24), value: recentManager.isSyncingDatabase)
                 .animation(.easeOut(duration: 0.24), value: isLoadingChatSessions)
-                .id("search_home_top")
+                .shopScrollToTopAnchor(triggerToken: homeScrollToTopToken, isActive: isTypingHomeActive)
             }
             .scrollDismissesKeyboard(.interactively)
             .contentShape(Rectangle())
             .onTapGesture {
                 hideAllKeyboards()
             }
-            .onReceive(tabCoordinator.$scrollToTopEvent) { event in
-                guard let event, event.tab == 1, !hasSearched else { return }
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
-                    scrollProxy.scrollTo("search_home_top", anchor: .top)
-                }
-            }
+            .onReceive(tabCoordinator.scrollToTopPublisher) { event in
+                guard event.tab == 1, isTypingHomeActive else { return }
+                homeScrollToTopToken = event.token
             }
 
             SearchBottomFadeScrim(
@@ -1793,11 +1794,10 @@ struct SearchView: View {
             } else if conversationTurns.isEmpty && curatedSections.isEmpty && searchResults.isEmpty && spotlight == nil {
                 aiEmptyView
             } else {
+                let isAiResultsActive = tabCoordinator.selectedTab == 1 && hasSearched && isDeepDiveMode
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(spacing: 0) {
-                            Color.clear.frame(height: 0).id("search_ai_top")
-
                             VStack(alignment: .leading, spacing: 18) {
                                 if !conversationTurns.isEmpty {
                                     ForEach(conversationTurns) { turn in
@@ -1826,6 +1826,7 @@ struct SearchView: View {
                                 Spacer(minLength: 184)
                             }
                         }
+                        .shopScrollToTopAnchor(triggerToken: aiScrollToTopToken, isActive: isAiResultsActive)
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .simultaneousGesture(
@@ -1871,11 +1872,9 @@ struct SearchView: View {
                             }
                         }
                     }
-                    .onReceive(tabCoordinator.$scrollToTopEvent) { event in
-                        guard let event, event.tab == 1, hasSearched, isDeepDiveMode else { return }
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
-                            proxy.scrollTo("search_ai_top", anchor: .top)
-                        }
+                    .onReceive(tabCoordinator.scrollToTopPublisher) { event in
+                        guard event.tab == 1, isAiResultsActive else { return }
+                        aiScrollToTopToken = event.token
                     }
                 }
                 .transition(.opacity)
@@ -3202,120 +3201,116 @@ struct SearchView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if !filteredAndSortedResults.isEmpty {
-                ScrollViewReader { scrollProxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Color.clear.frame(height: 0).id("search_classic_top")
+                let isClassicResultsActive = tabCoordinator.selectedTab == 1 && hasSearched && !isDeepDiveMode
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        searchDepthAndModeBar(for: filteredAndSortedResults)
+                            .padding(.top, 10)
+                            .padding(.bottom, 6)
 
-                            searchDepthAndModeBar(for: filteredAndSortedResults)
-                                .padding(.top, 10)
-                                .padding(.bottom, 6)
-
-                            if resultsViewMode == .allOffers {
-                                explodedOffersGrid(for: filteredAndSortedResults)
-                                    .padding(.top, 4)
-                            } else {
-                                if filteredAndSortedResults.count <= 4,
-                                   let hero = filteredAndSortedResults.first,
-                                   hero.offers.count >= 2 {
-                                    ShopHeroComparisonCard(
-                                        product: hero,
-                                        onTap: {
-                                            selectedSearchDestination = SearchDetailDestination(product: hero)
-                                        },
-                                        onSelectOffer: { offer in
-                                            selectedSearchDestination = SearchDetailDestination(
-                                                product: hero,
-                                                initialOfferUrl: offer.url
-                                            )
-                                        }
-                                    )
-                                    .padding(.horizontal, 16)
-                                    .padding(.top, 6)
-                                    .padding(.bottom, 8)
-                                }
-
-                                let listItems = (filteredAndSortedResults.count <= 4 && (filteredAndSortedResults.first?.offers.count ?? 0) >= 2)
-                                    ? Array(filteredAndSortedResults.dropFirst())
-                                    : filteredAndSortedResults
-
-                                LazyVStack(alignment: .leading, spacing: 0) {
-                                    ForEach(Array(listItems.enumerated()), id: \.element.id) { idx, item in
-                                        ShopOfficialProductCard(product: item)
-                                            .padding(.vertical, 8)
-
-                                        if idx < listItems.count - 1 {
-                                            Divider()
-                                                .opacity(0.45)
-                                        }
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 16)
+                        if resultsViewMode == .allOffers {
+                            explodedOffersGrid(for: filteredAndSortedResults)
                                 .padding(.top, 4)
-                            }
-
-                            // Classic Mode Footer & "Carica altri" Pagination
-                            VStack(spacing: 10) {
-                                Text("Mostrati \(filteredAndSortedResults.count) prodotti")
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundColor(.shopTextMuted)
-
-                                if let lmErr = loadMoreErrorMessage {
-                                    Text(lmErr)
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundColor(.red.opacity(0.85))
-                                        .multilineTextAlignment(.center)
-                                }
-
-                                if hasMoreClassicResults {
-                                    Button(action: {
-                                        loadMoreClassicResults()
-                                    }) {
-                                        HStack(spacing: 8) {
-                                            if isLoadingMoreClassic {
-                                                ProgressView()
-                                                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                                    .scaleEffect(0.85)
-                                                Text("Caricamento...")
-                                            } else {
-                                                Image(systemName: "plus.circle.fill")
-                                                    .font(.system(size: 14, weight: .semibold))
-                                                Text("Carica altri prodotti")
-                                            }
-                                        }
-                                        .font(.system(size: 14, weight: .bold))
-                                        .foregroundColor(.white)
-                                        .padding(.horizontal, 22)
-                                        .frame(height: 44)
-                                        .background(Color.shopPurple)
-                                        .clipShape(Capsule())
-                                        .shadow(color: Color.shopPurple.opacity(0.22), radius: 6, x: 0, y: 3)
+                        } else {
+                            if filteredAndSortedResults.count <= 4,
+                               let hero = filteredAndSortedResults.first,
+                               hero.offers.count >= 2 {
+                                ShopHeroComparisonCard(
+                                    product: hero,
+                                    onTap: {
+                                        selectedSearchDestination = SearchDetailDestination(product: hero)
+                                    },
+                                    onSelectOffer: { offer in
+                                        selectedSearchDestination = SearchDetailDestination(
+                                            product: hero,
+                                            initialOfferUrl: offer.url
+                                        )
                                     }
-                                    .disabled(isLoadingMoreClassic)
-                                    .buttonStyle(PlainButtonStyle())
+                                )
+                                .padding(.horizontal, 16)
+                                .padding(.top, 6)
+                                .padding(.bottom, 8)
+                            }
+
+                            let listItems = (filteredAndSortedResults.count <= 4 && (filteredAndSortedResults.first?.offers.count ?? 0) >= 2)
+                                ? Array(filteredAndSortedResults.dropFirst())
+                                : filteredAndSortedResults
+
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(listItems.enumerated()), id: \.element.id) { idx, item in
+                                    ShopOfficialProductCard(product: item)
+                                        .padding(.vertical, 8)
+
+                                    if idx < listItems.count - 1 {
+                                        Divider()
+                                            .opacity(0.45)
+                                    }
                                 }
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 16)
-                            .padding(.bottom, 180)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 4)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .scrollDismissesKeyboard(.interactively)
-                    .simultaneousGesture(
-                        TapGesture().onEnded {
-                            if isFollowUpFieldFocused || isSearchFieldFocused {
-                                hideAllKeyboards()
+
+                        // Classic Mode Footer & "Carica altri" Pagination
+                        VStack(spacing: 10) {
+                            Text("Mostrati \(filteredAndSortedResults.count) prodotti")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.shopTextMuted)
+
+                            if let lmErr = loadMoreErrorMessage {
+                                Text(lmErr)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundColor(.red.opacity(0.85))
+                                    .multilineTextAlignment(.center)
+                            }
+
+                            if hasMoreClassicResults {
+                                Button(action: {
+                                    loadMoreClassicResults()
+                                }) {
+                                    HStack(spacing: 8) {
+                                        if isLoadingMoreClassic {
+                                            ProgressView()
+                                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                                .scaleEffect(0.85)
+                                            Text("Caricamento...")
+                                        } else {
+                                            Image(systemName: "plus.circle.fill")
+                                                .font(.system(size: 14, weight: .semibold))
+                                            Text("Carica altri prodotti")
+                                        }
+                                    }
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 22)
+                                    .frame(height: 44)
+                                    .background(Color.shopPurple)
+                                    .clipShape(Capsule())
+                                    .shadow(color: Color.shopPurple.opacity(0.22), radius: 6, x: 0, y: 3)
+                                }
+                                .disabled(isLoadingMoreClassic)
+                                .buttonStyle(PlainButtonStyle())
                             }
                         }
-                    )
-                    .onReceive(tabCoordinator.$scrollToTopEvent) { event in
-                        guard let event, event.tab == 1, hasSearched, !isDeepDiveMode else { return }
-                        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
-                            scrollProxy.scrollTo("search_classic_top", anchor: .top)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 16)
+                        .padding(.bottom, 180)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .shopScrollToTopAnchor(triggerToken: classicScrollToTopToken, isActive: isClassicResultsActive)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .simultaneousGesture(
+                    TapGesture().onEnded {
+                        if isFollowUpFieldFocused || isSearchFieldFocused {
+                            hideAllKeyboards()
                         }
                     }
+                )
+                .onReceive(tabCoordinator.scrollToTopPublisher) { event in
+                    guard event.tab == 1, isClassicResultsActive else { return }
+                    classicScrollToTopToken = event.token
                 }
             } else {
                 VStack {
@@ -6773,7 +6768,7 @@ struct ShopSearchFeedbackSheet: View {
                 .frame(height: 94)
                 .padding(.horizontal, ShopLayout.screenPadding)
 
-                // Invia Button (Screenshot 2: Full-width black button)
+                // Invia Button
                 Button(action: {
                     submit()
                 }) {
@@ -6783,12 +6778,16 @@ struct ShopSearchFeedbackSheet: View {
                                 .progressViewStyle(CircularProgressViewStyle(tint: .white))
                         } else {
                             Text("Invia")
-                                .font(.system(size: 16, weight: .bold))
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
                                 .foregroundColor(.white)
                         }
                     }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 50)
                     .shopPrimaryPill(color: .shopPurple)
                 }
+                .buttonStyle(ShopCardPressStyle.cta)
                 .disabled(isSubmitting)
                 .padding(.horizontal, ShopLayout.screenPadding)
                 .padding(.top, 4)

@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 
 // MARK: - Tab Bar Visibility Manager
 
@@ -48,14 +49,14 @@ final class TabCoordinator: ObservableObject {
     @Published var selectedTab: Int = 0
     @Published var previousTab: Int? = nil
     @Published var searchSource: String? = nil
-    @Published var scrollToTopEvent: TabScrollEvent? = nil
+    let scrollToTopPublisher = PassthroughSubject<TabScrollEvent, Never>()
     @Published var pendingFocusSearch: Bool = false
     @Published var pendingOpenVisualSearch: Bool = false
     @Published var pendingQuickSearchQuery: String? = nil
 
     func triggerScrollToTop(for tab: Int) {
         ShopHaptics.tap()
-        scrollToTopEvent = TabScrollEvent(tab: tab)
+        scrollToTopPublisher.send(TabScrollEvent(tab: tab))
     }
 
     func selectTab(_ index: Int, focusSearch: Bool = false, fromSource: String? = nil, haptic: Bool = true) {
@@ -262,6 +263,7 @@ struct ShopFloatingIslandDock: View {
             .padding(.vertical, 6)
             .frame(height: 60)
             .background(widthReader)
+            .contentShape(Capsule())
             .glassEffect(.regular, in: .capsule)
             .shadow(color: Color.black.opacity(0.08), radius: 16, x: 0, y: 6)
         } else {
@@ -270,6 +272,7 @@ struct ShopFloatingIslandDock: View {
                 .padding(.vertical, 6)
                 .frame(height: 60)
                 .background(widthReader)
+                .contentShape(Capsule())
                 .shopGlassPill(interactive: false)
                 .shadow(color: Color.black.opacity(0.08), radius: 18, x: 0, y: 8)
         }
@@ -324,9 +327,9 @@ struct ShopFloatingIslandDock: View {
     private func dockButton<Icon: View>(index: Int, label: String, @ViewBuilder icon: () -> Icon) -> some View {
         let isSelected = (selectedTab == index)
         return Button(action: {
-            let isSwitchingToSearch = (index == 1)
+            let isSwitchingToSearch = (index == 1 && selectedTab != 1)
             TabCoordinator.shared.selectTab(index, focusSearch: isSwitchingToSearch, fromSource: "dock")
-            if !isSwitchingToSearch {
+            if index != 1 {
                 TabCoordinator.shared.previousTab = nil
             }
         }) {

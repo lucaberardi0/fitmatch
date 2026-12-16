@@ -16,6 +16,15 @@ enum HomeSubTab: Int, CaseIterable, Identifiable {
         case .salvati: return "Salvati"
         }
     }
+
+    func iconName(isSelected: Bool) -> String {
+        switch self {
+        case .perTe: return "sparkles"
+        case .offerte: return isSelected ? "tag.fill" : "tag"
+        case .seguiGia: return isSelected ? "checkmark.seal.fill" : "checkmark.seal"
+        case .salvati: return isSelected ? "heart.fill" : "heart"
+        }
+    }
 }
 
 private enum HomeStoreCardStyle {
@@ -38,6 +47,7 @@ struct HomeView: View {
     var initialSubTab: HomeSubTab = .perTe
     @State private var activeSubTab: HomeSubTab
     @State private var mountedSubTabs: Set<HomeSubTab>
+    @State private var perTeScrollToTopToken: UUID? = nil
 
     init(selectedTab: Binding<Int>, initialSubTab: HomeSubTab = .perTe) {
         self._selectedTab = selectedTab
@@ -95,7 +105,6 @@ struct HomeView: View {
     @State private var toastMessage: String? = nil
     @State private var hiddenStoreIdToUndo: String? = nil
     @State private var navigatingStore: StoreShowcase? = nil
-    @Namespace private var subTabNamespace
     @Namespace private var productZoomNamespace
 
     private static let italianCountFormatter: NumberFormatter = {
@@ -130,9 +139,9 @@ struct HomeView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .transition(.opacity)
                     } else {
-                        // MARK: - 2. Native Segmented Pill Sub-Navigation: Per te | Offerte | Segui già | Salvati
+                        // MARK: - 2. Native Individual iOS Pills Sub-Navigation: Per te | Offerte | Segui già | Salvati
                         subNavigationPills
-                            .padding(.bottom, 6)
+                            .padding(.bottom, 4)
 
                         // MARK: - 3. Kept-Alive Sub-Tabs for 0ms Switching
                         ZStack {
@@ -143,7 +152,7 @@ struct HomeView: View {
                                 .accessibilityHidden(activeSubTab != .perTe)
 
                             if mountedSubTabs.contains(.offerte) {
-                                DealsView(embedded: true, isActiveTab: activeSubTab == .offerte, onSelectPerTe: {
+                                DealsView(embedded: true, isActiveTab: selectedTab == 0 && activeSubTab == .offerte, onSelectPerTe: {
                                     withAnimation(ShopMotion.pillSlide) {
                                         activeSubTab = .perTe
                                     }
@@ -155,7 +164,7 @@ struct HomeView: View {
                             }
 
                             if mountedSubTabs.contains(.seguiGia) {
-                                FollowingView(isActiveTab: activeSubTab == .seguiGia, onGoShopping: {
+                                FollowingView(isActiveTab: selectedTab == 0 && activeSubTab == .seguiGia, onGoShopping: {
                                     withAnimation(ShopMotion.pillSlide) {
                                         activeSubTab = .perTe
                                     }
@@ -167,7 +176,7 @@ struct HomeView: View {
                             }
 
                             if mountedSubTabs.contains(.salvati) {
-                                WishlistView(selectedTab: $selectedTab, embedded: true, isActiveTab: activeSubTab == .salvati, onSelectPerTe: {
+                                WishlistView(selectedTab: $selectedTab, embedded: true, isActiveTab: selectedTab == 0 && activeSubTab == .salvati, onSelectPerTe: {
                                     withAnimation(ShopMotion.pillSlide) {
                                         activeSubTab = .perTe
                                     }
@@ -349,53 +358,78 @@ struct HomeView: View {
         }
     }
 
-    // MARK: - Sub-Navigation Tabs (Native iOS Segmented Pill Bar)
+    // MARK: - Sub-Navigation Tabs (Individual Native iOS Pills)
 
     private var subNavigationPills: some View {
-        HStack(spacing: 2) {
-            ForEach(HomeSubTab.allCases) { tab in
-                let isSelected = activeSubTab == tab
-
-                Button(action: {
-                    ShopHaptics.tap()
-                    if tab == .salvati {
-                        TabCoordinator.shared.selectTab(2, focusSearch: false, fromSource: "home_pill", haptic: false)
-                    } else if activeSubTab == tab {
-                        TabCoordinator.shared.triggerScrollToTop(for: 0)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                Group {
+                    if #available(iOS 26.0, *) {
+                        GlassEffectContainer(spacing: 8) {
+                            subNavigationPillsRow
+                        }
                     } else {
-                        mountedSubTabs.insert(tab)
-                        withAnimation(ShopMotion.pillSlide) {
-                            activeSubTab = tab
-                        }
+                        subNavigationPillsRow
                     }
-                }) {
-                    Text(tab.title)
-                        .font(.system(size: 13.5, weight: isSelected ? .bold : .medium, design: .rounded))
-                        .foregroundColor(isSelected ? .shopPurple : .shopTextMuted)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7.5)
-                        .background {
-                            if isSelected {
-                                Capsule()
-                                    .fill(Color.white)
-                                    .shadow(color: Color.black.opacity(0.08), radius: 4, x: 0, y: 1.5)
-                                    .matchedGeometryEffect(id: "home_subtab_pill", in: subTabNamespace)
-                            }
-                        }
-                        .contentShape(Capsule())
                 }
-                .buttonStyle(ShopCardPressStyle(scale: 0.96, pressedOpacity: 0.88))
-                .id(tab.id)
+                .padding(.horizontal, ShopLayout.screenPadding)
+                .padding(.vertical, 4)
+            }
+            .onChange(of: activeSubTab) { _, next in
+                withAnimation(ShopMotion.pillSlide) {
+                    proxy.scrollTo(next.id, anchor: .center)
+                }
             }
         }
-        .padding(4)
-        .background(
-            Capsule()
-                .fill(Color.black.opacity(0.055))
-        )
-        .padding(.horizontal, ShopLayout.screenPadding)
+    }
+
+    private var subNavigationPillsRow: some View {
+        HStack(spacing: 8) {
+            ForEach(HomeSubTab.allCases) { tab in
+                subTabPillButton(for: tab)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func subTabPillButton(for tab: HomeSubTab) -> some View {
+        let isSelected = (activeSubTab == tab)
+
+        let label = HStack(spacing: 5) {
+            Image(systemName: tab.iconName(isSelected: isSelected))
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(isSelected ? .white : .shopDark.opacity(0.68))
+
+            Text(tab.title)
+                .font(.system(size: 13.5, weight: isSelected ? .bold : .semibold, design: .rounded))
+                .foregroundColor(isSelected ? .white : .shopDark.opacity(0.84))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 12.5)
+        .frame(height: 36)
+        .contentShape(Capsule())
+
+        Button(action: {
+            ShopHaptics.tap()
+            if tab == .salvati {
+                TabCoordinator.shared.selectTab(2, focusSearch: false, fromSource: "home_pill", haptic: false)
+            } else if activeSubTab == tab {
+                TabCoordinator.shared.triggerScrollToTop(for: 0)
+            } else {
+                mountedSubTabs.insert(tab)
+                withAnimation(ShopMotion.pillSlide) {
+                    activeSubTab = tab
+                }
+            }
+        }) {
+            if isSelected {
+                label.shopPrimaryPill(color: .shopPurple)
+            } else {
+                label.shopGlassPill(interactive: true, fallbackFill: Color.white.opacity(0.92))
+            }
+        }
+        .buttonStyle(ShopCardPressStyle(scale: 0.95, pressedOpacity: 0.88))
+        .id(tab.id)
     }
 
     // MARK: - "Per te" Feed Content
@@ -497,109 +531,106 @@ struct HomeView: View {
 
     private var perTeContent: some View {
         let layout = feedLayout
+        let isPerTeActive = selectedTab == 0 && activeSubTab == .perTe
 
-        return ScrollViewReader { scrollProxy in
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: ShopLayout.sectionSpacing) {
-                    // 1. Personal Summary Cards (isolated leaf observer)
-                    HomePersonalSummaryCarousel(
-                        showcases: showcases,
-                        selectedTab: $selectedTab,
-                        zoomNamespace: productZoomNamespace
-                    )
+        return ScrollView(showsIndicators: false) {
+            VStack(spacing: ShopLayout.sectionSpacing) {
+                // 1. Personal Summary Cards (isolated leaf observer)
+                HomePersonalSummaryCarousel(
+                    showcases: showcases,
+                    selectedTab: $selectedTab,
+                    zoomNamespace: productZoomNamespace
+                )
 
-                    // 2. Error / Empty State
-                    if layout.totalRankedCount == 0 && highlights.isEmpty && !isLoading {
-                        if let err = loadError {
-                            homeErrorStateView(message: err)
-                        } else if !followedManager.hiddenStoreIds.isEmpty {
-                            allStoresHiddenEmptyState
-                        } else {
-                            homeErrorStateView(message: "Controlla la connessione e riprova.")
-                        }
+                // 2. Error / Empty State
+                if layout.totalRankedCount == 0 && highlights.isEmpty && !isLoading {
+                    if let err = loadError {
+                        homeErrorStateView(message: err)
+                    } else if !followedManager.hiddenStoreIds.isEmpty {
+                        allStoresHiddenEmptyState
                     } else {
-                        // 3. Personalized Picks / Nella tua taglia
-                        if !highlights.personalizedDeals.isEmpty {
-                            personalizedHighlightsSection
-                        }
+                        homeErrorStateView(message: "Controlla la connessione e riprova.")
+                    }
+                } else {
+                    // 3. Personalized Picks / Nella tua taglia
+                    if !highlights.personalizedDeals.isEmpty {
+                        personalizedHighlightsSection
+                    }
 
-                        // 4. Top Ranked Stores (#1–#2)
-                        if !layout.firstBatch.isEmpty {
-                            LazyVStack(spacing: ShopLayout.sectionSpacing) {
-                                ForEach(Array(layout.firstBatch.enumerated()), id: \.element.id) { idx, sc in
-                                    storeCardView(showcase: sc, style: layout.cardStyles[idx])
-                                        .padding(.horizontal, ShopLayout.screenPadding)
-                                }
-                            }
-                        }
-
-                        // 5. Compare & Save (Multi-store)
-                        if !highlights.compareSaveDeals.isEmpty {
-                            compareAndSaveSection
-                        }
-
-                        // 6. Mid Ranked Stores (#3–#5)
-                        if !layout.secondBatch.isEmpty {
-                            LazyVStack(spacing: ShopLayout.sectionSpacing) {
-                                ForEach(Array(layout.secondBatch.enumerated()), id: \.element.id) { offset, sc in
-                                    storeCardView(showcase: sc, style: layout.cardStyles[2 + offset])
-                                        .padding(.horizontal, ShopLayout.screenPadding)
-                                }
-                            }
-                        }
-
-                        // 7. All-Time Lows
-                        if !highlights.priceDropDeals.isEmpty {
-                            priceDropsSection
-                        }
-
-                        // 8. Remaining Partner Stores (Auto-loads next batch while scrolling)
-                        if !layout.remainingBatch.isEmpty {
-                            LazyVStack(spacing: ShopLayout.sectionSpacing) {
-                                ForEach(Array(layout.remainingBatch.enumerated()), id: \.element.id) { offset, sc in
-                                    storeCardView(showcase: sc, style: layout.cardStyles[5 + offset])
-                                        .padding(.horizontal, ShopLayout.screenPadding)
-                                        .onAppear {
-                                            if layout.hasMoreStores && offset >= max(0, layout.remainingBatch.count - 2) {
-                                                loadMoreHomeStores()
-                                            }
-                                        }
-                                }
-                            }
-                        }
-
-                        if layout.hasMoreStores {
-                            HStack {
-                                Spacer()
-                                ProgressView()
-                                    .tint(.shopTextMuted)
-                                    .padding(.vertical, 10)
-                                Spacer()
-                            }
-                            .onAppear {
-                                loadMoreHomeStores()
+                    // 4. Top Ranked Stores (#1–#2)
+                    if !layout.firstBatch.isEmpty {
+                        LazyVStack(spacing: ShopLayout.sectionSpacing) {
+                            ForEach(Array(layout.firstBatch.enumerated()), id: \.element.id) { idx, sc in
+                                storeCardView(showcase: sc, style: layout.cardStyles[idx])
+                                    .padding(.horizontal, ShopLayout.screenPadding)
                             }
                         }
                     }
 
-                    Spacer(minLength: ShopLayout.bottomDockClearance)
+                    // 5. Compare & Save (Multi-store)
+                    if !highlights.compareSaveDeals.isEmpty {
+                        compareAndSaveSection
+                    }
+
+                    // 6. Mid Ranked Stores (#3–#5)
+                    if !layout.secondBatch.isEmpty {
+                        LazyVStack(spacing: ShopLayout.sectionSpacing) {
+                            ForEach(Array(layout.secondBatch.enumerated()), id: \.element.id) { offset, sc in
+                                storeCardView(showcase: sc, style: layout.cardStyles[2 + offset])
+                                    .padding(.horizontal, ShopLayout.screenPadding)
+                            }
+                        }
+                    }
+
+                    // 7. All-Time Lows
+                    if !highlights.priceDropDeals.isEmpty {
+                        priceDropsSection
+                    }
+
+                    // 8. Remaining Partner Stores (Auto-loads next batch while scrolling)
+                    if !layout.remainingBatch.isEmpty {
+                        LazyVStack(spacing: ShopLayout.sectionSpacing) {
+                            ForEach(Array(layout.remainingBatch.enumerated()), id: \.element.id) { offset, sc in
+                                storeCardView(showcase: sc, style: layout.cardStyles[5 + offset])
+                                    .padding(.horizontal, ShopLayout.screenPadding)
+                                    .onAppear {
+                                        if layout.hasMoreStores && offset >= max(0, layout.remainingBatch.count - 2) {
+                                            loadMoreHomeStores()
+                                        }
+                                    }
+                            }
+                        }
+                    }
+
+                    if layout.hasMoreStores {
+                        HStack {
+                            Spacer()
+                            ProgressView()
+                                .tint(.shopTextMuted)
+                                .padding(.vertical, 10)
+                            Spacer()
+                        }
+                        .onAppear {
+                            loadMoreHomeStores()
+                        }
+                    }
                 }
-                .padding(.top, 2)
-                .animation(.easeOut(duration: 0.22), value: isLoading)
-                .id("home_per_te_top")
+
+                Spacer(minLength: ShopLayout.bottomDockClearance)
             }
-            .refreshable {
-                async let scTask: Void = fetchShowcases(forceRefresh: true)
-                async let hlTask: Void = fetchHighlights(forceRefresh: true)
-                async let recTask: Void = RecentActivityManager.shared.syncFromDatabase()
-                _ = await (scTask, hlTask, recTask)
-            }
-            .onReceive(TabCoordinator.shared.$scrollToTopEvent) { event in
-                guard let event, event.tab == 0, activeSubTab == .perTe else { return }
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                    scrollProxy.scrollTo("home_per_te_top", anchor: .top)
-                }
-            }
+            .padding(.top, 2)
+            .animation(.easeOut(duration: 0.22), value: isLoading)
+            .shopScrollToTopAnchor(triggerToken: perTeScrollToTopToken, isActive: isPerTeActive)
+        }
+        .refreshable {
+            async let scTask: Void = fetchShowcases(forceRefresh: true)
+            async let hlTask: Void = fetchHighlights(forceRefresh: true)
+            async let recTask: Void = RecentActivityManager.shared.syncFromDatabase()
+            _ = await (scTask, hlTask, recTask)
+        }
+        .onReceive(TabCoordinator.shared.scrollToTopPublisher) { event in
+            guard event.tab == 0, isPerTeActive else { return }
+            perTeScrollToTopToken = event.token
         }
     }
 

@@ -105,13 +105,6 @@ struct StoreRatingHelper {
     }
 }
 
-private struct PrimaryCTAPassedKey: PreferenceKey {
-    static var defaultValue: Bool = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
-    }
-}
-
 private struct TitlePassedKey: PreferenceKey {
     static var defaultValue: Bool = false
     static func reduce(value: inout Bool, nextValue: () -> Bool) {
@@ -128,6 +121,27 @@ private struct ProductDetailVariantOption: Identifiable {
     let bestOfferIndex: Int
     let minPrice: Double
     let offerIndices: [Int]
+    let hasKnownSizes: Bool
+    let availableSizeCount: Int
+    let hasSelectedSize: Bool
+}
+
+private struct ProductDetailSizeAlternative: Identifiable {
+    var id: String { option.id }
+    let option: ProductDetailVariantOption
+    let offerIndex: Int
+    let price: Double
+}
+
+private struct ProductDetailSizeOption: Identifiable {
+    var id: String { size }
+    let size: String
+    let isAvailableInActiveVariant: Bool
+    let bestOfferIndexInActiveVariant: Int?
+    let bestPriceInActiveVariant: Double?
+    let storeCountInActiveVariant: Int
+    let alternativeVariantOptions: [ProductDetailSizeAlternative]
+    let isPreferred: Bool
 }
 
 private struct ProductDetailCheaperOffer: Equatable {
@@ -146,6 +160,12 @@ private struct ProductDetailDerivedState {
     let hasMultipleDistinctOfferImages: Bool
     let activeVariantOption: ProductDetailVariantOption?
     let sameVariantOfferIndices: Set<Int>
+    let sizeOptions: [ProductDetailSizeOption]
+    let activeVariantHasKnownSizes: Bool
+    let availableSizeCountInActiveVariant: Int
+    let pricesVaryBySizeInActiveVariant: Bool
+    let colorwaysWithSelectedSizeCount: Int
+    let activeVariantSizes: [String]
     let sortedOffers: [(index: Int, offer: Offer, hasSize: Bool)]
     let bestMarketOffer: Offer?
     let isCurrentOfferBestOverall: Bool
@@ -159,6 +179,7 @@ private struct ProductDetailDerivedState {
         product: MatchedProduct,
         selectedOfferIndex: Int,
         selectedSize: String?,
+        userPreferredSize: String?,
         priceHistory: PriceHistoryResponse?
     ) -> ProductDetailDerivedState {
         let cleanTitle = product.cleanTitle
@@ -245,11 +266,12 @@ private struct ProductDetailDerivedState {
                 if let v = textVar, !v.isEmpty {
                     groupKey = "v:\(v.lowercased())"
                     label = v
-                } else if hasMultipleDistinctOfferImages, let img = imgKey, !img.isEmpty {
+                } else if let img = imgKey, !img.isEmpty {
                     groupKey = "img:\(img)"
                     label = nil
                 } else {
-                    continue
+                    groupKey = "offer:\(idx)"
+                    label = nil
                 }
 
                 if grouped[groupKey] == nil {
@@ -278,20 +300,28 @@ private struct ProductDetailDerivedState {
                     ?? entry.previewImage
                     ?? entry.indices.compactMap({ product.offers[$0].image_url }).first
                 let minP = entry.indices.map { product.offers[$0].price }.min() ?? product.offers[bestIdx].price
+                let hasKnown = entry.indices.contains { product.offers[$0].hasKnownSizes }
+                let distinctSizes = Set(entry.indices.flatMap { product.offers[$0].normalizedSizes() })
+                let hasSelSize: Bool = {
+                    guard let sz = selectedSize, !sz.isEmpty else { return true }
+                    if !hasKnown { return true }
+                    return entry.indices.contains { product.offers[$0].hasSize(sz) }
+                }()
+
                 return ProductDetailVariantOption(
                     id: key,
                     label: entry.label,
                     previewImage: previewImg,
                     bestOfferIndex: bestIdx,
                     minPrice: minP,
-                    offerIndices: entry.indices
+                    offerIndices: entry.indices,
+                    hasKnownSizes: hasKnown,
+                    availableSizeCount: distinctSizes.count,
+                    hasSelectedSize: hasSelSize
                 )
             }
 
-            if options.count == 1 && options[0].label == nil {
-                return []
-            }
-            return options
+            return options.count > 1 ? options : []
         }()
 
         let sortedOffers: [(index: Int, offer: Offer, hasSize: Bool)] = {
@@ -369,6 +399,63 @@ private struct ProductDetailDerivedState {
             return Set(product.offers.indices)
         }()
 
+        let activeVariantHasKnownSizes = sameVariantOfferIndices.contains { product.offers[$0].hasKnownSizes }
+
+        let sizeOptions: [ProductDetailSizeOption] = allSizes.map { sz in
+            let activeMatching = sameVariantOfferIndices.filter { product.offers[$0].hasSize(sz) }
+            let bestActiveIdx = activeMatching.min(by: {
+                product.offers[$0].calculatedTotalPrice < product.offers[$1].calculatedTotalPrice
+            })
+            let bestActivePrice = bestActiveIdx.map { product.offers[$0].price }
+            let storeCount = Set(activeMatching.map { product.offers[$0].store_id.lowercased() }).count
+
+            var alternatives: [ProductDetailSizeAlternative] = []
+            for opt in availableVariantOptions where opt.id != activeVariantOption?.id {
+                let matching = opt.offerIndices.filter { product.offers[$0].hasSize(sz) }
+                if let bestAltIdx = matching.min(by: {
+                    product.offers[$0].calculatedTotalPrice < product.offers[$1].calculatedTotalPrice
+                }) {
+                    alternatives.append(
+                        ProductDetailSizeAlternative(
+                            option: opt,
+                            offerIndex: bestAltIdx,
+                            price: product.offers[bestAltIdx].price
+                        )
+                    )
+                }
+            }
+            alternatives.sort {
+                product.offers[$0.offerIndex].calculatedTotalPrice < product.offers[$1.offerIndex].calculatedTotalPrice
+            }
+
+            return ProductDetailSizeOption(
+                size: sz,
+                isAvailableInActiveVariant: !activeMatching.isEmpty,
+                bestOfferIndexInActiveVariant: bestActiveIdx,
+                bestPriceInActiveVariant: bestActivePrice,
+                storeCountInActiveVariant: storeCount,
+                alternativeVariantOptions: alternatives,
+                isPreferred: userPreferredSize == sz
+            )
+        }
+
+        let availableSizeCountInActiveVariant = sizeOptions.filter(\.isAvailableInActiveVariant).count
+
+        let pricesVaryBySizeInActiveVariant: Bool = {
+            let prices = sizeOptions.compactMap { $0.isAvailableInActiveVariant ? $0.bestPriceInActiveVariant : nil }
+            guard let minP = prices.min(), let maxP = prices.max() else { return false }
+            return (maxP - minP) >= 1.0
+        }()
+
+        let colorwaysWithSelectedSizeCount = availableVariantOptions.filter(\.hasSelectedSize).count
+
+        let activeVariantSizes: [String] = {
+            if activeVariantHasKnownSizes {
+                return sizeOptions.filter(\.isAvailableInActiveVariant).map(\.size)
+            }
+            return allSizes
+        }()
+
         let isCurrentOfferBestOverall: Bool = {
             guard let cur = currentOffer, let best = bestMarketOffer else { return true }
             return cur.id == best.id || (cur.calculatedTotalPrice - best.calculatedTotalPrice) <= 0.50
@@ -438,6 +525,12 @@ private struct ProductDetailDerivedState {
             hasMultipleDistinctOfferImages: hasMultipleDistinctOfferImages,
             activeVariantOption: activeVariantOption,
             sameVariantOfferIndices: sameVariantOfferIndices,
+            sizeOptions: sizeOptions,
+            activeVariantHasKnownSizes: activeVariantHasKnownSizes,
+            availableSizeCountInActiveVariant: availableSizeCountInActiveVariant,
+            pricesVaryBySizeInActiveVariant: pricesVaryBySizeInActiveVariant,
+            colorwaysWithSelectedSizeCount: colorwaysWithSelectedSizeCount,
+            activeVariantSizes: activeVariantSizes,
             sortedOffers: sortedOffers,
             bestMarketOffer: bestMarketOffer,
             isCurrentOfferBestOverall: isCurrentOfferBestOverall,
@@ -450,7 +543,39 @@ private struct ProductDetailDerivedState {
     }
 }
 
-// MARK: - Isolated Menu Leaf (prevents WishlistManager updates from re-rendering ProductDetailView)
+// MARK: - Isolated Menu & Heart Leaves (prevents WishlistManager updates from re-rendering ProductDetailView)
+
+private struct ProductDetailHeaderHeartButton: View {
+    let product: MatchedProduct
+    let selectedSize: String?
+    let onToggled: (Bool) -> Void
+
+    @ObservedObject private var wishlist = WishlistManager.shared
+
+    private var isFavorite: Bool {
+        wishlist.isFavorite(product.canonical_name)
+    }
+
+    var body: some View {
+        Button(action: {
+            let willFavorite = !isFavorite
+            withAnimation(ShopMotion.heartPop) {
+                wishlist.toggleFavorite(product: product, selectedSize: selectedSize)
+            }
+            onToggled(willFavorite)
+        }) {
+            Image(systemName: isFavorite ? "heart.fill" : "heart")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(isFavorite ? Color(red: 235/255, green: 40/255, blue: 60/255) : .shopDark)
+                .scaleEffect(isFavorite ? 1.12 : 1.0)
+                .symbolEffect(.bounce, value: isFavorite)
+                .frame(width: ShopLayout.navButtonSize, height: ShopLayout.navButtonSize)
+                .shopGlassCircle(interactive: true)
+        }
+        .buttonStyle(ShopCardPressStyle.icon)
+        .accessibilityLabel(isFavorite ? "Rimuovi dai preferiti" : "Salva nei preferiti")
+    }
+}
 
 private struct ProductDetailMoreMenu: View {
     let storeName: String
@@ -466,8 +591,8 @@ private struct ProductDetailMoreMenu: View {
 
     var body: some View {
         Menu {
-            Button(action: onVisitStore) {
-                Label("Visita \(storeName)", systemImage: "arrow.up.right.square")
+            Button(action: onShare) {
+                Label("Condividi prodotto", systemImage: "square.and.arrow.up")
             }
 
             Button(action: onPriceAlert) {
@@ -480,8 +605,8 @@ private struct ProductDetailMoreMenu: View {
                 }
             }
 
-            Button(action: onShare) {
-                Label("Condividi prodotto", systemImage: "square.and.arrow.up")
+            Button(action: onVisitStore) {
+                Label("Visita \(storeName)", systemImage: "storefront")
             }
 
             Button(action: onReturnPolicy) {
@@ -493,11 +618,12 @@ private struct ProductDetailMoreMenu: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 16, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundColor(.shopDark)
-                .frame(width: 36, height: 36)
-                .contentShape(Rectangle())
+                .frame(width: ShopLayout.navButtonSize, height: ShopLayout.navButtonSize)
+                .shopGlassCircle(interactive: true)
         }
+        .buttonStyle(ShopCardPressStyle.icon)
     }
 }
 
@@ -521,16 +647,16 @@ struct ProductDetailView: View {
     @State private var showingFullScreenGallery: Bool = false
     @State private var inlineZoomScale: CGFloat = 1.0
     @State private var inlineZoomAnchor: UnitPoint = .center
-    @Namespace private var galleryThumbNamespace
 
-    // Collapsible Accordion & Offer List States (Comparator-First Layout)
+    // Collapsible Accordion, Size Inquiry & Offer List States
     @State private var isExpandedSizes: Bool = false
     @State private var isExpandedOffers: Bool = false
-    @State private var filterOffersToCurrentColor: Bool = false
+    @State private var userSelectedOffersFilter: Bool? = nil
+    @State private var unavailableSizeInquiry: String? = nil
     @State private var isDescriptionExpanded: Bool = false
     @State private var isDeliveryExpanded: Bool = false
-    @State private var showStickyCTA: Bool = false
     @State private var showCompactHeaderTitle: Bool = false
+    @State private var scrollToTopToken: UUID? = nil
 
     // Sheets & Navigation
     @State private var showingAlertSheet: Bool = false
@@ -586,7 +712,8 @@ struct ProductDetailView: View {
         let prefs = UserPreferencesManager.shared.preferences
         let prefSize = product.isComparable ? prefs.preferredShoeSize : prefs.preferredApparelSize
         let normPref = prefSize.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
-        self.userPreferredSize = normPref.isEmpty ? nil : normPref
+        let resolvedPref = normPref.isEmpty ? nil : normPref
+        self.userPreferredSize = resolvedPref
 
         var initialIdx = tappedIdx
         let resolvedInitialSize: String?
@@ -625,6 +752,7 @@ struct ProductDetailView: View {
             product: product,
             selectedOfferIndex: initialIdx,
             selectedSize: resolvedInitialSize,
+            userPreferredSize: resolvedPref,
             priceHistory: nil
         ))
     }
@@ -634,6 +762,7 @@ struct ProductDetailView: View {
             product: product,
             selectedOfferIndex: selectedOfferIndex,
             selectedSize: selectedSize,
+            userPreferredSize: userPreferredSize,
             priceHistory: priceHistory
         )
     }
@@ -645,32 +774,27 @@ struct ProductDetailView: View {
     private var wishlistProductSnapshot: MatchedProduct { derived.wishlistProductSnapshot }
     private var distinctStoreCount: Int { derived.distinctStoreCount }
     private var allSizes: [String] { derived.allSizes }
-
-    private var visibleSizes: [String] {
-        if isExpandedSizes || allSizes.count <= 6 {
-            return allSizes
-        }
-        var slice = Array(allSizes.prefix(6))
-        // Always surface the user's preferred size (or active selected size) so it is never hidden behind "+N"
-        let prioritySize = selectedSize ?? userPreferredSize
-        if let pref = prioritySize,
-           let matchedInAll = allSizes.first(where: { $0 == pref || currentOffer?.hasSize(pref) == true && $0 == pref }),
-           !slice.contains(matchedInAll) {
-            slice[slice.count - 1] = matchedInAll
-        }
-        return slice
-    }
-
     private var availableVariantOptions: [ProductDetailVariantOption] { derived.availableVariantOptions }
     private var hasMultipleDistinctOfferImages: Bool { derived.hasMultipleDistinctOfferImages }
     private var sortedOffers: [(index: Int, offer: Offer, hasSize: Bool)] { derived.sortedOffers }
     private var bestMarketOffer: Offer? { derived.bestMarketOffer }
 
-    private var filteredSortedOffers: [(index: Int, offer: Offer, hasSize: Bool)] {
-        let canFilterByColor = (availableVariantOptions.count > 1 || hasMultipleDistinctOfferImages)
+    private var canFilterOffersByColor: Bool {
+        (availableVariantOptions.count > 1 || hasMultipleDistinctOfferImages)
             && !derived.sameVariantOfferIndices.isEmpty
             && derived.sameVariantOfferIndices.count < sortedOffers.count
-        if filterOffersToCurrentColor && canFilterByColor {
+    }
+
+    private var effectiveFilterToCurrentColor: Bool {
+        guard canFilterOffersByColor else { return false }
+        if let explicit = userSelectedOffersFilter {
+            return explicit
+        }
+        return availableVariantOptions.count > 1 && derived.sameVariantOfferIndices.count >= 2
+    }
+
+    private var filteredSortedOffers: [(index: Int, offer: Offer, hasSize: Bool)] {
+        if effectiveFilterToCurrentColor {
             return sortedOffers.filter { derived.sameVariantOfferIndices.contains($0.index) }
         }
         return sortedOffers
@@ -716,58 +840,30 @@ struct ProductDetailView: View {
         ZStack(alignment: .bottom) {
             ScrollViewReader { scrollProxy in
                 VStack(spacing: 0) {
-                    // Top Fixed Navigation Bar (morphs into compact title + price on scroll)
+                    // Top Fixed Navigation Bar (minimal back + wishlist + more, morphing compact title on scroll)
                     topNavigationBar(onScrollToTop: {
                         ShopHaptics.tap()
-                        withAnimation(ShopMotion.gallerySpring) {
-                            scrollProxy.scrollTo("product_detail_top", anchor: .top)
-                        }
+                        scrollToTopToken = UUID()
                     })
                     .shopHeaderBarPadding()
                     .background(Color.white)
 
-                    Divider()
-                        .background(Color.shopBorder)
+                    if showCompactHeaderTitle {
+                        Divider()
+                            .background(Color.shopBorder)
+                    }
 
-                    // Main Scrollable Page (Comparator-First Architecture)
+                    // Main Scrollable Page (Clean Product-First Architecture)
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 0) {
-                            // 1. Store Header Profile Row
-                            storeHeaderRow
-                                .id("product_detail_top")
-                                .padding(.horizontal, ShopLayout.screenPadding)
-                                .padding(.top, 14)
-                                .padding(.bottom, 12)
-
-                            // 2. Hero Product Image Showcase Card
+                            // 1. Hero Product Image Showcase Card
                             heroImageCard
                                 .padding(.horizontal, ShopLayout.screenPadding)
-                                .padding(.bottom, displayedImages.count > 1 ? 10 : ShopLayout.cardSpacing)
+                                .padding(.top, 4)
+                                .padding(.bottom, ShopLayout.cardSpacing)
 
-                            if displayedImages.count > 1 {
-                                galleryThumbnailStrip
-                                    .padding(.bottom, ShopLayout.cardSpacing)
-                            }
-
-                            // 3. Product Title & Wishlist Heart (tracked for collapsing compact header)
-                            titleAndActionRow
-                                .background(
-                                    GeometryReader { geo in
-                                        Color.clear.preference(
-                                            key: TitlePassedKey.self,
-                                            value: geo.frame(in: .named("productDetailScroll")).maxY < 12
-                                        )
-                                    }
-                                )
-                                .padding(.horizontal, ShopLayout.screenPadding)
-                                .padding(.bottom, ShopLayout.tightSpacing)
-
-                            // 4. Status / Verified All-Time-Low Badge (only when meaningful, zero duplication)
-                            stockBadgeRow
-                                .padding(.horizontal, ShopLayout.screenPadding)
-
-                            // 5. Price, Real Shipping Summary & Quick Jump to Comparison
-                            priceAndShippingSection(onJumpToOffers: {
+                            // 2. Consolidated Product Header, Price, Active Store & Savings
+                            productHeaderSection(onJumpToOffers: {
                                 withAnimation(ShopMotion.gallerySpring) {
                                     scrollProxy.scrollTo("partner_offers_section", anchor: .top)
                                 }
@@ -775,66 +871,47 @@ struct ProductDetailView: View {
                             .padding(.horizontal, ShopLayout.screenPadding)
                             .padding(.bottom, ShopLayout.sectionSpacing)
 
-                            // 6. Visual Colorway / Variant Selector (placed before sizes like Nike/Zalando)
-                            if !availableVariantOptions.isEmpty {
+                            // 3. Unified Visual Colorway Selector
+                            if availableVariantOptions.count > 1 {
                                 colorSelectionSection
                                     .padding(.horizontal, ShopLayout.screenPadding)
                                     .padding(.bottom, ShopLayout.sectionSpacing)
                             }
 
-                            // 7. Smart Size Selection Pills
+                            // 4. Colorway-Aware Size Selection Grid
                             if !allSizes.isEmpty {
                                 sizeSelectionSection
                                     .padding(.horizontal, ShopLayout.screenPadding)
                                     .padding(.bottom, ShopLayout.sectionSpacing)
                             }
 
-                            // 8. Primary CTA (Acquista) & Price Alert CTA (tracked for Sticky Bottom Bar)
-                            ctaButtonsSection
-                                .background(
-                                    GeometryReader { geo in
-                                        Color.clear.preference(
-                                            key: PrimaryCTAPassedKey.self,
-                                            value: geo.frame(in: .named("productDetailScroll")).maxY < 10
-                                        )
-                                    }
-                                )
-                                .padding(.horizontal, ShopLayout.screenPadding)
-                                .padding(.bottom, 22)
-
                             Divider()
                                 .background(Color.shopBorder)
                                 .padding(.horizontal, ShopLayout.screenPadding)
 
-                            // 9. Core Value First: Andamento Prezzi e Offerte Partner (Lazy below-the-fold)
+                            // 5. Partner Store Comparison & Price History (Lazy below-the-fold)
                             LazyVStack(alignment: .leading, spacing: 0) {
                                 partnerOffersSection
                                     .id("partner_offers_section")
                                     .padding(.horizontal, ShopLayout.screenPadding)
 
-                                // 10. Accordion: Consegna e resi (collapsed by default, real store policies)
+                                // 6. Accordion: Consegna e resi (collapsed by default)
                                 deliveryAccordion
                                     .padding(.horizontal, ShopLayout.screenPadding)
 
-                                // 11. Accordion: Dettagli prodotto (collapsed by default)
+                                // 7. Accordion: Dettagli prodotto (collapsed by default)
                                 descriptionAccordion
                                     .padding(.horizontal, ShopLayout.screenPadding)
 
-                                // 12. Section: Potrebbe piacerti anche (category + gender + price aligned)
+                                // 8. Section: Potrebbe piacerti anche
                                 recommendationsSection
                                     .padding(.top, ShopLayout.sectionSpacing)
-                                    .padding(.bottom, ShopLayout.bottomDetailClearance + 28)
+                                    .padding(.bottom, ShopLayout.bottomDetailClearance + 88)
                             }
                         }
+                        .shopScrollToTopAnchor(triggerToken: scrollToTopToken, isActive: true)
                     }
                     .coordinateSpace(name: "productDetailScroll")
-                    .onPreferenceChange(PrimaryCTAPassedKey.self) { shouldShow in
-                        if shouldShow != showStickyCTA {
-                            withAnimation(ShopMotion.stickyChrome) {
-                                showStickyCTA = shouldShow
-                            }
-                        }
-                    }
                     .onPreferenceChange(TitlePassedKey.self) { passed in
                         if passed != showCompactHeaderTitle {
                             withAnimation(ShopMotion.stickyChrome) {
@@ -845,10 +922,9 @@ struct ProductDetailView: View {
                 }
             }
 
-            // Sticky Bottom CTA Bar (appears cleanly once primary CTA scrolls out of view)
-            if showStickyCTA, let offer = currentOffer {
-                stickyBottomBar(offer: offer)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            // Persistent Bottom Purchase Bar
+            if let offer = currentOffer {
+                persistentBottomBar(offer: offer)
             }
 
             // Floating Cart Success Toast
@@ -872,7 +948,7 @@ struct ProductDetailView: View {
                     .clipShape(Capsule())
                     .shadow(color: Color.black.opacity(0.20), radius: 10, x: 0, y: 4)
                     .padding(.horizontal, 20)
-                    .padding(.bottom, showStickyCTA ? 92 : 34)
+                    .padding(.bottom, 86)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             } else if let bannerMsg = switchBannerMessage {
@@ -909,7 +985,7 @@ struct ProductDetailView: View {
                     .clipShape(Capsule())
                     .shadow(color: Color.black.opacity(0.20), radius: 10, x: 0, y: 4)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, showStickyCTA ? 92 : 34)
+                    .padding(.bottom, 86)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -1043,11 +1119,12 @@ struct ProductDetailView: View {
         }
     }
 
-    // MARK: - 1. Top Navigation Bar (Back Button, Collapsing Title / Search Pill & Share Button)
+    // MARK: - 1. Minimal Top Navigation Bar (Back, Collapsing Title, Wishlist Heart, More)
 
     private func topNavigationBar(onScrollToTop: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
-            // Circular Back Button
+        let storeName = currentOffer?.store_name ?? "Partner Store"
+
+        return HStack(spacing: 10) {
             Button(action: {
                 ShopHaptics.tap()
                 dismiss()
@@ -1081,123 +1158,43 @@ struct ProductDetailView: View {
                 .buttonStyle(ShopCardPressStyle.row)
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else {
-                // Pill Search Bar (Tapping navigates cleanly to Search tab or dismisses if already from Search)
-                Button(action: {
-                    ShopHaptics.tap()
-                    if openedFromSearch {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                            NotificationCenter.default.post(name: NSNotification.Name("FitMatchFocusSearch"), object: nil)
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: 8) {
+                ProductDetailHeaderHeartButton(
+                    product: wishlistProductSnapshot,
+                    selectedSize: selectedSize,
+                    onToggled: { willFavorite in
+                        cartToastMessage = willFavorite ? "Salvato nei tuoi preferiti" : "Rimosso dai preferiti"
+                        withAnimation(ShopMotion.stickyChrome) {
+                            showCartToast = true
                         }
-                    } else {
-                        TabCoordinator.shared.selectTab(1, focusSearch: true, fromSource: "product_detail")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                            withAnimation(ShopMotion.stickyChrome) { showCartToast = false }
+                        }
                     }
-                }) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundColor(.shopTextMuted)
+                )
 
-                        Text("Cerca")
-                            .font(.system(size: 14.5, weight: .regular))
-                            .foregroundColor(.shopTextMuted)
-
-                        Spacer()
-                    }
-                    .padding(.horizontal, 14)
-                    .frame(height: ShopLayout.navButtonSize)
-                    .shopGlassPill(interactive: true)
-                }
-                .buttonStyle(ShopCardPressStyle.pill)
-                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                ProductDetailMoreMenu(
+                    storeName: storeName,
+                    canonicalName: product.canonical_name,
+                    onVisitStore: { navigateToStore = true },
+                    onPriceAlert: { showingAlertSheet = true },
+                    onMoveToCollection: { showingMoveToCollection = true },
+                    onShare: { showingShareSheet = true },
+                    onReturnPolicy: { showingReturnPolicySheet = true },
+                    onShippingInfo: { showingShippingInfoSheet = true }
+                )
             }
-
-            // Quick Share Button
-            Button(action: {
-                ShopHaptics.tap()
-                showingShareSheet = true
-            }) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundColor(.shopDark)
-                    .frame(width: ShopLayout.navButtonSize, height: ShopLayout.navButtonSize)
-                    .shopGlassCircle(interactive: true)
-            }
-            .buttonStyle(ShopCardPressStyle.icon)
         }
     }
 
-    // MARK: - 2. Store Header Row (Store Logo, Name, Verified Partner Badge, Menu ...)
-
-    private var storeHeaderRow: some View {
-        let storeName = currentOffer?.store_name ?? "Partner Store"
-        let trust = StoreRatingHelper.trustDisplay(for: storeName, storeId: currentOffer?.store_id)
-
-        return HStack(spacing: 10) {
-            // Store Avatar
-            Button(action: {
-                navigateToStore = true
-            }) {
-                HStack(spacing: 10) {
-                    ShopStoreLogo(
-                        storeName: storeName,
-                        showVerified: false,
-                        showLabel: false,
-                        size: 38,
-                        hasRedRing: false
-                    )
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(storeName)
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundColor(.shopDark)
-                            .lineLimit(1)
-
-                        HStack(spacing: 4) {
-                            Image(systemName: "checkmark.seal.fill")
-                                .font(.system(size: 11))
-                                .foregroundColor(.shopPurple)
-
-                            Text(trust.badgeText)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(.secondary)
-
-                            if let freshness = currentOffer?.freshnessLabel {
-                                Text("·")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundColor(.secondary)
-                                Text(freshness)
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundColor(currentOffer?.isStaleOffer == true ? Color(red: 175/255, green: 105/255, blue: 15/255) : .secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-
-            Spacer()
-
-            // More Options Menu Button (...)
-            ProductDetailMoreMenu(
-                storeName: storeName,
-                canonicalName: product.canonical_name,
-                onVisitStore: { navigateToStore = true },
-                onPriceAlert: { showingAlertSheet = true },
-                onMoveToCollection: { showingMoveToCollection = true },
-                onShare: { showingShareSheet = true },
-                onReturnPolicy: { showingReturnPolicySheet = true },
-                onShippingInfo: { showingShippingInfoSheet = true }
-            )
-        }
-    }
-
-    // MARK: - 3. Hero Product Image Showcase (Screenshot 1)
+    // MARK: - 2. Clean Hero Product Image Gallery
 
     private var heroImageCard: some View {
         ZStack(alignment: .bottom) {
-            Color(red: 244/255, green: 244/255, blue: 246/255) // #F4F4F6 Shop Canvas
+            Color(red: 246/255, green: 246/255, blue: 248/255) // #F6F6F8 clean studio canvas
 
             if !displayedImages.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1210,13 +1207,13 @@ struct ProductDetailView: View {
                                             image
                                                 .resizable()
                                                 .scaledToFit()
-                                                .frame(height: 290)
+                                                .frame(height: 274)
                                                 .frame(maxWidth: .infinity)
-                                                .padding(.vertical, 20)
+                                                .padding(.vertical, 18)
                                                 .padding(.horizontal, 16)
                                                 .scaleEffect(index == selectedImageIndex ? inlineZoomScale : 1.0, anchor: inlineZoomAnchor)
                                         } else {
-                                            ShopSkeletonBlock(cornerRadius: 24, height: 290)
+                                            ShopSkeletonBlock(cornerRadius: 24, height: 274)
                                                 .frame(maxWidth: .infinity)
                                         }
                                     }
@@ -1224,7 +1221,7 @@ struct ProductDetailView: View {
                                     Color.clear
                                 }
                             }
-                            .frame(height: 330)
+                            .frame(height: 310)
                             .containerRelativeFrame(.horizontal)
                             .scrollTransition(.interactive, axis: .horizontal) { content, phase in
                                 content
@@ -1236,7 +1233,7 @@ struct ProductDetailView: View {
                     }
                     .scrollTargetLayout()
                 }
-                .frame(height: 330)
+                .frame(height: 310)
                 .scrollTargetBehavior(.paging)
                 .scrollPosition(id: $scrolledImageIndex)
                 .scrollDisabled(displayedImages.count <= 1 || inlineZoomScale > 1.02)
@@ -1256,7 +1253,45 @@ struct ProductDetailView: View {
                     }
                 }
 
-                // Bottom Overlay: Modern Pill Indicator Dots (when > 1 image) + Fullscreen Expand Button
+                // Top-Leading Minimal Status Pill (only Out of Stock or All-Time Low)
+                VStack {
+                    HStack {
+                        if let current = currentOffer, current.in_stock == false {
+                            HStack(spacing: 4) {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                Text("Esaurito")
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.shopRed)
+                            .clipShape(Capsule())
+                        } else if hasVerifiedPriceHistoryChart, priceHistory?.is_all_time_low == true {
+                            HStack(spacing: 4) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("Minimo storico")
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                            }
+                            .foregroundColor(.shopPurple)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Color.white.opacity(0.92))
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(Color.shopPurple.opacity(0.18), lineWidth: 0.8))
+                            .shadow(color: Color.black.opacity(0.04), radius: 3, x: 0, y: 1)
+                        }
+                        Spacer()
+                    }
+                    .padding(12)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .opacity(inlineZoomScale > 1.04 ? 0 : 1)
+
+                // Bottom Overlay: Minimal Pager Dots + Subtle Expand Button
                 ZStack {
                     if displayedImages.count > 1 {
                         HStack(spacing: 5) {
@@ -1302,8 +1337,8 @@ struct ProductDetailView: View {
                 .animation(.easeOut(duration: 0.16), value: inlineZoomScale > 1.04)
             } else {
                 Rectangle()
-                    .fill(Color(red: 244/255, green: 244/255, blue: 246/255))
-                    .frame(height: 330)
+                    .fill(Color(red: 246/255, green: 246/255, blue: 248/255))
+                    .frame(height: 310)
                     .frame(maxWidth: .infinity)
             }
 
@@ -1326,7 +1361,7 @@ struct ProductDetailView: View {
                 .transition(.opacity)
             }
         }
-        .frame(height: 330)
+        .frame(height: 310)
         .cornerRadius(24)
         .overlay(
             RoundedRectangle(cornerRadius: 24)
@@ -1376,140 +1411,70 @@ struct ProductDetailView: View {
         }
     }
 
-    private var galleryThumbnailStrip: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 8) {
-                    ForEach(Array(displayedImages.enumerated()), id: \.offset) { idx, imgUrl in
-                        let isSelected = selectedImageIndex == idx
-                        Button(action: {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            withAnimation(ShopMotion.gallerySpring) {
-                                selectedImageIndex = idx
-                                scrolledImageIndex = idx
-                            }
-                        }) {
-                            ZStack {
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.shopSurface)
+    // MARK: - 3. Consolidated Product Header, Price & Active Store Summary
 
-                                if let url = URL(string: imgUrl) {
-                                    ShopCachedAsyncImage(url: url, maxPixelSize: 280) { phase in
-                                        if let image = phase.image {
-                                            image
-                                                .resizable()
-                                                .scaledToFit()
-                                                .padding(5)
-                                                .transition(.opacity)
-                                        } else {
-                                            ShopSkeletonBlock(cornerRadius: 12)
-                                        }
-                                    }
-                                }
+    private func productHeaderSection(onJumpToOffers: @escaping () -> Void) -> some View {
+        let brandText = product.effectiveBrand.trimmingCharacters(in: .whitespacesAndNewlines)
+        let genderText = product.gender?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let eyebrowParts = [brandText, genderText].filter { !$0.isEmpty }.map { $0.uppercased() }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            // Eyebrow Row: Brand · Gender + Quick Compare Link
+            if !eyebrowParts.isEmpty || distinctStoreCount > 1 {
+                HStack(spacing: 8) {
+                    if !eyebrowParts.isEmpty {
+                        Text(eyebrowParts.joined(separator: " · "))
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .tracking(0.6)
+                            .foregroundColor(.shopTextMuted)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    if distinctStoreCount > 1 {
+                        Button(action: {
+                            ShopHaptics.tap()
+                            onJumpToOffers()
+                        }) {
+                            HStack(spacing: 3) {
+                                Text("Confronta \(distinctStoreCount) negozi")
+                                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 10, weight: .bold))
                             }
-                            .frame(width: 54, height: 54)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(Color.shopBorder, lineWidth: 1)
-                            )
-                            .overlay {
-                                if isSelected {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .stroke(Color.shopPurple, lineWidth: 2)
-                                        .matchedGeometryEffect(id: "detail_thumb_ring", in: galleryThumbNamespace)
-                                }
-                            }
-                            .opacity(isSelected ? 1.0 : 0.74)
-                            .scaleEffect(isSelected ? 1.0 : 0.96)
-                            .animation(ShopMotion.pillSlide, value: selectedImageIndex)
+                            .foregroundColor(.shopPurple)
                         }
-                        .buttonStyle(ShopCardPressStyle(scale: 0.94))
-                        .id(idx)
+                        .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, ShopLayout.screenPadding)
-                .padding(.vertical, 2)
             }
-            .onChange(of: selectedImageIndex) { _, newIndex in
-                withAnimation(ShopMotion.gallerySpring) {
-                    proxy.scrollTo(newIndex, anchor: .center)
-                }
-            }
-        }
-    }
 
-    // MARK: - 4. Title & Wishlist Heart (Share lives cleanly in topNavigationBar without duplication)
-
-    private var titleAndActionRow: some View {
-        HStack(alignment: .top, spacing: 12) {
-            // Product Title
+            // Product Title (tracked for collapsing compact header)
             Text(derived.cleanTitle)
-                .font(.system(size: 24, weight: .bold, design: .rounded))
+                .font(.system(size: 22, weight: .bold, design: .rounded))
                 .foregroundColor(.shopDark)
                 .lineSpacing(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
-
-            // Heart Wishlist Toggle Button (isolated leaf)
-            ShopWishlistHeartButton(
-                product: wishlistProductSnapshot,
-                size: selectedSize,
-                style: .detailLarge,
-                onToggled: { willFavorite in
-                    cartToastMessage = willFavorite ? "Salvato nei tuoi preferiti" : "Rimosso dai preferiti"
-                    withAnimation(ShopMotion.stickyChrome) {
-                        showCartToast = true
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: TitlePassedKey.self,
+                            value: geo.frame(in: .named("productDetailScroll")).maxY < 12
+                        )
                     }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                        withAnimation(ShopMotion.stickyChrome) { showCartToast = false }
-                    }
-                }
-            )
-        }
-    }
+                )
 
-    // MARK: - 5. Stock & Verified All-Time Low Badge (no duplicate discount badge)
-
-    @ViewBuilder
-    private var stockBadgeRow: some View {
-        if let current = currentOffer, current.in_stock == false {
-            HStack(spacing: 5) {
-                Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 11.5, weight: .semibold))
-                Text("Non disponibile")
-                    .font(.system(size: 12.5, weight: .semibold))
-            }
-            .foregroundColor(.shopRed)
-            .padding(.bottom, 8)
-        } else if hasVerifiedPriceHistoryChart, priceHistory?.is_all_time_low == true {
-            HStack(spacing: 5) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 11, weight: .bold))
-                Text("Minimo storico verificato")
-                    .font(.system(size: 12.5, weight: .semibold))
-            }
-            .foregroundColor(.shopPurple)
-            .padding(.bottom, 8)
-        }
-    }
-
-    // MARK: - 6. Price, Real Shipping Summary & Quick Multi-Store Comparison Pill
-
-    private func priceAndShippingSection(onJumpToOffers: @escaping () -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if product.offers.count > 1 || distinctStoreCount > 1 {
-                priceContextPill
-            }
-
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            // Price Row
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(currentOffer?.formattedPrice ?? product.formattedBestPrice)
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .font(.system(size: 28, weight: .heavy, design: .rounded))
                     .foregroundColor(.shopDark)
                     .contentTransition(.numericText())
 
                 if let current = currentOffer, let orig = current.formattedOriginalPrice {
                     Text(orig)
-                        .font(.system(size: 16))
+                        .font(.system(size: 15))
                         .strikethrough()
                         .foregroundColor(.shopTextMuted)
                         .contentTransition(.numericText())
@@ -1519,141 +1484,65 @@ struct ProductDetailView: View {
                     DiscountBadge(discountText: badge)
                         .transition(.scale(scale: 0.85).combined(with: .opacity))
                 }
+
+                if distinctStoreCount > 1 && derived.isCurrentOfferBestOverall {
+                    HStack(spacing: 3.5) {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 9.5, weight: .bold))
+                        Text("Miglior prezzo")
+                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.shopGreen)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Color.shopGreenLight)
+                    .clipShape(Capsule())
+                }
             }
             .animation(ShopMotion.pillSlide, value: currentOffer?.id ?? "")
 
-            // Real Shipping Summary (replaces hardcoded "Spedizione calcolata al check-out")
+            // Single-line Active Store & Shipping Row (tappable to open StoreDetailView)
             if let offer = currentOffer {
-                HStack(spacing: 6) {
-                    Image(systemName: offer.isFreeShipping ? "shippingbox.fill" : "box.truck")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(offer.isFreeShipping ? .shopGreen : .shopTextMuted)
+                Button(action: {
+                    ShopHaptics.tap()
+                    navigateToStore = true
+                }) {
+                    HStack(spacing: 6) {
+                        ShopStoreLogo(
+                            storeName: offer.store_name,
+                            showVerified: false,
+                            showLabel: false,
+                            size: 20
+                        )
 
-                    Text(offer.shippingSummaryLine)
-                        .font(.system(size: 13, weight: offer.isFreeShipping ? .semibold : .regular))
-                        .foregroundColor(offer.isFreeShipping ? .shopGreen : .shopTextMuted)
-                        .lineLimit(2)
+                        Text("da \(offer.store_name)")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.shopDark)
+                            .lineLimit(1)
+
+                        Text("·")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(.shopTextMuted)
+
+                        Text(offer.isFreeShipping ? "Spedizione gratuita" : offer.formattedShipping)
+                            .font(.system(size: 13, weight: offer.isFreeShipping ? .semibold : .regular))
+                            .foregroundColor(offer.isFreeShipping ? .shopGreen : .shopTextMuted)
+                            .lineLimit(1)
+
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(.shopTextMuted.opacity(0.7))
+                    }
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
 
+            // Optional Single-Row Same-Color Savings Nudge
             if let cheaperSame = derived.cheaperSameVariantOffer {
                 cheaperSameVariantBanner(cheaperSame)
             }
-
-            if let cheaperOther = derived.cheaperOtherVariantOffer {
-                cheaperOtherVariantBanner(cheaperOther)
-            }
-
-            // Quick Multi-Store Comparison Jump Pill / Secondary Link
-            if (distinctStoreCount > 1 || product.offers.count > 1), let best = bestMarketOffer {
-                let hasCheaperBanner = derived.cheaperSameVariantOffer != nil || derived.cheaperOtherVariantOffer != nil
-                let savings = product.cross_store_savings ?? 0
-
-                Button(action: {
-                    ShopHaptics.tap()
-                    onJumpToOffers()
-                }) {
-                    if hasCheaperBanner {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.left.arrow.right")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundColor(.shopPurple)
-                            Text("Vedi tutte le \(product.offers.count) offerte (\(distinctStoreCount) \(distinctStoreCount == 1 ? "negozio" : "negozi"))")
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(.shopPurple)
-                            Spacer(minLength: 4)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundColor(.shopPurple)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color.shopPurpleLight.opacity(0.35))
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    } else {
-                        HStack(spacing: 6) {
-                            Image(systemName: "arrow.left.arrow.right.circle.fill")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(.shopPurple)
-
-                            if savings > 1.0 && distinctStoreCount > 1 {
-                                Text("Confronta \(distinctStoreCount) negozi · Miglior prezzo attivo (-\(Int(savings.rounded())) €)")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundColor(.shopDark)
-                                    .lineLimit(1)
-                            } else if distinctStoreCount > 1 {
-                                Text("Confronta \(distinctStoreCount) negozi · da \(best.formattedPrice)")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundColor(.shopDark)
-                                    .lineLimit(1)
-                            } else {
-                                Text("Confronta \(product.offers.count) offerte · da \(best.formattedPrice)")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                    .foregroundColor(.shopDark)
-                                    .lineLimit(1)
-                            }
-
-                            Spacer(minLength: 4)
-
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundColor(.shopPurple)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(Color.shopPurpleLight.opacity(0.55))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(Color.shopPurple.opacity(0.18), lineWidth: 1)
-                        )
-                    }
-                }
-                .buttonStyle(ShopCardPressStyle.pill)
-                .padding(.top, 2)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var priceContextPill: some View {
-        if derived.isCurrentOfferBestOverall {
-            HStack(spacing: 4) {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 10.5, weight: .bold))
-                Text("Miglior prezzo")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-            }
-            .foregroundColor(.shopGreen)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(Color.shopGreenLight)
-            .clipShape(Capsule())
-        } else if derived.isCurrentOfferBestForVariant {
-            HStack(spacing: 4) {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 10.5, weight: .bold))
-                Text("Miglior prezzo per questo colore")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-            }
-            .foregroundColor(.shopPurple)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(Color.shopPurpleLight)
-            .clipShape(Capsule())
-        } else if let offer = currentOffer {
-            HStack(spacing: 4) {
-                Image(systemName: "tag.fill")
-                    .font(.system(size: 9.5, weight: .semibold))
-                Text("Offerta \(offer.store_name)")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-            }
-            .foregroundColor(.shopTextMuted)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
-            .background(Color.shopSurface)
-            .clipShape(Capsule())
-            .overlay(Capsule().stroke(Color.shopBorder, lineWidth: 0.8))
         }
     }
 
@@ -1665,29 +1554,16 @@ struct ProductDetailView: View {
             }
             return "Stesso colore con sped. gratis su \(cheaper.offer.store_name)"
         }()
-        let subtitleText: String = {
-            if priceDiff >= 1.0 {
-                return "Risparmi \(ShopPriceFormat.formatCompact(cheaper.savings)) sul totale"
-            }
-            return "Risparmi \(ShopPriceFormat.formatCompact(cheaper.savings)) con spedizione inclusa"
-        }()
 
-        return HStack(spacing: 10) {
+        return HStack(spacing: 8) {
             Image(systemName: "arrow.down.circle.fill")
-                .font(.system(size: 18, weight: .bold))
+                .font(.system(size: 15, weight: .bold))
                 .foregroundColor(.shopGreen)
 
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(titleText)
-                    .font(.system(size: 12.5, weight: .bold))
-                    .foregroundColor(.shopDark)
-                    .lineLimit(2)
-
-                Text(subtitleText)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(.shopGreen)
-                    .lineLimit(1)
-            }
+            Text(titleText)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundColor(.shopDark)
+                .lineLimit(1)
 
             Spacer(minLength: 4)
 
@@ -1701,15 +1577,15 @@ struct ProductDetailView: View {
                 Text("Passa")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundColor(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5.5)
                     .background(Color.shopGreen)
                     .clipShape(Capsule())
             }
             .buttonStyle(ShopCardPressStyle.pill)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
         .background(Color.shopGreenLight.opacity(0.72))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
@@ -1719,184 +1595,335 @@ struct ProductDetailView: View {
         .padding(.top, 2)
     }
 
-    private func cheaperOtherVariantBanner(_ cheaper: ProductDetailCheaperOffer) -> some View {
-        let variantDesc = cheaper.offer.displayVariant ?? cheaper.offer.store_name
+    // MARK: - 4. Colorway-Aware Size Selection Grid
 
-        return HStack(spacing: 10) {
-            if let imgStr = cheaper.offer.image_url?.trimmingCharacters(in: .whitespacesAndNewlines),
-               let url = URL(string: imgStr) {
-                ShopCachedAsyncImage(url: url, maxPixelSize: 120) { phase in
-                    if let img = phase.image {
-                        img
-                            .resizable()
-                            .scaledToFit()
-                            .padding(3)
-                    } else {
-                        Color.shopSurface
-                    }
-                }
-                .frame(width: 38, height: 38)
-                .background(Color.white)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(Color.shopBorder, lineWidth: 0.8)
-                )
-            } else {
-                Image(systemName: "paintpalette.fill")
-                    .font(.system(size: 16))
-                    .foregroundColor(.shopPurple)
-                    .frame(width: 38, height: 38)
-                    .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-            }
-
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text("Altra colorazione da \(cheaper.offer.formattedPrice)")
-                    .font(.system(size: 12.5, weight: .bold))
-                    .foregroundColor(.shopDark)
-                    .lineLimit(1)
-
-                Text("\(variantDesc) · -\(ShopPriceFormat.formatCompact(cheaper.savings))")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundColor(.shopTextMuted)
-                    .lineLimit(1)
-            }
-
-            Spacer(minLength: 4)
-
-            Button(action: {
-                ShopHaptics.tap()
-                switchToOffer(
-                    index: cheaper.index,
-                    reason: "Colorazione alternativa su \(cheaper.offer.store_name) (\(cheaper.offer.formattedPrice))"
-                )
-            }) {
-                Text("Vedi")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundColor(.shopPurple)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(Color.white)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(Color.shopPurple.opacity(0.32), lineWidth: 1))
-            }
-            .buttonStyle(ShopCardPressStyle.pill)
+    private var visibleSizeOptions: [ProductDetailSizeOption] {
+        let options = derived.sizeOptions
+        if isExpandedSizes || options.count <= 15 {
+            return options
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(Color.shopSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.shopBorder, lineWidth: 1)
-        )
-        .padding(.top, 2)
+        var slice = Array(options.prefix(15))
+        let prioritySizes = [selectedSize, unavailableSizeInquiry, userPreferredSize].compactMap { $0 }
+        for target in prioritySizes {
+            if let match = options.first(where: { $0.size == target }),
+               !slice.contains(where: { $0.id == match.id }) {
+                slice[slice.count - 1] = match
+                break
+            }
+        }
+        return slice
     }
 
-    // MARK: - 7. Smart Size Selection Pills
-
     private var sizeSelectionSection: some View {
-        let storesWithSelectedSize: Int = {
-            guard let sz = selectedSize else { return 0 }
-            return Set(product.offers.filter { $0.hasSize(sz) }.map { $0.store_id.lowercased() }).count
-        }()
+        let options = derived.sizeOptions
+        let selectedOption = selectedSize.flatMap { sz in options.first(where: { $0.size == sz }) }
+        let preferredOption = userPreferredSize.flatMap { pref in
+            options.first(where: { $0.size == pref && $0.isAvailableInActiveVariant })
+        }
+        let hasWideSizeLabel = visibleSizeOptions.contains { $0.size.count > 5 }
+        let columnCount = hasWideSizeLabel ? 4 : 5
+        let gridColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: columnCount)
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 6) {
                 Text("Taglia")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.shopDark)
 
-                Spacer()
-
                 if let sz = selectedSize {
-                    if let pref = userPreferredSize, sz == pref {
-                        Text("Tua taglia (\(pref))\(storesWithSelectedSize > 1 ? " · \(storesWithSelectedSize) negozi" : "")")
-                            .font(.system(size: 11.5, weight: .bold))
-                            .foregroundColor(.shopPurple)
-                    } else if storesWithSelectedSize > 0 {
-                        Text("\(storesWithSelectedSize) \(storesWithSelectedSize == 1 ? "negozio" : "negozi") con tg. \(sz)")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundColor(.shopGreen)
+                    let sizeLabel = sz.first?.isNumber == true ? "EU \(sz)" : sz
+                    Text("· \(sizeLabel)")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(.shopPurple)
+                }
+
+                Spacer(minLength: 6)
+
+                if !derived.activeVariantHasKnownSizes {
+                    Text("Da verificare")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.shopTextMuted)
+                } else if let selOpt = selectedOption, selOpt.isAvailableInActiveVariant {
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text(selOpt.storeCountInActiveVariant > 1 ? "In \(selOpt.storeCountInActiveVariant) negozi" : "Disponibile")
+                            .font(.system(size: 12, weight: .semibold))
                     }
-                } else if let pref = userPreferredSize, allSizes.contains(pref) {
+                    .foregroundColor(.shopGreen)
+                } else if let prefOpt = preferredOption {
                     Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        selectSize(pref)
+                        ShopHaptics.tick()
+                        selectSizeOption(prefOpt)
                     }) {
-                        Text("Seleziona tua tg. \(pref)")
-                            .font(.system(size: 11.5, weight: .bold))
+                        Text("La tua: \(prefOpt.size)")
+                            .font(.system(size: 12, weight: .bold))
                             .foregroundColor(.shopPurple)
                     }
                     .buttonStyle(.plain)
+                } else if derived.availableSizeCountInActiveVariant == 1 {
+                    Text("Solo 1 disponibile")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.shopOrange)
+                } else if derived.availableSizeCountInActiveVariant < options.count {
+                    Text("\(derived.availableSizeCountInActiveVariant) di \(options.count) disp.")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.shopTextMuted)
+                } else {
+                    Text("\(derived.availableSizeCountInActiveVariant) disponibili")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.shopGreen)
                 }
             }
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 74, maximum: 92), spacing: 8)], spacing: 8) {
-                ForEach(visibleSizes, id: \.self) { sz in
-                    let isSel = (selectedSize == sz)
-                    let onCurrentOffer = currentOffer?.hasSize(sz) ?? true
-                    let isOtherStoreOnly = !onCurrentOffer && (currentOffer?.hasKnownSizes == true)
-                    let isPref = (userPreferredSize == sz)
+            if derived.activeVariantHasKnownSizes {
+                LazyVGrid(columns: gridColumns, spacing: 8) {
+                    ForEach(visibleSizeOptions) { opt in
+                        let isSel = (selectedSize == opt.size)
+                        let isInquired = (unavailableSizeInquiry == opt.size)
+                        let showPrices = derived.pricesVaryBySizeInActiveVariant
+                        let tileHeight: CGFloat = showPrices ? 50 : 42
 
-                    Button(action: {
-                        ShopHaptics.tick()
-                        selectSize(sz)
-                    }) {
-                        HStack(spacing: 3) {
-                            Text(sz)
-                                .font(.system(size: 14, weight: isSel ? .bold : .semibold))
-                            if isPref && !isSel {
-                                Circle()
-                                    .fill(Color.shopPurple)
-                                    .frame(width: 5, height: 5)
+                        Button(action: {
+                            ShopHaptics.tick()
+                            selectSizeOption(opt)
+                        }) {
+                            ZStack(alignment: .topTrailing) {
+                                VStack(spacing: 1) {
+                                    Text(opt.size)
+                                        .font(.system(size: 13.5, weight: isSel ? .bold : .semibold, design: .rounded))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+
+                                    if showPrices, opt.isAvailableInActiveVariant, let price = opt.bestPriceInActiveVariant {
+                                        Text("€\(Int(price.rounded()))")
+                                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                            .foregroundColor(isSel ? .white.opacity(0.86) : .shopTextMuted)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .padding(.horizontal, 4)
+
+                                if opt.isPreferred && !isSel && opt.isAvailableInActiveVariant {
+                                    Circle()
+                                        .fill(Color.shopPurple)
+                                        .frame(width: 5, height: 5)
+                                        .padding(6)
+                                }
                             }
-                        }
-                        .foregroundColor(isSel ? .white : (isOtherStoreOnly ? .shopTextMuted : .shopDark))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 38)
-                        .background(isSel ? Color.shopPurple : (isOtherStoreOnly ? Color.shopSurface.opacity(0.65) : Color.white))
-                        .clipShape(Capsule())
-                        .overlay(
-                            Capsule().stroke(
-                                isSel ? Color.shopPurple : (isPref ? Color.shopPurple.opacity(0.55) : Color(red: 226/255, green: 227/255, blue: 231/255)),
-                                style: isOtherStoreOnly && !isSel ? StrokeStyle(lineWidth: 1, dash: [4, 3]) : StrokeStyle(lineWidth: 1)
+                            .foregroundColor(
+                                isSel ? .white : (opt.isAvailableInActiveVariant ? .shopDark : Color.shopTextMuted.opacity(0.45))
                             )
-                        )
-                    }
-                    .buttonStyle(ShopCardPressStyle.pill)
-                }
-
-                // Expand / Collapse Button
-                if allSizes.count > 6 {
-                    Button(action: {
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) {
-                            isExpandedSizes.toggle()
-                        }
-                    }) {
-                        Text(isExpandedSizes ? "Mostra meno" : "+\(allSizes.count - 6) taglie")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundColor(.shopDark)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 38)
-                            .background(Color.shopSurface)
-                            .clipShape(Capsule())
-                            .overlay(
-                                Capsule().stroke(Color(red: 226/255, green: 227/255, blue: 231/255), lineWidth: 1)
+                            .frame(height: tileHeight)
+                            .background(
+                                isSel ? Color.shopPurple : (opt.isAvailableInActiveVariant ? Color.white : Color(red: 244/255, green: 244/255, blue: 246/255))
                             )
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay {
+                                if !opt.isAvailableInActiveVariant {
+                                    GeometryReader { geo in
+                                        Path { path in
+                                            path.move(to: CGPoint(x: 5, y: geo.size.height - 5))
+                                            path.addLine(to: CGPoint(x: geo.size.width - 5, y: 5))
+                                        }
+                                        .stroke(Color.shopTextMuted.opacity(0.28), lineWidth: 1)
+                                    }
+                                    .allowsHitTesting(false)
+                                }
+                            }
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(
+                                        isSel ? Color.shopPurple :
+                                            (isInquired ? Color.shopDark.opacity(0.35) :
+                                                (opt.isPreferred && opt.isAvailableInActiveVariant ? Color.shopPurple.opacity(0.55) :
+                                                    (opt.isAvailableInActiveVariant ? Color.shopBorder : Color.shopBorder.opacity(0.6)))),
+                                        lineWidth: (isSel || isInquired) ? 1.5 : 1.1
+                                    )
+                            )
+                        }
+                        .buttonStyle(ShopCardPressStyle.pill)
                     }
-                    .buttonStyle(ShopCardPressStyle.pill)
-                }
-            }
 
-            if currentOffer?.hasKnownSizes == true,
-               allSizes.contains(where: { currentOffer?.hasSize($0) == false }) {
-                Text("Le taglie tratteggiate sono disponibili su un altro negozio o colorazione partner.")
-                    .font(.system(size: 11, weight: .regular))
-                    .foregroundColor(.shopTextMuted)
+                    if options.count > 15 {
+                        let toggleHeight: CGFloat = derived.pricesVaryBySizeInActiveVariant ? 50 : 42
+                        Button(action: {
+                            ShopHaptics.tap()
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.78)) {
+                                isExpandedSizes.toggle()
+                            }
+                        }) {
+                            Text(isExpandedSizes ? "Meno" : "+\(options.count - 15)")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundColor(.shopDark)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: toggleHeight)
+                                .background(Color.shopSurface)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .stroke(Color.shopBorder, lineWidth: 1)
+                                )
+                        }
+                        .buttonStyle(ShopCardPressStyle.pill)
+                    }
+                }
+
+                if let inq = unavailableSizeInquiry,
+                   let opt = options.first(where: { $0.size == inq }),
+                   !opt.isAvailableInActiveVariant {
+                    unavailableSizeCallout(size: inq, option: opt)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                } else if derived.availableSizeCountInActiveVariant < options.count {
+                    Text("Le taglie barrate non sono disponibili in questo colore. Tocca per vedere altri colori.")
+                        .font(.system(size: 11.5, weight: .regular))
+                        .foregroundColor(.shopTextMuted)
+                }
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(.shopTextMuted)
+                        .padding(.top, 1)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Taglie per questo colore da verificare su \(currentOffer?.store_name ?? "sito partner").")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundColor(.shopDark)
+
+                        if availableVariantOptions.contains(where: { $0.hasKnownSizes }) {
+                            Text("Seleziona un altro colore sopra per vedere le taglie verificate.")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(.shopTextMuted)
+                        }
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .padding(12)
+                .background(Color.shopSurface)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.shopBorder, lineWidth: 1)
+                )
             }
         }
+    }
+
+    private func unavailableSizeCallout(size: String, option: ProductDetailSizeOption) -> some View {
+        let alts = option.alternativeVariantOptions
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Taglia \(size) non disponibile in questo colore")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(.shopDark)
+                    .lineLimit(2)
+
+                Spacer(minLength: 4)
+
+                Button(action: {
+                    ShopHaptics.tap()
+                    withAnimation(ShopMotion.pillSlide) {
+                        unavailableSizeInquiry = nil
+                    }
+                }) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundColor(.shopTextMuted)
+                        .frame(width: 24, height: 24)
+                        .background(Color.white)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if !alts.isEmpty {
+                Text(alts.count == 1 ? "Disponibile in un altro colore:" : "Disponibile in \(alts.count) altri colori:")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(.shopTextMuted)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(alts.enumerated()), id: \.element.id) { idx, alt in
+                            Button(action: {
+                                ShopHaptics.tick()
+                                withAnimation(ShopMotion.pillSlide) {
+                                    selectedOfferIndex = alt.offerIndex
+                                    selectedVariant = alt.option.label
+                                    selectedSize = size
+                                    unavailableSizeInquiry = nil
+                                    refreshDerivedState()
+                                }
+                            }) {
+                                HStack(spacing: 7) {
+                                    if let imgStr = alt.option.previewImage, let url = URL(string: imgStr) {
+                                        ShopCachedAsyncImage(url: url, maxPixelSize: 120) { phase in
+                                            if let img = phase.image {
+                                                img
+                                                    .resizable()
+                                                    .scaledToFit()
+                                                    .padding(2)
+                                            } else {
+                                                Color.shopSurface
+                                            }
+                                        }
+                                        .frame(width: 28, height: 28)
+                                        .background(Color.shopSurface)
+                                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    }
+
+                                    Text(alt.option.label ?? "Colore \(idx + 1)")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(.shopDark)
+                                        .lineLimit(1)
+
+                                    Text("€\(Int(alt.price.rounded()))")
+                                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                                        .foregroundColor(.shopPurple)
+                                }
+                                .padding(.leading, alt.option.previewImage != nil ? 6 : 11)
+                                .padding(.trailing, 11)
+                                .frame(height: 40)
+                                .background(Color.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .stroke(Color.shopBorder, lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(ShopCardPressStyle.pill)
+                        }
+                    }
+                }
+            } else {
+                Button(action: {
+                    ShopHaptics.tap()
+                    showingAlertSheet = true
+                }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "bell.badge.fill")
+                            .font(.system(size: 11.5, weight: .bold))
+                            .foregroundColor(.shopPurple)
+                        Text("Esaurita in tutte le colorazioni · Imposta un avviso prezzo")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.shopPurple)
+                            .lineLimit(2)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(12)
+        .background(Color.shopSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.shopBorder, lineWidth: 1)
+        )
     }
 
     private func switchToOffer(index: Int, reason: String, restoreSize: String? = nil) {
@@ -1934,6 +1961,7 @@ struct ProductDetailView: View {
             if let prevSize = switchBannerUndoSize {
                 selectedSize = prevSize.isEmpty ? nil : prevSize
             }
+            unavailableSizeInquiry = nil
             switchBannerMessage = nil
             switchBannerUndoIndex = nil
             switchBannerUndoSize = nil
@@ -1941,78 +1969,79 @@ struct ProductDetailView: View {
         }
     }
 
-    private func selectSize(_ sz: String) {
+    private func selectSizeOption(_ opt: ProductDetailSizeOption) {
+        if !opt.isAvailableInActiveVariant {
+            withAnimation(ShopMotion.pillSlide) {
+                unavailableSizeInquiry = (unavailableSizeInquiry == opt.size) ? nil : opt.size
+            }
+            return
+        }
+
         let prevSize = selectedSize
-        if selectedSize == sz {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
+        if selectedSize == opt.size {
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
                 selectedSize = nil
+                unavailableSizeInquiry = nil
                 refreshDerivedState()
             }
             return
         }
 
         let currentHasSize = product.offers.indices.contains(selectedOfferIndex)
-            && product.offers[selectedOfferIndex].hasSize(sz)
+            && product.offers[selectedOfferIndex].hasSize(opt.size)
         if currentHasSize {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
-                selectedSize = sz
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                selectedSize = opt.size
+                unavailableSizeInquiry = nil
                 refreshDerivedState()
             }
             return
         }
 
-        // Priority 1: keep active colorway and pick cheapest store carrying the selected size
-        let sameVariantWithSize = derived.sortedOffers.first(where: {
-            derived.sameVariantOfferIndices.contains($0.index) && $0.hasSize
-        })
-        if let match = sameVariantWithSize {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
-                selectedSize = sz
+        if let bestIdx = opt.bestOfferIndexInActiveVariant, product.offers.indices.contains(bestIdx) {
+            let newOffer = product.offers[bestIdx]
+            let storeChanged = newOffer.store_id.lowercased() != currentOffer?.store_id.lowercased()
+            withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+                selectedSize = opt.size
+                unavailableSizeInquiry = nil
             }
-            switchToOffer(
-                index: match.index,
-                reason: "Tg. \(sz) su \(match.offer.store_name) (\(match.offer.formattedPrice))",
-                restoreSize: prevSize ?? ""
-            )
+            if storeChanged {
+                switchToOffer(
+                    index: bestIdx,
+                    reason: "Tg. \(opt.size) su \(newOffer.store_name) (\(newOffer.formattedPrice))",
+                    restoreSize: prevSize ?? ""
+                )
+            } else {
+                withAnimation(ShopMotion.pillSlide) {
+                    selectedOfferIndex = bestIdx
+                    refreshDerivedState()
+                }
+            }
             return
         }
 
-        // Priority 2: fallback to best offer across other colorways carrying the size
-        if let bestForSize = product.bestOffer(for: sz),
-           bestForSize.hasSize(sz),
-           let idx = product.offers.firstIndex(where: { $0.id == bestForSize.id }) {
-            withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
-                selectedSize = sz
-            }
-            switchToOffer(
-                index: idx,
-                reason: "Tg. \(sz) esaurita in questo colore · passato a \(bestForSize.store_name)",
-                restoreSize: prevSize ?? ""
-            )
-            return
-        }
-
-        withAnimation(.spring(response: 0.25, dampingFraction: 0.75)) {
-            selectedSize = sz
+        withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) {
+            selectedSize = opt.size
+            unavailableSizeInquiry = nil
             refreshDerivedState()
         }
     }
 
-    // MARK: - 8. Visual Color / Variant Selection (works with or without color text in titles)
+    // MARK: - 5. Unified Visual Colorway Selector
 
     private var colorSelectionSection: some View {
         let options = availableVariantOptions
-        let activeOption = options.first(where: { $0.offerIndices.contains(selectedOfferIndex) })
+        let activeOption = derived.activeVariantOption
+            ?? options.first(where: { $0.offerIndices.contains(selectedOfferIndex) })
             ?? options.first(where: {
                 guard let lbl = $0.label?.lowercased(),
                       let cur = (currentOffer?.displayVariant ?? selectedVariant)?.lowercased() else { return false }
                 return lbl == cur
             })
-        let allVisualOnly = options.allSatisfy { $0.label == nil }
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(allVisualOnly ? "Colorazione" : "Colore")
+            HStack(spacing: 6) {
+                Text("Colore")
                     .font(.system(size: 15, weight: .bold))
                     .foregroundColor(.shopDark)
 
@@ -2023,11 +2052,15 @@ struct ProductDetailView: View {
                         .lineLimit(1)
                 }
 
-                Spacer()
+                Spacer(minLength: 6)
 
-                if options.count > 1 {
-                    Text("\(options.count) varianti")
-                        .font(.system(size: 11.5, weight: .semibold))
+                if let sz = selectedSize {
+                    Text("\(derived.colorwaysWithSelectedSizeCount)/\(options.count) con tg. \(sz)")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.shopTextMuted)
+                } else {
+                    Text("\(options.count) colori")
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(.shopTextMuted)
                 }
             }
@@ -2036,78 +2069,80 @@ struct ProductDetailView: View {
                 LazyHStack(spacing: 10) {
                     ForEach(options) { opt in
                         let isSel = (activeOption?.id == opt.id)
+                        let isMissingSelectedSize = (selectedSize != nil && !opt.hasSelectedSize)
+
                         Button(action: {
                             ShopHaptics.tick()
-                            withAnimation(ShopMotion.pillSlide) {
-                                selectedVariant = opt.label
-                                selectedOfferIndex = opt.bestOfferIndex
-                                refreshDerivedState()
-                            }
+                            selectVariantOption(opt)
                         }) {
-                            if let label = opt.label {
-                                HStack(spacing: 7) {
-                                    if let imgStr = opt.previewImage, let url = URL(string: imgStr) {
-                                        ShopCachedAsyncImage(url: url, maxPixelSize: 120) { phase in
+                            if let imgStr = opt.previewImage, let url = URL(string: imgStr) {
+                                VStack(spacing: 5) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(Color(red: 246/255, green: 246/255, blue: 248/255))
+
+                                        ShopCachedAsyncImage(url: url, maxPixelSize: 200) { phase in
                                             if let img = phase.image {
                                                 img
                                                     .resizable()
                                                     .scaledToFit()
-                                                    .padding(2)
+                                                    .padding(6)
+                                                    .opacity(isMissingSelectedSize ? 0.42 : 1.0)
                                             } else {
-                                                Color.shopSurface
+                                                ShopSkeletonBlock(cornerRadius: 14)
                                             }
                                         }
-                                        .frame(width: 26, height: 26)
-                                        .background(Color.shopSurface)
-                                        .clipShape(Circle())
-                                    }
 
-                                    Text(label)
-                                        .font(.system(size: 13.5, weight: isSel ? .bold : .semibold))
-                                        .foregroundColor(isSel ? .white : .shopDark)
-                                        .lineLimit(1)
-                                }
-                                .padding(.leading, opt.previewImage != nil ? 7 : 14)
-                                .padding(.trailing, 14)
-                                .frame(height: 40)
-                                .background(isSel ? Color.shopPurple : Color.white)
-                                .clipShape(Capsule())
-                                .overlay(
-                                    Capsule().stroke(
-                                        isSel ? Color.shopPurple : Color(red: 226/255, green: 227/255, blue: 231/255),
-                                        lineWidth: isSel ? 1.5 : 1
-                                    )
-                                )
-                            } else {
-                                // Visual swatch card when store titles do not include color names
-                                VStack(spacing: 4) {
-                                    ZStack {
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                            .fill(Color.shopSurface)
-
-                                        if let imgStr = opt.previewImage, let url = URL(string: imgStr) {
-                                            ShopCachedAsyncImage(url: url, maxPixelSize: 200) { phase in
-                                                if let img = phase.image {
-                                                    img
-                                                        .resizable()
-                                                        .scaledToFit()
-                                                        .padding(5)
-                                                } else {
-                                                    ShopSkeletonBlock(cornerRadius: 12)
+                                        if isMissingSelectedSize {
+                                            GeometryReader { geo in
+                                                Path { path in
+                                                    path.move(to: CGPoint(x: 8, y: geo.size.height - 8))
+                                                    path.addLine(to: CGPoint(x: geo.size.width - 8, y: 8))
                                                 }
+                                                .stroke(Color.shopTextMuted.opacity(0.45), lineWidth: 1.3)
                                             }
+                                            .allowsHitTesting(false)
                                         }
                                     }
-                                    .frame(width: 58, height: 58)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .frame(width: 66, height: 66)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .stroke(
+                                                isSel ? Color.shopPurple : Color.shopBorder,
+                                                lineWidth: isSel ? 2 : 1
+                                            )
+                                    )
+
+                                    Text(String(format: "€%.0f", opt.minPrice))
+                                        .font(.system(size: 11.5, weight: isSel ? .bold : .semibold, design: .rounded))
+                                        .foregroundColor(isSel ? .shopPurple : (isMissingSelectedSize ? Color.shopTextMuted.opacity(0.6) : .shopTextMuted))
+                                }
+                                .frame(width: 66)
+                            } else {
+                                VStack(spacing: 5) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                            .fill(isSel ? Color.shopPurple.opacity(0.08) : Color(red: 246/255, green: 246/255, blue: 248/255))
+
+                                        Text(opt.label ?? "Variante")
+                                            .font(.system(size: 12, weight: isSel ? .bold : .semibold))
+                                            .foregroundColor(isSel ? .shopPurple : (isMissingSelectedSize ? Color.shopTextMuted.opacity(0.55) : .shopDark))
+                                            .multilineTextAlignment(.center)
+                                            .lineLimit(2)
+                                            .padding(.horizontal, 10)
+                                    }
+                                    .frame(minWidth: 82, maxWidth: 122)
+                                    .frame(height: 66)
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
                                             .stroke(isSel ? Color.shopPurple : Color.shopBorder, lineWidth: isSel ? 2 : 1)
                                     )
 
                                     Text(String(format: "€%.0f", opt.minPrice))
-                                        .font(.system(size: 11, weight: isSel ? .bold : .semibold, design: .rounded))
-                                        .foregroundColor(isSel ? .shopPurple : .shopTextMuted)
+                                        .font(.system(size: 11.5, weight: isSel ? .bold : .semibold, design: .rounded))
+                                        .foregroundColor(isSel ? .shopPurple : (isMissingSelectedSize ? Color.shopTextMuted.opacity(0.6) : .shopTextMuted))
                                 }
                             }
                         }
@@ -2119,131 +2154,55 @@ struct ProductDetailView: View {
         }
     }
 
-    // MARK: - 9. Primary CTA (Acquista) & Price Alert CTA (replaces duplicate Wishlist button)
-
-    private var ctaButtonsSection: some View {
-        VStack(spacing: 10) {
-            // 1. Primary Vibrant CTA Button: "Acquista su [Store]" with size verification
-            if let offer = currentOffer, let _ = URL(string: offer.url) {
-                let hasSize = (selectedSize == nil) || offer.hasSize(selectedSize)
-                let outboundUrl = APIService.shared.outboundRedirectURL(
-                    targetUrl: offer.url,
-                    storeId: offer.store_id,
-                    offerId: offer.id,
-                    source: "product_detail"
-                )
-
-                if hasSize {
-                    Link(destination: outboundUrl) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "cart.fill")
-                                .font(.system(size: 15))
-                            if let sz = selectedSize {
-                                Text("Acquista tg. \(sz) su \(offer.store_name)")
-                                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                                    .lineLimit(1)
-                            } else {
-                                Text("Acquista su \(offer.store_name)")
-                                    .font(.system(size: 16, weight: .bold, design: .rounded))
-                                    .lineLimit(1)
-                            }
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 12.5, weight: .bold))
-                        }
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 52)
-                        .padding(.horizontal, 14)
-                        .shopPrimaryPill(color: .shopPurple)
-                    }
-                    .buttonStyle(ShopCardPressStyle.cta)
-                } else if let sz = selectedSize, let altOffer = product.bestOffer(for: sz), altOffer.hasSize(sz) {
-                    // Current store does not have size, but partner store has it!
-                    Button(action: {
-                        ShopHaptics.tap()
-                        if let idx = product.offers.firstIndex(where: { $0.id == altOffer.id }) {
-                            withAnimation(ShopMotion.pillSlide) {
-                                selectedOfferIndex = idx
-                                refreshDerivedState()
-                            }
-                        }
-                    }) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.system(size: 14, weight: .bold))
-                            Text("Tg. \(sz) disp. su \(altOffer.store_name) (\(altOffer.formattedPrice))")
-                                .font(.system(size: 15, weight: .bold, design: .rounded))
-                                .lineLimit(1)
-                        }
-                        .foregroundColor(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 52)
-                        .padding(.horizontal, 14)
-                        .shopPrimaryPill(color: .shopPurple)
-                    }
-                    .buttonStyle(ShopCardPressStyle.cta)
-                } else if let sz = selectedSize {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .font(.system(size: 15))
-                        Text("Taglia \(sz) esaurita in tutti gli store")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                    }
-                    .foregroundColor(Color.secondary)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 52)
-                    .background(Color(red: 240/255, green: 241/255, blue: 245/255))
-                    .clipShape(Capsule())
+    private func selectVariantOption(_ opt: ProductDetailVariantOption) {
+        withAnimation(ShopMotion.pillSlide) {
+            selectedVariant = opt.label
+            selectedOfferIndex = opt.bestOfferIndex
+            if let curSize = selectedSize {
+                if !opt.hasSelectedSize {
+                    selectedSize = nil
+                    unavailableSizeInquiry = curSize
+                } else {
+                    unavailableSizeInquiry = nil
                 }
+            } else {
+                unavailableSizeInquiry = nil
             }
-
-            // 2. Secondary High-Value Comparator CTA: "Avvisami quando il prezzo scende"
-            Button(action: {
-                ShopHaptics.tap()
-                showingAlertSheet = true
-            }) {
-                HStack(spacing: 8) {
-                    Image(systemName: "bell.badge.fill")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundColor(.shopPurple)
-                    Text("Avvisami quando il prezzo scende")
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundColor(.shopDark)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 48)
-                .shopSecondaryPill()
-            }
-            .buttonStyle(ShopCardPressStyle.cta)
+            refreshDerivedState()
         }
     }
 
-    // MARK: - Sticky Bottom Purchase Bar
+    // MARK: - 6. Persistent Bottom Purchase Bar
 
-    private func stickyBottomBar(offer: Offer) -> some View {
+    private func persistentBottomBar(offer: Offer) -> some View {
         let hasSize = (selectedSize == nil) || offer.hasSize(selectedSize)
+        let hasKnownSizes = offer.hasKnownSizes
         let outboundUrl = APIService.shared.outboundRedirectURL(
             targetUrl: offer.url,
             storeId: offer.store_id,
             offerId: offer.id,
-            source: "product_detail_sticky"
+            source: "product_detail_bottom"
         )
 
         return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(offer.formattedPrice)
-                        .font(.system(size: 18, weight: .heavy, design: .rounded))
+                        .font(.system(size: 20, weight: .heavy, design: .rounded))
                         .foregroundColor(.shopDark)
                         .contentTransition(.numericText())
-                    Text(offer.isFreeShipping ? "Sped. gratis" : offer.formattedShipping)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundColor(offer.isFreeShipping ? .shopGreen : .shopTextMuted)
-                        .lineLimit(1)
+
+                    if !offer.isFreeShipping {
+                        Text("Tot. \(offer.formattedTotalPrice)")
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(.shopTextMuted)
+                            .lineLimit(1)
+                    }
                 }
-                Text(offer.store_name)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(.shopTextMuted)
+
+                Text("\(offer.store_name) · \(offer.isFreeShipping ? "Sped. gratis" : offer.formattedShipping)")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundColor(offer.isFreeShipping ? .shopGreen : .shopTextMuted)
                     .lineLimit(1)
             }
 
@@ -2256,7 +2215,7 @@ struct ProductDetailView: View {
                 Image(systemName: "bell.badge")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundColor(.shopDark)
-                    .frame(width: 42, height: 42)
+                    .frame(width: 44, height: 44)
                     .shopGlassCircle(interactive: true)
             }
             .buttonStyle(ShopCardPressStyle.icon)
@@ -2265,24 +2224,45 @@ struct ProductDetailView: View {
             if hasSize {
                 Link(destination: outboundUrl) {
                     HStack(spacing: 5) {
-                        Text(selectedSize != nil ? "Acquista tg. \(selectedSize!)" : "Acquista")
+                        Text(selectedSize != nil ? "Acquista · \(selectedSize!)" : "Acquista")
+                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 11.5, weight: .bold))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 18)
+                    .frame(height: 46)
+                    .shopPrimaryPill(color: .shopPurple)
+                }
+                .buttonStyle(ShopCardPressStyle.cta)
+                .layoutPriority(2)
+            } else if let sz = selectedSize, !hasKnownSizes {
+                Link(destination: outboundUrl) {
+                    HStack(spacing: 5) {
+                        Text("Verifica tg. \(sz)")
                             .font(.system(size: 14, weight: .bold, design: .rounded))
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         Image(systemName: "arrow.up.right")
                             .font(.system(size: 11.5, weight: .bold))
                     }
                     .foregroundColor(.white)
                     .padding(.horizontal, 16)
-                    .frame(height: 42)
+                    .frame(height: 46)
                     .shopPrimaryPill(color: .shopPurple)
                 }
                 .buttonStyle(ShopCardPressStyle.cta)
+                .layoutPriority(2)
             } else if let sz = selectedSize, let altOffer = product.bestOffer(for: sz), altOffer.hasSize(sz) {
                 Button(action: {
                     ShopHaptics.tap()
                     if let idx = product.offers.firstIndex(where: { $0.id == altOffer.id }) {
                         withAnimation(ShopMotion.pillSlide) {
                             selectedOfferIndex = idx
+                            selectedVariant = altOffer.displayVariant
+                            unavailableSizeInquiry = nil
                             refreshDerivedState()
                         }
                     }
@@ -2291,17 +2271,27 @@ struct ProductDetailView: View {
                         .font(.system(size: 13.5, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
                         .lineLimit(1)
-                        .padding(.horizontal, 14)
-                        .frame(height: 42)
+                        .padding(.horizontal, 16)
+                        .frame(height: 46)
                         .shopPrimaryPill(color: .shopPurple)
                 }
                 .buttonStyle(ShopCardPressStyle.cta)
+                .layoutPriority(1)
+            } else {
+                Text("Esaurita")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundColor(.shopTextMuted)
+                    .padding(.horizontal, 18)
+                    .frame(height: 46)
+                    .background(Color.shopSurfaceElevated)
+                    .clipShape(Capsule())
+                    .layoutPriority(2)
             }
         }
         .padding(.horizontal, ShopLayout.screenPadding)
         .padding(.top, 10)
         .padding(.bottom, 12)
-        .background(Color.white.opacity(0.97))
+        .background(Color.white)
         .overlay(alignment: .top) {
             Divider().background(Color.shopBorder)
         }
@@ -2401,12 +2391,12 @@ struct ProductDetailView: View {
                         }
                     }
 
-                    if !allSizes.isEmpty {
+                    if !derived.activeVariantSizes.isEmpty {
                         HStack(alignment: .top, spacing: 6) {
-                            Text("Taglie rilevate:")
+                            Text(availableVariantOptions.count > 1 ? "Taglie disponibili (questo colore):" : "Taglie disponibili:")
                                 .font(.system(size: 13.5, weight: .bold))
                                 .foregroundColor(.shopDark)
-                            Text(allSizes.joined(separator: ", "))
+                            Text(derived.activeVariantSizes.joined(separator: ", "))
                                 .font(.system(size: 13))
                                 .foregroundColor(.shopTextMuted)
                                 .lineLimit(2)
@@ -2584,109 +2574,95 @@ struct ProductDetailView: View {
         }
     }
 
-    // MARK: - 12. Andamento Prezzi e Offerte Partner (Comparator Core Section)
+    // MARK: - 7. Streamlined Partner Comparison & Price History
 
     private var partnerOffersSection: some View {
         let bestId = bestMarketOffer?.id
         let filteredOffers = filteredSortedOffers
         let totalOfferCount = filteredOffers.count
         let displayedList = visibleSortedOffers
-        let hasColorVariants = (availableVariantOptions.count > 1 || hasMultipleDistinctOfferImages)
-            && !derived.sameVariantOfferIndices.isEmpty
-            && derived.sameVariantOfferIndices.count < sortedOffers.count
 
-        return VStack(alignment: .leading, spacing: 18) {
+        return VStack(alignment: .leading, spacing: 14) {
             // Section Header
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text("Offerte e andamento prezzi")
-                        .font(.system(size: 19, weight: .bold, design: .rounded))
+                    Text(sortedOffers.count > 1 ? "Confronta prezzi" : "Offerta verificata")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
                         .foregroundColor(.shopDark)
-
-                    Spacer()
 
                     if isHydratingOffers {
                         ProgressView()
                             .scaleEffect(0.7)
                             .tint(.shopPurple)
                     }
+
+                    Spacer()
+
+                    if let sz = selectedSize {
+                        Text("Tg. \(sz)")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundColor(.shopPurple)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Color.shopPurpleLight)
+                            .clipShape(Capsule())
+                    }
                 }
 
-                let storeScopeLabel = product.offers.count > distinctStoreCount
-                    ? "\(distinctStoreCount) \(distinctStoreCount == 1 ? "negozio" : "negozi") · \(product.offers.count) offerte"
-                    : "\(distinctStoreCount) \(distinctStoreCount == 1 ? "negozio" : "negozi")"
-
                 if distinctStoreCount > 1, let savings = product.cross_store_savings, savings > 1.0 {
-                    HStack(spacing: 4) {
-                        Image(systemName: "tag.fill")
-                            .font(.system(size: 11, weight: .bold))
-                        Text("\(storeScopeLabel) · Risparmi fino a €\(String(format: "%.2f", savings))")
-                            .font(.system(size: 12.5, weight: .semibold))
-                    }
-                    .foregroundColor(.shopGreen)
+                    Text("\(distinctStoreCount) negozi · Risparmi fino a \(ShopPriceFormat.formatCompact(savings))")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(.shopGreen)
                 } else {
-                    Text("\(storeScopeLabel) · Ordinate per prezzo totale")
+                    Text("\(distinctStoreCount) \(distinctStoreCount == 1 ? "negozio" : "negozi") · Ordinate per prezzo totale")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(.shopTextMuted)
                 }
             }
             .padding(.top, 16)
 
-            // 1. Partner Offers List (shown immediately for fast comparison)
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text(sortedOffers.count > 1 ? "Tutte le offerte (\(sortedOffers.count))" : "Offerta verificata")
-                        .font(.system(size: 15.5, weight: .bold, design: .rounded))
-                        .foregroundColor(.shopDark)
+            // Colorway Offer Filter Pills
+            if canFilterOffersByColor {
+                let isColorFiltered = effectiveFilterToCurrentColor
+                HStack(spacing: 8) {
+                    Button(action: {
+                        ShopHaptics.tick()
+                        withAnimation(ShopMotion.pillSlide) {
+                            userSelectedOffersFilter = true
+                        }
+                    }) {
+                        Text("Questo colore (\(derived.sameVariantOfferIndices.count))")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundColor(isColorFiltered ? .white : .shopDark.opacity(0.78))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(isColorFiltered ? Color.shopPurple : Color.shopSurfaceElevated)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: {
+                        ShopHaptics.tick()
+                        withAnimation(ShopMotion.pillSlide) {
+                            userSelectedOffersFilter = false
+                        }
+                    }) {
+                        Text("Tutti i colori (\(sortedOffers.count))")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundColor(!isColorFiltered ? .white : .shopDark.opacity(0.78))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(!isColorFiltered ? Color.shopPurple : Color.shopSurfaceElevated)
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
 
                     Spacer()
-
-                    if let sz = selectedSize {
-                        Text("Taglia \(sz)")
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundColor(.shopPurple)
-                    }
                 }
-                .padding(.top, 2)
+            }
 
-                if hasColorVariants {
-                    HStack(spacing: 8) {
-                        Button(action: {
-                            ShopHaptics.tick()
-                            withAnimation(ShopMotion.pillSlide) {
-                                filterOffersToCurrentColor = false
-                            }
-                        }) {
-                            Text("Tutte (\(sortedOffers.count))")
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                .foregroundColor(!filterOffersToCurrentColor ? .white : .shopDark.opacity(0.78))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(!filterOffersToCurrentColor ? Color.shopPurple : Color.shopSurfaceElevated)
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-
-                        Button(action: {
-                            ShopHaptics.tick()
-                            withAnimation(ShopMotion.pillSlide) {
-                                filterOffersToCurrentColor = true
-                            }
-                        }) {
-                            Text("Questo colore (\(derived.sameVariantOfferIndices.count))")
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                .foregroundColor(filterOffersToCurrentColor ? .white : .shopDark.opacity(0.78))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(filterOffersToCurrentColor ? Color.shopPurple : Color.shopSurfaceElevated)
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-
-                        Spacer()
-                    }
-                }
-
+            // Compact Comparison Rows
+            VStack(spacing: 10) {
                 ForEach(displayedList, id: \.offer.id) { item in
                     let index = item.index
                     let offer = item.offer
@@ -2701,265 +2677,171 @@ struct ProductDetailView: View {
                         source: "partner_offers_list"
                     )
 
-                    VStack(alignment: .leading, spacing: 12) {
-                        // Header Row: Optional Offer Colorway Thumb, Store Logo, Store Name, Trust & Pricing
-                        HStack(alignment: .top, spacing: 11) {
-                            if hasMultipleDistinctOfferImages,
-                               let imgStr = offer.image_url?.trimmingCharacters(in: .whitespacesAndNewlines),
-                               let thumbUrl = URL(string: imgStr) {
-                                ShopCachedAsyncImage(url: thumbUrl, maxPixelSize: 220) { phase in
-                                    if let img = phase.image {
-                                        img
-                                            .resizable()
-                                            .scaledToFit()
-                                            .padding(4)
-                                    } else {
-                                        ShopSkeletonBlock(cornerRadius: 10)
-                                    }
-                                }
-                                .frame(width: 44, height: 44)
-                                .background(Color.shopSurface)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: isSelected ? 1.5 : 0.8)
-                                )
-                            } else {
-                                ShopStoreLogo(storeName: offer.store_name, showVerified: false, showLabel: false, size: 38)
-                            }
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 5) {
-                                    Text(offer.store_name)
-                                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                                        .foregroundColor(.shopDark)
-                                        .lineLimit(1)
-
-                                    Image(systemName: "checkmark.seal.fill")
-                                        .font(.system(size: 11.5))
-                                        .foregroundColor(.shopPurple)
-                                }
-
-                                // Official Store Badge or Trustpilot Rating + Freshness
-                                HStack(spacing: 4) {
-                                    if let ratingText = trust.ratingText, let reviewsText = trust.reviewsText {
-                                        HStack(spacing: 2) {
-                                            Image(systemName: "star.fill")
-                                                .font(.system(size: 9.5))
-                                                .foregroundColor(.shopOrange)
-                                            Text(ratingText)
-                                                .font(.system(size: 11.5, weight: .bold))
-                                                .foregroundColor(.shopDark)
-                                        }
-                                        Text("(\(reviewsText))")
-                                            .font(.system(size: 10.5))
-                                            .foregroundColor(.shopTextMuted)
-                                    } else {
-                                        Text(trust.badgeText)
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundColor(.shopPurple)
-                                    }
-
-                                    if let freshness = offer.freshnessLabel {
-                                        Text("· \(freshness)")
-                                            .font(.system(size: 10.5, weight: .medium))
-                                            .foregroundColor(offer.isStaleOffer ? Color(red: 175/255, green: 105/255, blue: 15/255) : .shopTextMuted)
-                                            .lineLimit(1)
-                                    }
-                                }
-
-                                if let v = offer.displayVariant, !v.isEmpty {
-                                    Text(v)
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundColor(.shopTextMuted)
-                                        .lineLimit(1)
-                                }
-                            }
-
-                            Spacer()
-
-                            // Price & Discount Column
-                            VStack(alignment: .trailing, spacing: 2) {
-                                Text(offer.formattedPrice)
-                                    .font(.system(size: 18, weight: .heavy, design: .rounded))
-                                    .foregroundColor(.shopDark)
-
-                                HStack(spacing: 5) {
-                                    if let orig = offer.formattedOriginalPrice {
-                                        Text(orig)
-                                            .font(.system(size: 11.5))
-                                            .strikethrough()
-                                            .foregroundColor(.shopTextMuted)
-                                    }
-
-                                    if let badge = offer.discountBadge {
-                                        Text(badge)
-                                            .font(.system(size: 11.5, weight: .bold))
-                                            .foregroundColor(.shopRed)
-                                    }
-                                }
-                            }
-                        }
-
-                        // Middle Row: Badges, Availability & Shipping Detail
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 6) {
-                                if isBest {
-                                    BestPriceBadge()
-                                }
-
-                                if isSelected {
-                                    Text("Selezionata")
-                                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                                        .foregroundColor(.shopPurple)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(Color.shopPurpleLight)
-                                        .clipShape(Capsule())
-                                }
-
-                                if hasColorVariants && !derived.sameVariantOfferIndices.contains(index) {
-                                    Text("Altro colore")
-                                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                        .foregroundColor(.shopTextMuted)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .background(Color.shopSurface)
-                                        .clipShape(Capsule())
-                                }
-
-                                Spacer()
-
-                                // Shipping & total cost (clean inline typography)
-                                HStack(spacing: 4) {
-                                    if offer.isFreeShipping {
-                                        Text("Sped. gratis")
-                                            .font(.system(size: 11, weight: .semibold))
-                                            .foregroundColor(.shopGreen)
-                                    } else {
-                                        Text(offer.formattedShipping)
-                                            .font(.system(size: 11))
-                                            .foregroundColor(.shopTextMuted)
-                                    }
-
-                                    Text("· Tot. \(offer.formattedTotalPrice)")
-                                        .font(.system(size: 11, weight: .bold))
-                                        .foregroundColor(.shopDark)
-                                }
-                            }
-
-                            // Size Availability Info (transparent handling of verified vs unverified feed sizes)
-                            let hasUnverifiedSizes = (offer.available_sizes ?? []).isEmpty
-                            if let sz = selectedSize {
-                                let sizeDisplay = sz.first?.isNumber == true ? "EU \(sz)" : sz
-                                if hasSize {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .font(.system(size: 10.5))
-                                            .foregroundColor(.shopGreen)
-                                        Text("Disponibile in taglia \(sizeDisplay)")
-                                            .font(.system(size: 11.5, weight: .semibold))
-                                            .foregroundColor(.shopGreen)
-                                    }
-                                } else if hasUnverifiedSizes {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "info.circle")
-                                            .font(.system(size: 10.5))
-                                            .foregroundColor(Color(red: 180/255, green: 110/255, blue: 20/255))
-                                        Text("Taglia \(sizeDisplay) da verificare sul sito")
-                                            .font(.system(size: 11.5, weight: .medium))
-                                            .foregroundColor(Color(red: 160/255, green: 98/255, blue: 18/255))
-                                    }
+                    HStack(alignment: .center, spacing: 11) {
+                        // Store Logo or Colorway Thumbnail when showing all colors
+                        if !effectiveFilterToCurrentColor && hasMultipleDistinctOfferImages,
+                           let imgStr = offer.image_url?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           let thumbUrl = URL(string: imgStr) {
+                            ShopCachedAsyncImage(url: thumbUrl, maxPixelSize: 180) { phase in
+                                if let img = phase.image {
+                                    img
+                                        .resizable()
+                                        .scaledToFit()
+                                        .padding(4)
                                 } else {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "exclamationmark.circle")
-                                            .font(.system(size: 10.5))
-                                            .foregroundColor(Color.secondary)
-                                        Text("Taglia \(sizeDisplay) non disponibile su questo store")
-                                            .font(.system(size: 11.5, weight: .medium))
-                                            .foregroundColor(Color.secondary)
-                                    }
-                                }
-                            } else if let sizes = offer.available_sizes, !sizes.isEmpty {
-                                HStack(spacing: 4) {
-                                    Text("Taglie:")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundColor(.shopTextMuted)
-                                    Text(sizes.prefix(7).joined(separator: ", ") + (sizes.count > 7 ? "..." : ""))
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundColor(.shopDark.opacity(0.85))
-                                        .lineLimit(1)
-                                }
-                            } else {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "info.circle")
-                                        .font(.system(size: 10))
-                                        .foregroundColor(.shopTextMuted)
-                                    Text("Taglie da verificare sul sito")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundColor(.shopTextMuted)
+                                    ShopSkeletonBlock(cornerRadius: 10)
                                 }
                             }
-                        }
-
-                        // Direct Action CTA Button to Open Store Link
-                        let ctaUnverifiedSizes = (offer.available_sizes ?? []).isEmpty
-                        Link(destination: outboundUrl) {
-                            HStack(spacing: 8) {
-                                Image(systemName: "cart.fill")
-                                    .font(.system(size: 13, weight: .semibold))
-
-                                if let sz = selectedSize, !hasSize {
-                                    if ctaUnverifiedSizes {
-                                        Text("Verifica tg. \(sz) su \(offer.store_name)")
-                                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                            .lineLimit(1)
-                                    } else {
-                                        Text("Offerta \(offer.store_name) (tg. \(sz) esaurita)")
-                                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                            .lineLimit(1)
-                                    }
-                                } else {
-                                    Text("Vedi offerta su \(offer.store_name)")
-                                        .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                        .lineLimit(1)
-                                }
-
-                                Spacer()
-
-                                HStack(spacing: 4) {
-                                    Text(offer.formattedTotalPrice)
-                                        .font(.system(size: 13.5, weight: .heavy, design: .rounded))
-                                    Image(systemName: "arrow.up.right")
-                                        .font(.system(size: 11, weight: .bold))
-                                }
-                            }
-                            .foregroundColor((isBest && hasSize) ? .white : .shopDark)
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 11)
-                            .background((isBest && hasSize) ? Color.shopPurple : Color(red: 244/255, green: 245/255, blue: 248/255))
-                            .clipShape(Capsule())
+                            .frame(width: 42, height: 42)
+                            .background(Color.shopSurface)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .overlay(
-                                Capsule().stroke((isBest && hasSize) ? Color.clear : Color(red: 228/255, green: 229/255, blue: 234/255), lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: isSelected ? 1.5 : 0.8)
                             )
+                        } else {
+                            ShopStoreLogo(storeName: offer.store_name, showVerified: false, showLabel: false, size: 36)
                         }
-                        .buttonStyle(ShopCardPressStyle.pill)
+
+                        // Store Name, Size/Color Status & Shipping/Trust
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 5) {
+                                Text(offer.store_name)
+                                    .font(.system(size: 14.5, weight: .bold, design: .rounded))
+                                    .foregroundColor(.shopDark)
+                                    .lineLimit(1)
+
+                                Image(systemName: "checkmark.seal.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.shopPurple)
+
+                                if isBest && sortedOffers.count > 1 {
+                                    Text("Migliore")
+                                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                                        .foregroundColor(.shopGreen)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.shopGreenLight)
+                                        .clipShape(Capsule())
+                                }
+                            }
+
+                            if let sz = selectedSize {
+                                if hasSize {
+                                    Text("Tg. \(sz) disp.")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundColor(.shopGreen)
+                                        .lineLimit(1)
+                                } else if !offer.hasKnownSizes {
+                                    Text("Tg. \(sz) da verificare")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundColor(Color(red: 168/255, green: 102/255, blue: 18/255))
+                                        .lineLimit(1)
+                                } else {
+                                    Text("Tg. \(sz) esaurita")
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundColor(.shopTextMuted)
+                                        .lineLimit(1)
+                                }
+                            } else if !effectiveFilterToCurrentColor, let v = offer.displayVariant, !v.isEmpty {
+                                Text(v)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundColor(.shopTextMuted)
+                                    .lineLimit(1)
+                            } else if offer.hasKnownSizes {
+                                Text("\(offer.normalizedSizes().count) taglie disp.")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundColor(.shopTextMuted)
+                                    .lineLimit(1)
+                            } else {
+                                Text("Taglie da verificare")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundColor(.shopTextMuted)
+                                    .lineLimit(1)
+                            }
+
+                            HStack(spacing: 4) {
+                                Text(offer.isFreeShipping ? "Sped. gratis" : offer.formattedShipping)
+                                    .font(.system(size: 11.5, weight: offer.isFreeShipping ? .semibold : .regular))
+                                    .foregroundColor(offer.isFreeShipping ? .shopGreen : .shopTextMuted)
+                                    .lineLimit(1)
+
+                                Text("·")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundColor(.shopTextMuted)
+
+                                if let ratingText = trust.ratingText {
+                                    HStack(spacing: 2) {
+                                        Image(systemName: "star.fill")
+                                            .font(.system(size: 9))
+                                            .foregroundColor(.shopOrange)
+                                        Text(ratingText)
+                                            .font(.system(size: 11.5, weight: .semibold))
+                                            .foregroundColor(.shopDark)
+                                    }
+                                } else {
+                                    Text(trust.badgeText)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .foregroundColor(.shopTextMuted)
+                                        .lineLimit(1)
+                                }
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+
+                        // Price + Compact "Vai ↗" Action Capsule
+                        VStack(alignment: .trailing, spacing: 5) {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                if let orig = offer.formattedOriginalPrice {
+                                    Text(orig)
+                                        .font(.system(size: 11))
+                                        .strikethrough()
+                                        .foregroundColor(.shopTextMuted)
+                                }
+
+                                Text(offer.formattedPrice)
+                                    .font(.system(size: 16.5, weight: .heavy, design: .rounded))
+                                    .foregroundColor(.shopDark)
+                            }
+
+                            Link(destination: outboundUrl) {
+                                HStack(spacing: 3) {
+                                    Text("Vai")
+                                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                }
+                                .foregroundColor((isBest && hasSize) ? .white : .shopDark)
+                                .padding(.horizontal, 12)
+                                .frame(height: 28)
+                                .background((isBest && hasSize) ? Color.shopPurple : Color.shopSurfaceElevated)
+                                .clipShape(Capsule())
+                            }
+                            .buttonStyle(ShopCardPressStyle.pill)
+                        }
                     }
-                    .padding(14)
-                    .background(isSelected ? Color.shopPurpleLight.opacity(0.25) : Color.white)
-                    .cornerRadius(16)
+                    .padding(12)
+                    .background(isSelected ? Color.shopPurpleLight.opacity(0.22) : Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16)
-                            .stroke(isSelected ? Color.shopPurple.opacity(0.45) : Color(red: 232/255, green: 233/255, blue: 238/255), lineWidth: isSelected ? 1.5 : 1)
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(isSelected ? Color.shopPurple : Color.shopBorder, lineWidth: isSelected ? 1.5 : 1)
                     )
-                    .shadow(color: Color.black.opacity(0.02), radius: 4, x: 0, y: 1)
                     .contentShape(Rectangle())
                     .onTapGesture {
+                        ShopHaptics.tick()
                         withAnimation(ShopMotion.pillSlide) {
                             selectedOfferIndex = index
+                            selectedVariant = offer.displayVariant
+                            if let sz = selectedSize, !offer.hasSize(sz) && offer.hasKnownSizes {
+                                selectedSize = nil
+                                unavailableSizeInquiry = sz
+                            } else {
+                                unavailableSizeInquiry = nil
+                            }
                             refreshDerivedState()
                         }
-                        ShopHaptics.tick()
                     }
                 }
 
@@ -2992,7 +2874,7 @@ struct ProductDetailView: View {
             }
             .padding(.bottom, 4)
 
-            // 2. Price History Card (only rendered when >=2 real daily observations exist)
+            // Price History Card (only rendered when >=2 real daily observations exist)
             if let history = priceHistory, PriceHistorySectionView.hasChartData(for: history) {
                 PriceHistorySectionView(history: history, onRequestPriceAlert: {
                     showingAlertSheet = true

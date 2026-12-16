@@ -16,6 +16,7 @@ struct DealsView: View {
     @State private var hasReachedEnd = false
     @State private var loadError: String? = nil
     @State private var activeLoadTask: Task<Void, Never>? = nil
+    @State private var scrollToTopToken: UUID? = nil
 
     private let pageSize: Int = 40
     private let maxFeedItems: Int = 240
@@ -98,41 +99,37 @@ struct DealsView: View {
     // MARK: - Body
 
     var body: some View {
-        ScrollViewReader { scrollProxy in
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    headerSection
-                        .padding(.top, 6)
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                headerSection
+                    .padding(.top, 6)
 
-                    Group {
-                        if isLoading && displayedDeals.isEmpty {
-                            ShopDealsSkeletonView(showStoreHeaders: false)
-                                .shopFadeScaleTransition()
-                        } else if let err = loadError, displayedDeals.isEmpty {
-                            errorStateView(message: err)
-                                .shopFadeScaleTransition()
-                        } else if displayedDeals.isEmpty {
-                            emptyStateView
-                                .shopFadeScaleTransition()
-                        } else {
-                            dealsGridSection
-                                .shopFadeScaleTransition()
-                        }
+                Group {
+                    if isLoading && displayedDeals.isEmpty {
+                        ShopDealsSkeletonView(showStoreHeaders: false)
+                            .shopFadeScaleTransition()
+                    } else if let err = loadError, displayedDeals.isEmpty {
+                        errorStateView(message: err)
+                            .shopFadeScaleTransition()
+                    } else if displayedDeals.isEmpty {
+                        emptyStateView
+                            .shopFadeScaleTransition()
+                    } else {
+                        dealsGridSection
+                            .shopFadeScaleTransition()
                     }
+                }
 
-                    Color.clear.frame(height: ShopLayout.bottomDockClearance)
-                }
-                .id("deals_top")
+                Color.clear.frame(height: ShopLayout.bottomDockClearance)
             }
-            .refreshable {
-                await loadInitialDeals(forceRefresh: true)
-            }
-            .onReceive(TabCoordinator.shared.$scrollToTopEvent) { event in
-                guard let event, event.tab == 0, isActiveTab else { return }
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
-                    scrollProxy.scrollTo("deals_top", anchor: .top)
-                }
-            }
+            .shopScrollToTopAnchor(triggerToken: scrollToTopToken, isActive: isActiveTab)
+        }
+        .refreshable {
+            await loadInitialDeals(forceRefresh: true)
+        }
+        .onReceive(TabCoordinator.shared.scrollToTopPublisher) { event in
+            guard event.tab == 0, isActiveTab else { return }
+            scrollToTopToken = event.token
         }
         .task {
             let key = currentCacheKey

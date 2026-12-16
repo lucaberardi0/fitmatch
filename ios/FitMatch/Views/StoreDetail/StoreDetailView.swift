@@ -1790,6 +1790,9 @@ struct WriteReviewSheetView: View {
                             Text(isSubmitting ? "Invio in corso..." : "Pubblica recensione")
                                 .font(.system(size: 15, weight: .semibold, design: .rounded))
                         }
+                        .foregroundColor(.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 50)
                         .shopPrimaryPill(color: isSubmitting ? .shopTextMuted : .shopPurple)
                     }
                     .disabled(isSubmitting)
