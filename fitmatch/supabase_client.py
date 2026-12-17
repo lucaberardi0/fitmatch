@@ -1084,6 +1084,26 @@ class SupabaseClient:
     ) -> None:
         """Record crawler job log in Supabase crawl_logs table."""
         logger.info(f"[CrawlLog] Store: {store_id}, Cat: {category}, Found: {items_found}, Time: {duration_seconds}s, Session: {session_id}")
+        pipeline_secret = (os.environ.get("PIPELINE_ADMIN_SECRET") or "").strip()
+        if len(pipeline_secret) >= 16:
+            try:
+                res = self._request(
+                    "rpc/pipeline_record_crawl_log",
+                    method="POST",
+                    data={
+                        "p_secret": pipeline_secret,
+                        "p_store_id": store_id,
+                        "p_category": category,
+                        "p_items_found": items_found,
+                        "p_duration_seconds": round(duration_seconds, 2),
+                        "p_session_id": self.parse_valid_uuid(session_id),
+                    },
+                )
+                if res.get("status") in (200, 201):
+                    return
+            except Exception as e:
+                logger.warning(f"[CrawlLog] Pipeline RPC crawl log warning: {e}")
+
         data: Dict[str, Any] = {
             "store_id": store_id,
             "category": category,
@@ -1124,6 +1144,22 @@ class SupabaseClient:
         metadata: Optional[Dict[str, Any]] = None
     ) -> Optional[str]:
         """Create a new sync session record in Supabase with status 'running'."""
+        pipeline_secret = (os.environ.get("PIPELINE_ADMIN_SECRET") or "").strip()
+        if len(pipeline_secret) >= 16:
+            res = self._request(
+                "rpc/pipeline_create_sync_session",
+                method="POST",
+                data={
+                    "p_secret": pipeline_secret,
+                    "p_session_type": session_type,
+                    "p_trigger_source": trigger_source,
+                    "p_metadata": metadata or {},
+                },
+            )
+            data = res.get("data")
+            if res.get("status") in (200, 201) and isinstance(data, str) and data.strip():
+                return data.strip()
+
         # Ensure any stale running sessions (>30m) are closed before starting a new one
         self._request("rpc/close_stale_sync_sessions", method="POST", data={})
         payload = {
@@ -1155,6 +1191,30 @@ class SupabaseClient:
         metadata: Optional[Dict[str, Any]] = None
     ) -> bool:
         """Update a sync session record with final status and metrics."""
+        pipeline_secret = (os.environ.get("PIPELINE_ADMIN_SECRET") or "").strip()
+        if len(pipeline_secret) >= 16:
+            valid_sid = self.parse_valid_uuid(session_id)
+            if valid_sid:
+                res = self._request(
+                    "rpc/pipeline_update_sync_session",
+                    method="POST",
+                    data={
+                        "p_secret": pipeline_secret,
+                        "p_session_id": valid_sid,
+                        "p_status": status,
+                        "p_duration_seconds": round(duration_seconds, 2),
+                        "p_total_items_processed": total_items_processed,
+                        "p_total_items_updated": total_items_updated,
+                        "p_total_price_drops": total_price_drops,
+                        "p_store_stats": store_stats,
+                        "p_error_message": error_message,
+                        "p_metadata": metadata,
+                    },
+                )
+                data = res.get("data")
+                if res.get("status") in (200, 201) and isinstance(data, bool):
+                    return data
+
         now_iso = datetime.now(timezone.utc).isoformat()
         payload: Dict[str, Any] = {
             "status": status,
@@ -1218,6 +1278,22 @@ class SupabaseClient:
     def delete_sync_session(self, session_id: str) -> bool:
         """Delete a sync session and its linked crawl logs from Supabase."""
         try:
+            pipeline_secret = (os.environ.get("PIPELINE_ADMIN_SECRET") or "").strip()
+            if len(pipeline_secret) >= 16:
+                valid_sid = self.parse_valid_uuid(session_id)
+                if valid_sid:
+                    res = self._request(
+                        "rpc/pipeline_delete_sync_session",
+                        method="POST",
+                        data={
+                            "p_secret": pipeline_secret,
+                            "p_session_id": valid_sid,
+                        },
+                    )
+                    data = res.get("data")
+                    if res.get("status") in (200, 201) and isinstance(data, bool):
+                        return data
+
             self._request(f"crawl_logs?session_id=eq.{session_id}", method="DELETE")
             res = self._request(f"sync_sessions?id=eq.{session_id}", method="DELETE")
             return res.get("status") in (200, 204)
