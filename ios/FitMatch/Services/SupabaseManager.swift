@@ -3781,8 +3781,8 @@ class SupabaseManager: ObservableObject {
         }.value
     }
 
-    /// Fetches category-, gender-, and price-aligned related products directly from Supabase
-    /// so "Potrebbe piacerti anche" recommends genuine alternatives rather than unrelated brand items.
+    /// Fetches hybrid semantic + trigram + subtype + user-personalized related products via `get_related_products_v1`
+    /// so "Potrebbe piacerti anche" recommends genuine alternatives tailored to both the current product and user profile.
     func fetchRelatedProductsDirect(
         excludingProductId: String?,
         excludingCanonicalName: String,
@@ -3792,81 +3792,280 @@ class SupabaseManager: ObservableObject {
         referencePrice: Double?,
         limit: Int = 8
     ) async -> [MatchedProduct] {
+        // 1. Gather user taste & profile signals safely on MainActor
+        let signals = await MainActor.run { () -> (brands: [String], stores: [String], sports: [String], sizeCandidates: [String], effectiveGender: String?, excludeIds: [String]) in
+            let prefs = UserPreferencesManager.shared.preferences
+            var userBrands: [String] = []
+            var seenBrands = Set<String>()
+            func addBrand(_ raw: String?) {
+                let b = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard b.count >= 2, seenBrands.insert(b.lowercased()).inserted else { return }
+                userBrands.append(b)
+            }
+            for b in prefs.favoriteBrands { addBrand(b) }
+            for w in WishlistManager.shared.items.prefix(20) { addBrand(w.brand) }
+            for act in RecentActivityManager.shared.activities.prefix(20) {
+                addBrand(act.productData?.brand)
+            }
+
+            let userStores = FollowedStoresManager.shared.followedStores
+                .map { $0.store_id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+            let userSports = prefs.selectedSports
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
+
+            // Expand user size matching product type (footwear vs apparel)
+            let catLow = (category ?? "").lowercased()
+            let nameLow = excludingCanonicalName.lowercased()
+            let isFootwear = ["shoes", "running_shoes", "trail_running", "fitness", "football_boots", "basketball", "tennis", "padel"].contains(catLow) ||
+                nameLow.range(of: #"\b(scarp[ae]|sneakers?|shoes?|trainers?|bw\s+army|samba|gazelle|pegasus|clifton|novablast|ghost)\b"#, options: .regularExpression) != nil
+            let isApparel = ["top", "apparel", "pants", "jacket"].contains(catLow) ||
+                nameLow.range(of: #"\b(magli[ae]|t[\s-]*shirt|felp[ae]|hoodie|giacc[ae]|shorts?|pantalon|leggings?|tights?|canott[ae])\b"#, options: .regularExpression) != nil
+
+            var sizeCands: [String] = []
+            if isFootwear && prefs.hasShoeSize {
+                let s = prefs.preferredShoeSize.trimmingCharacters(in: .whitespacesAndNewlines)
+                let dot = s.replacingOccurrences(of: ",", with: ".")
+                let comma = dot.replacingOccurrences(of: ".", with: ",")
+                for v in [dot, comma, "EU \(dot)", "eu \(dot)", "EU \(comma)"] {
+                    if !sizeCands.contains(v) { sizeCands.append(v) }
+                }
+            } else if isApparel && prefs.hasApparelSize {
+                let s = prefs.preferredApparelSize.trimmingCharacters(in: .whitespacesAndNewlines)
+                for v in [s.uppercased(), s.lowercased()] {
+                    if !sizeCands.contains(v) { sizeCands.append(v) }
+                }
+            }
+
+            let cleanProdGender = (gender ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let prodGenderLow = cleanProdGender.lowercased()
+            let effectiveGender: String?
+            if prodGenderLow.contains("donna") && !prodGenderLow.contains("uomo") {
+                effectiveGender = "Donna"
+            } else if prodGenderLow.contains("uomo") && !prodGenderLow.contains("donna") {
+                effectiveGender = "Uomo"
+            } else if prefs.hasPreferredGender {
+                effectiveGender = prefs.formattedGenderLabel
+            } else {
+                effectiveGender = nil
+            }
+
+            var excl: [String] = []
+            if let pid = excludingProductId?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty {
+                excl.append(pid)
+            }
+            return (
+                Array(userBrands.prefix(12)),
+                Array(userStores.prefix(12)),
+                Array(userSports.prefix(8)),
+                sizeCands,
+                effectiveGender,
+                excl
+            )
+        }
+
+        // 2. Call server-side hybrid recommendation RPC (`get_related_products_v1`)
+        struct RelatedOfferJSON: Codable {
+            let id: String?
+            let product_id: String?
+            let store_id: String
+            let store_name: String
+            let raw_title: String
+            let current_price: Double
+            let original_price: Double?
+            let discount_pct: Double?
+            let product_url: String
+            let image_url: String?
+            let gallery_images: [String]?
+            let available_sizes: [String]?
+            let shipping_cost: Double?
+            let free_shipping_threshold: Double?
+            let courier: String?
+            let last_checked_at: String?
+        }
+
+        struct RelatedProductRow: Codable {
+            let id: String
+            let canonical_name: String
+            let brand: String?
+            let category: String?
+            let gender: String?
+            let image_url: String?
+            let gallery_images: [String]?
+            let relevance_score: Double?
+            let offers: [RelatedOfferJSON]?
+        }
+
+        var rpcMatched: [MatchedProduct] = []
+        if let rpcUrl = URL(string: "\(restURL)/rpc/get_related_products_v1") {
+            var payload: [String: Any] = [
+                "p_canonical_name": excludingCanonicalName,
+                "p_result_limit": max(limit * 2, 16)
+            ]
+            if let pid = excludingProductId, !pid.isEmpty { payload["p_product_id"] = pid }
+            if let cat = category?.trimmingCharacters(in: .whitespacesAndNewlines), !cat.isEmpty { payload["p_category"] = cat }
+            if let b = brand?.trimmingCharacters(in: .whitespacesAndNewlines), !b.isEmpty { payload["p_brand"] = b }
+            if let g = signals.effectiveGender { payload["p_gender"] = g }
+            if let rp = referencePrice, rp > 0 { payload["p_reference_price"] = rp }
+            if !signals.brands.isEmpty { payload["p_user_brands"] = signals.brands }
+            if !signals.stores.isEmpty { payload["p_user_stores"] = signals.stores }
+            if !signals.sizeCandidates.isEmpty { payload["p_user_size_candidates"] = signals.sizeCandidates }
+            if !signals.sports.isEmpty { payload["p_user_sports"] = signals.sports }
+            if !signals.excludeIds.isEmpty { payload["p_exclude_ids"] = signals.excludeIds }
+
+            var req = URLRequest(url: rpcUrl)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 8
+            for (k, v) in makeHeaders() {
+                req.setValue(v, forHTTPHeaderField: k)
+            }
+            if let bodyData = try? JSONSerialization.data(withJSONObject: payload) {
+                req.httpBody = bodyData
+                do {
+                    let (data, response) = try await session.data(for: req)
+                    if let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                        let rows = (try? JSONDecoder().decode([RelatedProductRow].self, from: data)) ?? []
+                        rpcMatched = rows.compactMap { row -> MatchedProduct? in
+                            let rawOffers = row.offers ?? []
+                            var mappedOffers: [Offer] = rawOffers.compactMap { o in
+                                guard o.current_price > 0 else { return nil }
+                                let effShip: Double? = {
+                                    if let t = o.free_shipping_threshold, t > 0, o.current_price >= t { return 0.0 }
+                                    if let s = o.shipping_cost { return s }
+                                    return nil
+                                }()
+                                let effDisc: Double? = {
+                                    if let d = o.discount_pct, d > 0 { return d }
+                                    if let orig = o.original_price, orig > o.current_price {
+                                        return ((orig - o.current_price) / orig) * 100.0
+                                    }
+                                    return nil
+                                }()
+                                return Offer(
+                                    store_id: o.store_id,
+                                    store_name: o.store_name,
+                                    product_id: o.product_id ?? row.id,
+                                    title: o.raw_title,
+                                    brand: row.brand,
+                                    price: o.current_price,
+                                    original_price: o.original_price,
+                                    discount_pct: effDisc,
+                                    savings: (o.original_price ?? o.current_price) - o.current_price,
+                                    url: o.product_url,
+                                    image_url: o.image_url,
+                                    gallery_images: o.gallery_images,
+                                    available_sizes: o.available_sizes ?? [],
+                                    in_stock: true,
+                                    shipping_cost: effShip,
+                                    total_price: effShip.map { o.current_price + $0 },
+                                    is_free_shipping: effShip.map { $0 <= 0.001 },
+                                    shipping_label: effShip.map { $0 <= 0.001 ? "Sped. Gratis" : String(format: "+ €%.2f sped.", $0) },
+                                    free_shipping_threshold: o.free_shipping_threshold,
+                                    courier: o.courier,
+                                    last_checked_at: o.last_checked_at
+                                )
+                            }
+                            guard !mappedOffers.isEmpty else { return nil }
+                            mappedOffers.sort { $0.calculatedTotalPrice < $1.calculatedTotalPrice }
+                            let minPrice = mappedOffers.map(\.price).min() ?? mappedOffers[0].price
+                            let maxPrice = mappedOffers.map(\.price).max() ?? mappedOffers[0].price
+                            let distinctStores = Set(mappedOffers.map { $0.store_id.lowercased() }).count
+                            let savings: Double? = (distinctStores > 1 && maxPrice - minPrice > 1.0) ? (maxPrice - minPrice) : nil
+                            let cleanName = DealTitleSanitizer.clean(row.canonical_name, brand: row.brand)
+                            let prodImg = Offer.isValidProductImageURL(row.image_url)
+                                ? row.image_url
+                                : mappedOffers.first?.allImages.first
+                            guard let finalImg = prodImg, Offer.isValidProductImageURL(finalImg) else { return nil }
+                            return MatchedProduct(
+                                id_val: row.id,
+                                canonical_name: cleanName,
+                                brand: row.brand,
+                                category: row.category,
+                                image_url: finalImg,
+                                gallery_images: row.gallery_images,
+                                gender: row.gender,
+                                offers: mappedOffers,
+                                best_price: minPrice,
+                                highest_price: maxPrice,
+                                cross_store_savings: savings
+                            )
+                        }
+                    }
+                } catch {
+                    print("⚠️ [Supabase] get_related_products_v1 fallback: \(error.localizedDescription)")
+                }
+            }
+        }
+
+        // 3. Deduplicate & apply balanced brand diversity (preserve RPC ranking order!)
+        if rpcMatched.count >= 2 {
+            let normExclName = excludingCanonicalName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            var seenNames = Set<String>([normExclName])
+            var seenIds = Set<String>(signals.excludeIds)
+            var brandCounts: [String: Int] = [:]
+            var primary: [MatchedProduct] = []
+            var overflow: [MatchedProduct] = []
+
+            let distinctBrandPool = Set(rpcMatched.map { $0.effectiveBrand.lowercased() }.filter { !$0.isEmpty }).count
+            let maxPerBrand = distinctBrandPool >= 3 ? 3 : max(limit, 8)
+
+            for item in rpcMatched {
+                let nameKey = item.canonical_name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let idKey = item.id_val ?? item.id
+                guard seenIds.insert(idKey).inserted, seenNames.insert(nameKey).inserted else { continue }
+                let bKey = item.effectiveBrand.lowercased()
+                if !bKey.isEmpty && (brandCounts[bKey] ?? 0) >= maxPerBrand {
+                    overflow.append(item)
+                    continue
+                }
+                primary.append(item)
+                if !bKey.isEmpty { brandCounts[bKey, default: 0] += 1 }
+                if primary.count >= limit { break }
+            }
+            if primary.count < limit {
+                for item in overflow where primary.count < limit {
+                    primary.append(item)
+                }
+            }
+            if primary.count >= 2 {
+                return primary
+            }
+        }
+
+        // 4. Minimal safe fallback ONLY if RPC errored or returned < 2 items (no hardcoded "running"/"fitness"!)
         let cleanCat = category?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let hasSpecificCategory = (cleanCat != nil && !cleanCat!.isEmpty && cleanCat != "gear" && cleanCat != "non_sport" && cleanCat != "all")
-
-        var candidates: [MatchedProduct] = []
+        var candidates: [MatchedProduct] = rpcMatched
         if hasSpecificCategory, let cat = cleanCat {
-            // 1. Same category + gender (mix of brands for true alternatives)
             let catMatches = await fetchSmartProductsDirect(
                 category: cat,
                 keywords: [],
                 brand: nil,
-                gender: gender,
+                gender: signals.effectiveGender,
                 maxPrice: referencePrice.map { max($0 * 1.85, $0 + 60) },
-                limit: 28
-            )
-            candidates.append(contentsOf: catMatches)
-
-            // 2. Also pull same-brand items inside the SAME category (e.g. sibling running shoes)
-            if let b = brand?.trimmingCharacters(in: .whitespacesAndNewlines), !b.isEmpty {
-                let sameBrandSameCat = await fetchSmartProductsDirect(
-                    category: cat,
-                    keywords: [b],
-                    brand: b,
-                    gender: gender,
-                    limit: 12
-                )
-                for item in sameBrandSameCat where !candidates.contains(where: { $0.id == item.id }) {
-                    candidates.append(item)
-                }
-            }
-        } else if let b = brand?.trimmingCharacters(in: .whitespacesAndNewlines), !b.isEmpty {
-            candidates = await fetchSmartProductsDirect(
-                category: nil,
-                keywords: [b],
-                brand: b,
-                gender: gender,
                 limit: 20
             )
+            for item in catMatches where !candidates.contains(where: { $0.id_val == item.id_val }) {
+                candidates.append(item)
+            }
         }
-
         let capturedCandidates = candidates
         return await Task.detached(priority: .userInitiated) { () -> [MatchedProduct] in
             let normExclName = excludingCanonicalName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let filtered = capturedCandidates.filter { item in
                 if let pid = excludingProductId, !pid.isEmpty, item.id_val == pid { return false }
                 if item.canonical_name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == normExclName { return false }
-                guard let img = item.image_url?.trimmingCharacters(in: .whitespacesAndNewlines), !img.isEmpty else { return false }
+                guard let img = item.cardImageUrl, Offer.isValidProductImageURL(img) else { return false }
                 return (item.best_price ?? 0) > 0
             }
-
-            // Rank by price proximity + balanced brand diversity (at most 3 from the same brand in the top 8)
             let refP = max(referencePrice ?? 80.0, 15.0)
             let scored = filtered.sorted { lhs, rhs in
                 let lp = lhs.best_price ?? refP
                 let rp = rhs.best_price ?? refP
-                let lDist = abs(lp - refP) / refP
-                let rDist = abs(rp - refP) / refP
-                let lMulti = lhs.offers.count > 1 ? -0.18 : 0.0
-                let rMulti = rhs.offers.count > 1 ? -0.18 : 0.0
-                let lDisc = (lhs.bestOffer?.discount_pct ?? 0) >= 15 ? -0.10 : 0.0
-                let rDisc = (rhs.bestOffer?.discount_pct ?? 0) >= 15 ? -0.10 : 0.0
-                return (lDist + lMulti + lDisc) < (rDist + rMulti + rDisc)
+                return abs(lp - refP) / refP < abs(rp - refP) / refP
             }
-
-            var selected: [MatchedProduct] = []
-            var brandCounts: [String: Int] = [:]
-            for item in scored {
-                let bKey = item.effectiveBrand.lowercased()
-                if !bKey.isEmpty && (brandCounts[bKey] ?? 0) >= 3 && scored.count > limit {
-                    continue
-                }
-                selected.append(item)
-                if !bKey.isEmpty { brandCounts[bKey, default: 0] += 1 }
-                if selected.count >= limit { break }
-            }
-            return selected
+            return Array(scored.prefix(limit))
         }.value
     }
 

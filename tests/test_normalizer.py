@@ -585,6 +585,74 @@ def test_sports_tech_watches_hrms_and_cluster_unification(normalizer):
     assert ShopifyBaseScraper._matches_brand_constraint("wahoo", {"title": "Molix Jugulo Jig", "vendor": "Molix"}) is False
 
 
+def test_canonicalize_brand_and_sub_brand_folding(normalizer):
+    assert normalizer.canonicalize_brand("adidas Originals", "adidas Originals BW Army", "") == "Adidas"
+    assert normalizer.canonicalize_brand("ASICS SportStyle", "ASICS GEL-NYC", "") == "Asics"
+    assert normalizer.canonicalize_brand("HOKA ONE ONE", "Clifton 9", "") == "Hoka"
+    assert normalizer.canonicalize_brand("MM6 Maison Margiela", "MM6 x Salomon", "") == "Maison Margiela"
+    assert normalizer.canonicalize_brand("nike running footwear", "Nike Pegasus 41", "") == "Nike"
+    assert normalizer.canonicalize_brand("", "Adidas Originals BW Army Decon", "") == "Adidas"
+
+
+def test_uk_trainers_and_eu_shoe_size_fallback_excluding_slides(normalizer):
+    # UK / lifestyle sneaker terms classify as shoes
+    assert normalizer.detect_article_type("Adidas BW Army Decon") == "shoes"
+    assert normalizer.detect_article_type("New Balance 9060 Trainers") == "shoes"
+    # EU shoe size fallback upgrades ambiguous items to shoes
+    assert normalizer.detect_article_type(
+        "Adidas Originals Special Edition",
+        available_sizes=["40", "41", "42", "43"],
+    ) == "shoes"
+    # Slides / ciabatte / sandals MUST NOT be upgraded to shoes via EU sizes
+    assert normalizer.detect_article_type(
+        "Adidas Adilette Slide",
+        available_sizes=["39", "40", "41", "42"],
+    ) != "shoes"
+    assert normalizer.detect_article_type(
+        "Nike Victori One Ciabatte",
+        available_sizes=["40", "41", "42", "43"],
+    ) != "shoes"
+
+
+def test_fractional_eu_size_stripped_from_cluster_key(normalizer):
+    cleaned = normalizer.clean_title("Adidas BW Army Decon EU 41 1/3")
+    assert "41" not in cleaned
+    assert "1/3" not in cleaned
+    ck1 = normalizer.extract_cluster_key(
+        Offer(store_id="solebox", store_name="Solebox", title="Adidas BW Army Decon 41 1/3", brand="Adidas", price=67.89, url="http://1")
+    )
+    ck2 = normalizer.extract_cluster_key(
+        Offer(store_id="footpatrol", store_name="Footpatrol", title="Adidas BW Army Decon 36 2/3", brand="Adidas", price=85.0, url="http://2")
+    )
+    assert ck1 == ck2, f"Expected matching cluster keys without size remnants: {ck1!r} vs {ck2!r}"
+
+
+def test_clean_image_url_and_comma_transform_splitting():
+    import re
+    from fitmatch.models import clean_image_url
+
+    adidas_full = "https://assets.adidas.com/images/w_1080,h_1080,f_auto,q_auto:sensitive,fl_lossy/a90c608a97f7488690fd8be05452ce1f_9366/Scarpe_R71_Verde_IH1326_01_standard.jpg"
+    puma_full = "https://images.puma.com/image/upload/f_auto,q_auto,b_rgb:fafafa,w_800,h_800/global/041773/01/fnd/EEA/fmt/png/Guanti.png"
+    depor_full = "https://cdn.deporvillage.com/cdn-cgi/image/h=500,w=400,f=auto,q=75,fit=contain,background=white/product-vertical/00.7918.020.000.jpg"
+    tradeinn_blank = "https://www.tradeinn.com/f/14047/140474202/pentagon-felpa-hawk-blank.webp"
+
+    assert clean_image_url("https://assets.adidas.com/images/w_1080") is None
+    assert clean_image_url("https://product.alltricks.com/merch/no-image-v2.jpg") is None
+    assert clean_image_url("https://product-cdn-frz.alltricks.com/merch/no-image-v2.jpg") is None
+    assert clean_image_url("https://static.nike.com/a/images/c_limit%2Ch_2500%2Cw_2500%2Cf_png/u_9ddf04c7-2a9a-4d76-add1-d15af8f0263d?a=1") is None
+
+    assert clean_image_url(adidas_full) == adidas_full
+    assert clean_image_url(puma_full) == puma_full
+    assert clean_image_url(depor_full) == depor_full
+    assert clean_image_url(tradeinn_blank) == tradeinn_blank
+
+    # Multi-URL splitter must preserve commas inside CDN transforms while splitting comma/pipe-separated URLs
+    split_re = r"\s*\|\s*|,\s*(?=https?://)"
+    assert re.split(split_re, adidas_full) == [adidas_full]
+    assert re.split(split_re, f"{adidas_full}, {puma_full}") == [adidas_full, puma_full]
+    assert re.split(split_re, f"{adidas_full}|{depor_full}") == [adidas_full, depor_full]
+
+
 
 
 

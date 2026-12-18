@@ -14,6 +14,7 @@ import {
 } from "./catalog.ts";
 import {
   classifyAutoSearchRoute,
+  detectColorConstraint,
   emptyReplayedContext,
   guardLlmPlanFilters,
   isPriceFairnessQuestion,
@@ -705,4 +706,145 @@ Deno.test("3-way auto router: classic vs agent_chat vs agent_shopping and recomm
   assertEq(otherBrandTrans.prevBrand, null, "Explicit other-brand alternative drops Nike brand lock");
   assertEq(otherBrandTrans.implicitExcludedBrands, ["Nike"], "Explicit other-brand alternative excludes Nike");
   assertEq(otherBrandTrans.detProductType, "shoes", "Maintains shoes productType");
+});
+
+Deno.test("Systemic overhaul: price/size/typo/elision/color safety in parseLocalConstraints", () => {
+  // Garmin budget euro MUST NOT be rewritten to Forerunner model number
+  assertEq(normalizeQueryTypos("Garmin 70 euro"), "Garmin 70 euro", "Garmin 70 euro stays budget, not Forerunner 70");
+  assertEq(normalizeQueryTypos("Garmin 55€"), "Garmin 55€", "Garmin 55€ stays budget, not Forerunner 55");
+
+  // Model numbers must NOT leak into min_price / max_price
+  const g245 = parseLocalConstraints("Garmin 245");
+  assertEq(g245.min_price, null, "Garmin 245 min_price null");
+  assertEq(g245.max_price, null, "Garmin 245 max_price null");
+  const g840 = parseLocalConstraints("Garmin 840");
+  assertEq(g840.min_price, null, "Garmin 840 min_price null");
+  const am90 = parseLocalConstraints("Nike Air Max 90");
+  assertEq(am90.max_price, null, "Air Max 90 max_price null");
+  assertEq(am90.min_price, null, "Air Max 90 min_price null");
+  const am270 = parseLocalConstraints("Nike Air Max 270");
+  assertEq(am270.max_price, null, "Air Max 270 max_price null");
+
+  // Size range MUST NOT become price range
+  const sizeRange = parseLocalConstraints("Scarpe da 42 a 43");
+  assertEq(sizeRange.min_price, null, "'da 42 a 43' is not min_price");
+  assertEq(sizeRange.max_price, null, "'da 42 a 43' is not max_price");
+
+  // Italian elision "l'orologio" MUST NOT parse as size L
+  const elision = parseLocalConstraints("Porto l'orologio Garmin per correre");
+  assertEq(elision.size, null, "'porto l'orologio' must NOT parse size L");
+
+  // US/UK shoe size conversion & multi-size letter lists
+  const us9 = parseLocalConstraints("Scarpe Nike US 9");
+  assertEq(us9.size, "42.5", "US 9 converts to EU 42.5");
+  const mOrL = parseLocalConstraints("Maglia running taglia M o L");
+  assert(mOrL.size === "M" || (Array.isArray(mOrL.size) ? mOrL.size.includes("M") : false), "parses M o L");
+
+  // Model number after Air Jordan MUST NOT parse as bare shoe size
+  const aj39 = parseLocalConstraints("Scarpe Air Jordan 39");
+  assertEq(aj39.size, null, "Air Jordan 39 is a model number, not size 39");
+
+  // Discount phrases & gender
+  assertEq(parseLocalConstraints("Scarpe con almeno 30% di sconto").min_discount, 30, "30% di sconto");
+  assertEq(parseLocalConstraints("Scarpe 30% off").min_discount, 30, "30% off");
+  assertEq(parseLocalConstraints("Scarpe uomo o donna").gender, "Unisex", "uomo o donna -> Unisex");
+
+  // Color detection strips brand names & negated colors
+  assertEq(detectColorConstraint("Giacca Black Diamond"), null, "Black Diamond is NOT color black");
+  assertEq(detectColorConstraint("Scarpe running nere")?.key, "black", "nere -> black");
+  assertEq(detectColorConstraint("Scarpe non nere")?.key ?? null, null, "non nere does NOT filter black");
+});
+
+Deno.test("Systemic overhaul: reconstructPriorContext reset non-resurrection & guardLlmPlanFilters safety", () => {
+  // Resets in recent turns MUST NOT resurrect stale DB prevContext fields
+  const resetPrior = reconstructPriorContext({
+    prevContext: {
+      subject_query: "Scarpe running Nike",
+      product_type: "shoes",
+      brand: "Nike",
+      gender: "Uomo",
+      color: "black",
+      store: "cisalfa",
+      max_price: 120,
+      size: "43",
+      on_sale: true,
+      free_shipping: true,
+      sort_by: "price_asc",
+      excluded_brands: ["Adidas"],
+    },
+    contextQuery: "Scarpe running Nike >> Rimuovi tutti i filtri",
+    recentTurns: [
+      { query: "Scarpe running Nike" },
+      { query: "Rimuovi tutti i filtri" },
+    ],
+    preferredSize: "42.5",
+  });
+  assertEq(resetPrior.maxPrice, null, "reset removes maxPrice");
+  assertEq(resetPrior.size, null, "reset removes size");
+  assertEq(resetPrior.gender, null, "reset removes gender");
+  assertEq(resetPrior.color, null, "reset removes color");
+  assertEq(resetPrior.store, null, "reset removes store");
+  assertEq(resetPrior.onSale, false, "reset removes onSale");
+  assertEq(resetPrior.freeShipping, false, "reset removes freeShipping");
+  assertEq(resetPrior.sortBy, null, "reset removes sortBy");
+  assertEq(resetPrior.excludedBrands, [], "reset removes excludedBrands");
+
+  // "Mostrami la mia taglia" preserves preferred_size and subject
+  const mySizePrior = reconstructPriorContext({
+    prevContext: {
+      subject_query: "Nike long sleeve ACG",
+      product_type: "long_sleeve_top",
+      brand: "Nike",
+      entity_tokens: ["acg"],
+    },
+    contextQuery: "Nike long sleeve ACG",
+    recentTurns: [{ query: "Nike long sleeve ACG" }],
+    preferredSize: "M",
+  });
+  const mySizeLocal = parseLocalConstraints("Mostrami la mia taglia");
+  const mySizeTrans = resolveFollowUpTransition({ local: mySizeLocal, isFollowUp: true, prior: mySizePrior });
+  assertEq(mySizeTrans.effectiveSubjectQuery, "Nike long sleeve ACG", "subject preserved on my-size follow-up");
+  assertEq(mySizeLocal.asksMySize, true, "asksMySize detected");
+
+  // guardLlmPlanFilters blocks hallucinated price, size without unit, and unmentioned brand
+  const gPegasus = guardLlmPlanFilters(
+    "Nike Pegasus 41",
+    { max_price: 41, min_price: null, size: "41", gender: null, brand: "Adidas" },
+  );
+  assertEq(gPegasus.llmMaxPrice, null, "blocks hallucinated max_price 41 on Pegasus 41");
+  assertEq(gPegasus.llmSize, null, "blocks hallucinated size 41 on Pegasus 41");
+  assertEq(gPegasus.llmBrandCandidate, null, "blocks unmentioned brand Adidas on Nike Pegasus 41");
+
+  const gWeight = guardLlmPlanFilters(
+    "Scarpe taglia 43 per 80 kg",
+    { max_price: null, min_price: null, size: "80", gender: null, brand: null },
+  );
+  assertEq(gWeight.llmSize, null, "never accepts 80 kg as shoe size");
+  assertEq(parseLocalConstraints("Scarpe taglia 43 per 80 kg").size, "43", "local parser keeps valid shoe size 43");
+
+  // resolveProceedToCatalogModels word-boundary & advice guard
+  const recs = ["Nike Pegasus 41"];
+  assertEq(
+    resolveProceedToCatalogModels("ok ma va bene anche per mezza maratona?", recs).shouldSearchRecommended,
+    false,
+    "advice follow-up question does NOT auto-trigger catalog search",
+  );
+  assertEq(
+    resolveProceedToCatalogModels("sì cercami questi modelli", recs),
+    { shouldSearchRecommended: true, selectedModels: ["Nike Pegasus 41"] },
+    "explicit proceed triggers catalog search",
+  );
+});
+
+Deno.test("E2E benchmark regressions: bare explicit-currency budget ('Garmin 70 euro') without false triggers", () => {
+  const g70 = parseLocalConstraints("Garmin 70 euro");
+  assertEq(g70.max_price, 70, "'Garmin 70 euro' parses bare max_price=70");
+  assertEq(g70.min_price, null, "'Garmin 70 euro' keeps min_price=null");
+
+  const over70 = parseLocalConstraints("Scarpe sopra 70 euro");
+  assertEq(over70.max_price, null, "'Scarpe sopra 70 euro' keeps max_price=null");
+  assertEq(over70.min_price, 70, "'Scarpe sopra 70 euro' parses min_price=70");
+
+  const disc30 = parseLocalConstraints("Scarpe 30 euro di sconto");
+  assertEq(disc30.max_price, null, "'Scarpe 30 euro di sconto' must NOT set max_price=30");
 });

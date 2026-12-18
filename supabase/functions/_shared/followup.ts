@@ -19,6 +19,7 @@ import {
   normalizeQueryTypos,
   normalizeSize,
   ProductType,
+  resolveStoreById,
   sanitizeEntityTokens,
   SortByMode,
   UseCase,
@@ -41,7 +42,7 @@ export interface ColorConstraint {
 }
 
 export const COLOR_MAP: Array<{ key: string; label: string; regex: RegExp; matchRegex: RegExp; sqlTokens: string[] }> = [
-  { key: "black", label: "Nero", regex: /\b(ner[oaie]|black|obsidian|anthracite)\b/i, matchRegex: /\b(ner[oaie]|black|blk|obsidian|anthracite|carbon|charcoal|dark)\b/i, sqlTokens: ["nero", "nera", "neri", "nere", "black", "blk", "obsidian", "anthracite", "charcoal"] },
+  { key: "black", label: "Nero", regex: /\b(ner[oaie]|black|obsidian|anthracite)\b/i, matchRegex: /\b(ner[oaie]|black|blk|obsidian|anthracite|charcoal|dark)\b/i, sqlTokens: ["nero", "nera", "neri", "nere", "black", "blk", "obsidian", "anthracite", "charcoal"] },
   { key: "white", label: "Bianco", regex: /\b(bianc[oa]|bianch[ei]|white|summit\s*white)\b/i, matchRegex: /\b(bianc[oa]|bianch[ei]|white|wht|ivory|cream|chalk|sail)\b/i, sqlTokens: ["bianco", "bianca", "bianchi", "bianche", "white", "wht", "ivory", "cream", "chalk", "sail"] },
   { key: "blue", label: "Blu", regex: /\b(blu|azzurr[oaie]|navy|blue)\b/i, matchRegex: /\b(blu|azzurr[oaie]|navy|blue|cobalt|indigo|royal|teal|cyan)\b/i, sqlTokens: ["blu", "azzurro", "azzurra", "azzurri", "azzurre", "navy", "blue", "cobalt", "indigo", "royal", "teal", "cyan"] },
   { key: "red", label: "Rosso", regex: /\b(ross[oaie]|red|crimson|bordeaux)\b/i, matchRegex: /\b(ross[oaie]|red|crimson|scarlet|burgundy|bordeaux|coral)\b/i, sqlTokens: ["rosso", "rossa", "rossi", "rosse", "red", "crimson", "scarlet", "burgundy", "bordeaux", "coral"] },
@@ -55,7 +56,11 @@ export const COLOR_MAP: Array<{ key: string; label: string; regex: RegExp; match
 ];
 
 export function detectColorConstraint(q: string): ColorConstraint | null {
-  const low = q.toLowerCase();
+  let low = q.toLowerCase();
+  // Strip brands containing color words (e.g. "Black Diamond", "Black Crown") so they never trigger color filters!
+  low = low.replace(/\b(?:black\s+diamond|black\s+crown|blue\s+grass)\b/gi, " ");
+  // Strip negated color mentions (e.g. "non nere", "senza bianco", "tranne rosso")
+  low = low.replace(/\b(?:non|senza|tranne|esclus[oaie]?|no|not)\s+(?:il\s+|la\s+|di\s+colore\s+)?(?:ner[oaie]|black|bianc[oa]|bianch[ei]|white|blu|azzurr[oaie]|navy|blue|ross[oaie]|red|verd[ei]|green|grigi[oaie]|grey|gray|rosa|pink|arancion[ei]|orange|giall[oaie]|yellow|marron[ei]|brown|beige|viola|purple)\b/gi, " ");
   for (const c of COLOR_MAP) {
     if (c.regex.test(low)) return { key: c.key, label: c.label, matchRegex: c.matchRegex, sqlTokens: c.sqlTokens };
   }
@@ -65,7 +70,7 @@ export function detectColorConstraint(q: string): ColorConstraint | null {
 export function getColorByKey(key: string | null | undefined): ColorConstraint | null {
   if (!key) return null;
   const k = key.trim().toLowerCase();
-  const found = COLOR_MAP.find((c) => c.key === k || c.label.toLowerCase() === k);
+  const found = COLOR_MAP.find((c) => c.key === k || c.label.toLowerCase() === k || c.sqlTokens.includes(k));
   return found ? { key: found.key, label: found.label, matchRegex: found.matchRegex, sqlTokens: found.sqlTokens } : null;
 }
 
@@ -146,10 +151,10 @@ export function extractFeaturesFromText(low: string, excludedFeats: string[]): s
   const feats: string[] = [];
   if (!ex.has("no_waterproof") && /\b(impermeabil[ei]|gtx|gore[\s-]*tex|waterproof|antipioggia|pioggia)\b/.test(low)) feats.push("waterproof");
   if (/\b(half[\s-]*zip|mezza[\s-]*zip|1\/[24]\s*zip|quarter[\s-]*zip)\b/.test(low)) feats.push("half_zip");
-  if (/\b(termic[aohe]+|invern[aoei]+|warm|merino|freddo|coldgear|therma[\s-]*fit|fleece|pile)\b/.test(low)) feats.push("thermal");
+  if (!/\b(?:non|senza)\s+termic[aoei]\b/.test(low) && /\b(termic[aohe]+|invern[aoei]+|warm|merino|freddo|coldgear|therma[\s-]*fit|fleece|pile)\b/.test(low)) feats.push("thermal");
   if (/\b(ammortizzat[aoei]*|max\s*cushion|morbide?|ginocch|schiena)\b/.test(low)) feats.push("cushioned");
   if (!ex.has("no_carbon") && /\b(carbonio|carbon|piastra)\b/.test(low)) feats.push("carbon");
-  if (/\b(tasc[ah]e?|pocket|speedpocket|2[\s-]*in[\s-]*1|2in1)\b/.test(low)) feats.push("pockets");
+  if (!/\b(?:senza|no)\s+tasc[ah]e?\b/.test(low) && /\b(tasc[ah]e?|pocket|speedpocket|2[\s-]*in[\s-]*1|2in1)\b/.test(low)) feats.push("pockets");
   if (/\b(trail|sterrato|montagna|sentier[oi])\b/.test(low)) feats.push("trail");
   if (/\b(running|corsa|correre|maratona|mezza\s*maratona)\b/.test(low)) feats.push("running");
   if (/\b(hyrox|crossfit|funzional[ei])\b/.test(low)) feats.push("hyrox");
@@ -157,7 +162,10 @@ export function extractFeaturesFromText(low: string, excludedFeats: string[]): s
   return feats;
 }
 
-export function parseLocalConstraints(q: string): ParsedLocalConstraints {
+export function parseLocalConstraints(
+  q: string,
+  extraStores?: Array<{ id: string; label: string }>,
+): ParsedLocalConstraints {
   const norm = normalizeQueryTypos(q);
   const low = norm.toLowerCase();
 
@@ -166,33 +174,40 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
   const CURRENCY_HINT_RE = /(?:€|euro|eur|prezzo|budget|spesa|spendere|cost[aio])/i;
 
   // 1. Price range: "tra 100 e 180 euro", "da €100 a €150", "100-150€"
+  // Guard against size ranges ("da 42 a 43") and model comparisons ("differenza tra 165 e 265")!
   const rangeMatchA = low.match(/\b(?:tra|da)\s*(?:i|gli)?\s*(?:€\s*)?(\d+(?:[.,]\d+)?)\s*(?:€|euro|eur)?\s*(?:e|a|-|–)\s*(?:i|gli)?\s*(?:€\s*)?(\d+(?:[.,]\d+)?)\s*(?:€|euro|eur)?(?:\b|(?=\s|$|[?!.,]))/i);
   const rangeMatchB = low.match(/(?<![\d.,])\b(?:€\s*)?(\d+(?:[.,]\d+)?)\s*[-–]\s*(?:€\s*)?(\d+(?:[.,]\d+)?)\s*(?:€|euro|eur)(?:\b|(?=\s|$|[?!.,]))/i) ??
     low.match(/(?:€\s*)(\d+(?:[.,]\d+)?)\s*[-–]\s*(?:€\s*)?(\d+(?:[.,]\d+)?)(?:\b|(?=\s|$|[?!.,]))/i);
   const rawRangeMatch = rangeMatchA ?? rangeMatchB;
   let rangeMatch: RegExpMatchArray | null = null;
   if (rawRangeMatch && rawRangeMatch.index != null) {
+    const beforeRange = low.slice(Math.max(0, rawRangeMatch.index - 25), rawRangeMatch.index);
     const afterRange = low.slice(rawRangeMatch.index + rawRangeMatch[0].length);
     const aVal = Number(rawRangeMatch[1].replace(",", "."));
     const bVal = Number(rawRangeMatch[2].replace(",", "."));
     const hasCurr = CURRENCY_HINT_RE.test(rawRangeMatch[0]) || CURRENCY_HINT_RE.test(low);
-    if (!NON_PRICE_UNIT_RE.test(afterRange) && (hasCurr || (aVal >= 15 && bVal >= 15))) {
+    const isComparisonContext = /\b(?:differenza|confronto|confronta|meglio|scegliere|scelgo)\s*$/i.test(beforeRange);
+    const looksLikeSizeRange = !hasCurr && aVal >= 34 && aVal <= 49 && bVal >= 34 && bVal <= 49 && Math.abs(bVal - aVal) <= 2;
+    if (!NON_PRICE_UNIT_RE.test(afterRange) && !isComparisonContext && !looksLikeSizeRange && (hasCurr || (aVal >= 15 && bVal >= 15))) {
       rangeMatch = rawRangeMatch;
     }
   }
 
-  // 2. Max price: handles ALL Italian & English phrasings AND € before or after number!
+  // 2. Max price: leading \b + model guard prevents "Nike Air Max 90/95/270" or "Ghost Max 2" from setting max_price!
+  const MODEL_PRE_MAX_MIN_RE = /\b(?:air|ghost|hyperion|mag|garmin|sky|vapor|mach|pro)\s*$/i;
   const maxPricePatterns: RegExp[] = [
-    /(?:al\s+di\s+sotto\s*(?:di|dei|degli)?|sotto\s*(?:i|ai|gli|le|di|dei)?|a\s+meno\s+di|meno\s*di|non\s+(?:oltre|pi[uù]\s*di)|fino\s*a(?:i|gli|lle)?|entro\s*(?:i|ai|gli)?|(?:prezzo|budget)\s*(?:al\s+)?(?:massimo|max)\s*(?:di)?|budget\s*(?:di)?|al\s+massimo|massimo|max|under|below|<=|<)\s*(?:€\s*)?(\d+(?:[.,]\d+)?)\s*(?:€|euro|eur)?/i,
-    /\bda\s*(?:€\s*)?(\d+(?:[.,]\d+)?)\s*(?:€|euro|eur)?\s*in\s*gi[uù]\b/i,
+    /(?:\b(?:al\s+di\s+sotto\s*(?:di|dei|degli)?|sotto\s*(?:i|ai|gli|le|di|dei)?|a\s+meno\s+di|meno\s*di|non\s+(?:oltre|pi[uù]\s*di)|fino\s*a(?:i|gli|lle)?|entro\s*(?:i|ai|gli)?|(?:prezzo|budget)\s*(?:al\s+)?(?:massimo|max)\s*(?:di)?|budget\s*(?:di)?|al\s+massimo|massimo|max|under|below)|<=|<)\s*(?:€\s*)?(\d+(?:[.,]\d+)?)\s*(€|euro|eur)?/i,
+    /\bda\s*(?:€\s*)?(\d+(?:[.,]\d+)?)\s*(€|euro|eur)?\s*in\s*gi[uù]\b/i,
   ];
   let maxPriceMatch: RegExpMatchArray | null = null;
   for (const re of maxPricePatterns) {
     const m = low.match(re);
     if (m && m.index != null) {
+      const before = low.slice(Math.max(0, m.index - 20), m.index);
       const after = low.slice(m.index + m[0].length);
       const val = Number(m[1].replace(",", "."));
-      const hasCurr = CURRENCY_HINT_RE.test(m[0]) || CURRENCY_HINT_RE.test(low);
+      const hasCurr = Boolean(m[2]) || CURRENCY_HINT_RE.test(m[0]) || CURRENCY_HINT_RE.test(low);
+      if (!m[2] && /\bmax\s+\d/i.test(m[0]) && MODEL_PRE_MAX_MIN_RE.test(before)) continue;
       if (!NON_PRICE_UNIT_RE.test(after) && (hasCurr || val >= 15)) {
         maxPriceMatch = m;
         break;
@@ -200,19 +215,21 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
     }
   }
 
-  // 3. Min price (guard against "non più di", non-currency units, and percentage discounts like "almeno 30%")
+  // 3. Min price: leading \b + model guard prevents "Garmin 245/840/1040" matching "min 245" inside "garmin 245"!
   const lowWithoutNegMax = low.replace(/\bnon\s+(?:oltre|pi[uù]\s*di)\s*(?:€\s*)?\d+(?:[.,]\d+)?/gi, " ");
   const minPricePatterns: RegExp[] = [
-    /(?:al\s+di\s+sopra\s*(?:di|dei|degli)?|sopra\s*(?:i|ai|gli|le|di|dei)?|oltre\s*(?:i|ai|gli|le)?|pi[uù]\s*di|(?:prezzo\s*)?(?:minimo|min)\s*(?:di)?|almeno|over|above|>=|>)\s*(?:€\s*)?(\d+(?:[.,]\d+)?)(?!\s*%)\s*(?:€|euro|eur)?/i,
-    /\bda\s*(?:€\s*)?(\d+(?:[.,]\d+)?)\s*(?:€|euro|eur)?\s*in\s*su\b/i,
+    /(?:\b(?:al\s+di\s+sopra\s*(?:di|dei|degli)?|sopra\s*(?:i|ai|gli|le|di|dei)?|oltre\s*(?:i|ai|gli|le)?|pi[uù]\s*di|(?:prezzo\s*)?(?:minimo|min)\s*(?:di)?|almeno|over|above)|>=|>)\s*(?:€\s*)?(\d+(?:[.,]\d+)?)(?!\s*%)\s*(€|euro|eur)?/i,
+    /\bda\s*(?:€\s*)?(\d+(?:[.,]\d+)?)\s*(€|euro|eur)?\s*in\s*su\b/i,
   ];
   let minPriceMatch: RegExpMatchArray | null = null;
   for (const re of minPricePatterns) {
     const m = lowWithoutNegMax.match(re);
     if (m && m.index != null) {
+      const before = lowWithoutNegMax.slice(Math.max(0, m.index - 20), m.index);
       const after = lowWithoutNegMax.slice(m.index + m[0].length);
       const val = Number(m[1].replace(",", "."));
-      const hasCurr = CURRENCY_HINT_RE.test(m[0]) || CURRENCY_HINT_RE.test(lowWithoutNegMax);
+      const hasCurr = Boolean(m[2]) || CURRENCY_HINT_RE.test(m[0]) || CURRENCY_HINT_RE.test(lowWithoutNegMax);
+      if (!m[2] && /\bmin\s+\d/i.test(m[0]) && MODEL_PRE_MAX_MIN_RE.test(before)) continue;
       if (!NON_PRICE_UNIT_RE.test(after) && (hasCurr || val >= 15)) {
         minPriceMatch = m;
         break;
@@ -234,14 +251,44 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
     }
   }
 
-  // 4. Size (explicit prefix, wear-verb size like "porto il 43", multi-size range like "42,5/43", or decimal shoe size)
-  // Guard against volume/weight/dimension units ("30 litri", "20l", "47mm", "250g") ever being parsed as sizes!
+  // 3c. Bare explicit-currency budget ("Garmin 70 euro", "scarpe running 120€") when no range/operator/approx matched
+  let bareMaxPrice: number | null = null;
+  if (!rangeMatch && !maxPriceMatch && !minPriceMatch && approxMaxPrice == null) {
+    const bareMatch = low.match(/(?<![\d.,])\b(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:€|euro|eur)\b/i);
+    if (bareMatch && bareMatch.index != null) {
+      const before = low.slice(Math.max(0, bareMatch.index - 22), bareMatch.index);
+      const after = low.slice(bareMatch.index + bareMatch[0].length);
+      const val = Number(bareMatch[1].replace(",", "."));
+      const isMinOrOtherCue = /\b(?:sopra|oltre|min|minimo|pi[uù]\s+di|almeno|da|risparmi\w*|scont\w*|buon\w*|coupon)\s*(?:i|ai|gli|le|di|dei)?\s*$/i.test(before) ||
+        /[>=]\s*$/.test(before) ||
+        /^\s*(?:di\s+scont\w*|off\b|risparmi\w*|buon\w*|coupon|spedizion\w*|in\s+su\b)/i.test(after);
+      if (!isMinOrOtherCue && !NON_PRICE_UNIT_RE.test(after) && Number.isFinite(val) && val >= 5 && val <= 10000) {
+        bareMaxPrice = val;
+      }
+    }
+  }
+
+  // 4. Size (explicit prefix, wear-verb size, US/UK shoe sizes, multi-size letters/ranges, decimal/bare shoe size)
+  // Guard against Italian elision ("porto l'orologio", "indosso l'impermeabile") and volume/weight/dimension units!
   const NON_SIZE_UNIT_RE = /^\s*(?:l\b|lt\b|litr[oi]\b|ml\b|cl\b|mm\b|cm\b|km\b|kg\b|gr?\b|grammi\b|w\b|watt\b|%|euro|eur|€|ore|ora|min|sec|giorni)/i;
-  const explicitSizeSpanRaw = low.match(/\b(?:tagli[ae]|numero|num\.?|n\.?|misur[ae]|size|tg\.?|eu)\s*(\d{2}(?:[.,]\d|\s+[12]\/[23])?(?:\s*(?:\/|-|\bo\b|\be\b)\s*\d{2}(?:[.,]\d|\s+[12]\/[23])?)*|(?:xxxs|xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl))\b/i);
+  const US_TO_EU_MEN: Record<string, string> = {
+    "6.5": "39", "7": "40", "7.5": "40.5", "8": "41", "8.5": "42", "9": "42.5",
+    "9.5": "43", "10": "44", "10.5": "44.5", "11": "45", "11.5": "45.5", "12": "46", "12.5": "47", "13": "47.5",
+  };
+  const US_TO_EU_WOMEN: Record<string, string> = {
+    "5.5": "36", "6": "36.5", "6.5": "37.5", "7": "38", "7.5": "38.5", "8": "39",
+    "8.5": "40", "9": "40.5", "9.5": "41", "10": "42", "10.5": "42.5",
+  };
+  const UK_TO_EU: Record<string, string> = {
+    "4": "36.5", "4.5": "37.5", "5": "38", "5.5": "38.5", "6": "39", "6.5": "40", "7": "40.5",
+    "7.5": "41", "8": "42", "8.5": "42.5", "9": "43", "9.5": "44", "10": "44.5", "10.5": "45", "11": "45.5", "11.5": "46", "12": "47",
+  };
+  const usUkSizeMatch = low.match(/\b(us|uk)\s*(\d{1,2}(?:[.,]5)?)\b/i);
+  const explicitSizeSpanRaw = low.match(/\b(?:tagli[ae]|numero|num\.?|n\.?|misur[ae]|size|tg\.?|eu)\s*(\d{2}(?:[.,]\d|\s+[12]\/[23])?(?:\s*(?:\/|-|\bo\b|\be\b)\s*\d{2}(?:[.,]\d|\s+[12]\/[23])?)*|(?:xxxs|xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl)(?:\s*(?:\/|-|\bo\b|\be\b)\s*(?:xxxs|xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl))*)(?!['’])/i);
   const explicitSizeSpanMatch = (explicitSizeSpanRaw && explicitSizeSpanRaw.index != null && !NON_SIZE_UNIT_RE.test(low.slice(explicitSizeSpanRaw.index + explicitSizeSpanRaw[0].length)))
     ? explicitSizeSpanRaw
     : null;
-  const wearVerbSizeRaw = low.match(/\b(?:indosso|porto|calzo|vesto)\s+(?:il|la|un|una)?\s*(\d{2}(?:[.,]\d|\s+[12]\/[23])?(?:\s*(?:\/|-|\bo\b|\be\b)\s*\d{2}(?:[.,]\d|\s+[12]\/[23])?)*|(?:xxxs|xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl))\b/i);
+  const wearVerbSizeRaw = low.match(/\b(?:indosso|porto|calzo|vesto)\s+(?:il|la|un|una)?\s*(\d{2}(?:[.,]\d|\s+[12]\/[23])?(?:\s*(?:\/|-|\bo\b|\be\b)\s*\d{2}(?:[.,]\d|\s+[12]\/[23])?)*|(?:xxxs|xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl)(?:\s*(?:\/|-|\bo\b|\be\b)\s*(?:xxxs|xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl))*)(?!['’])(?=\s|$|[,.?!;])/i);
   const wearVerbSizeMatch = (wearVerbSizeRaw && wearVerbSizeRaw.index != null && !NON_SIZE_UNIT_RE.test(low.slice(wearVerbSizeRaw.index + wearVerbSizeRaw[0].length)))
     ? wearVerbSizeRaw
     : null;
@@ -252,15 +299,15 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
 
   // 5. Gender
   let gender: string | null = null;
-  if (/\b(unisex|tutti\s+i\s+generi|uomo\s+e\s+donna|sia\s+uomo\s+che\s+donna|qualsiasi\s+genere)\b/i.test(low)) gender = "Unisex";
+  if (/\b(unisex|tutti\s+i\s+generi|uomo\s+e\s+donna|uomo\s+o\s+donna|sia\s+uomo\s+che\s+donna|qualsiasi\s+genere)\b/i.test(low)) gender = "Unisex";
   else if (/\b(donna|donne|femmin[aei]|ragazza|wmns?|women|woman)\b/i.test(low)) gender = "Donna";
   else if (/\b(uomo|uomini|maschil[ei]|ragazzo|mens?|men|man)\b/i.test(low)) gender = "Uomo";
 
   // 6. Color, Store, Exclusions, Sorting, Shipping, Discounts
   const color = detectColorConstraint(norm);
-  const store = extractStoreFilter(norm);
+  const store = extractStoreFilter(norm, extraStores);
   const excludedBrands = extractExcludedBrands(norm);
-  const excludedStores = extractExcludedStores(norm);
+  const excludedStores = extractExcludedStores(norm, extraStores);
   const excludedFeatures = extractExcludedFeaturesFromText(low);
 
   let sortBy: SortByMode | null = null;
@@ -273,7 +320,8 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
   }
 
   const freeShipping = /\b(spedizione\s+(?:gratuita|gratis)|senza\s+spese\s+di\s+spedizione|free\s+shipping)\b/i.test(low);
-  const discPctMatch = low.match(/(?:sconto\s*(?:almeno|minimo|di|del)?\s*|almeno\s+|-)(\d{1,2})\s*%/i);
+  const discPctMatch = low.match(/(?:scont[aoi]\w*\s*(?:almeno|minimo|di|del|dal)?\s*|almeno\s+(?:il\s+)?|-)(\d{1,2})\s*%/i) ??
+    low.match(/(\d{1,2})\s*%\s*(?:di\s+sconto|off)/i);
   const minDiscount = discPctMatch ? Number(discPctMatch[1]) : null;
   const onSale = Boolean(
     (minDiscount != null && minDiscount > 0) ||
@@ -285,9 +333,9 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
   const resetAllFilters = /\b(rimuovi\s+tutti\s+i\s+filtri|azzera\s+(?:tutti\s+i\s+)?filtri|senza\s+filtri)\b/i.test(low);
   const resetPrice = resetAllFilters || /\b(rimuovi\s+(?:il\s+)?(?:limit[ei]|filtro)\s+(?:di\s+)?(?:prezzo|budget)|rimuovi\s+(?:il\s+)?(?:budget|prezzo)|senza\s+limit[ei]\s+di\s+(?:prezzo|budget)|senza\s+budget|qualsiasi\s+(?:prezzo|budget)|tutti\s+i\s+prezzi|togli\s+(?:il\s+)?(?:limit[ei]|filtro)\s+(?:di\s+)?(?:prezzo|budget))\b/i.test(low);
   const resetSize = resetAllFilters || /\b(tutte\s+le\s+taglie|qualsiasi\s+taglia|rimuovi\s+(?:il\s+)?filtro\s+taglia|togli\s+(?:la\s+)?taglia|senza\s+filtro\s+taglia)\b/i.test(low);
-  const resetGender = resetAllFilters || gender === "Unisex";
+  const resetGender = resetAllFilters || gender === "Unisex" || /\b(rimuovi\s+(?:il\s+)?filtro\s+genere|togli\s+(?:il\s+)?genere)\b/i.test(low);
   const resetColor = resetAllFilters || /\b(tutti\s+i\s+colori|qualsiasi\s+colore|di\s+ogni\s+colore)\b/i.test(low);
-  const resetStore = resetAllFilters || /\b(tutti\s+gli\s+store|tutti\s+i\s+negozi|ovunque)\b/i.test(low);
+  const resetStore = resetAllFilters || /\b(tutti\s+gli\s+store|tutti\s+i\s+negozi|qualsiasi\s+(?:negozio|store)|rimuovi\s+(?:il\s+)?filtro\s+(?:negozio|store)|togli\s+(?:il\s+)?(?:negozio|store)|ovunque)\b/i.test(low);
   const resetBrand = resetAllFilters || /\b(tutti\s+i\s+brand|tutte\s+le\s+marche|altri\s+brand|altre\s+marche)\b/i.test(low);
   const resetFreeShipping = resetAllFilters || /\b(rimuovi\s+(?:il\s+)?filtro\s+spedizione|includi\s+spedizione\s+a\s+pagamento|qualsiasi\s+spedizione)\b/i.test(low);
   const resetOnSale = resetAllFilters || /\b(rimuovi\s+(?:il\s+)?filtro\s+scont[oi]|anche\s+non\s+scontat[aeio]|tutti\s+i\s+prodotti\s+anche\s+non\s+scontati)\b/i.test(low);
@@ -307,6 +355,7 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
     } else {
       if (maxPriceMatch) maxPrice = Number(maxPriceMatch[1].replace(",", "."));
       else if (approxMaxPrice != null) maxPrice = approxMaxPrice;
+      else if (bareMaxPrice != null) maxPrice = bareMaxPrice;
       if (minPriceMatch) minPrice = Number(minPriceMatch[1].replace(",", "."));
     }
   }
@@ -328,6 +377,13 @@ export function parseLocalConstraints(q: string): ParsedLocalConstraints {
       for (const part of spanStr.split(/\s*(?:\/|-|\bo\b|\be\b)\s*/i)) {
         if (part.trim()) pushParsedSize(part);
       }
+    } else if (usUkSizeMatch) {
+      const unit = usUkSizeMatch[1].toLowerCase();
+      const rawNum = usUkSizeMatch[2].replace(",", ".").replace(/\.0$/, "");
+      const mapped = unit === "uk"
+        ? UK_TO_EU[rawNum]
+        : (gender === "Donna" ? US_TO_EU_WOMEN[rawNum] : US_TO_EU_MEN[rawNum]);
+      if (mapped) pushParsedSize(mapped);
     } else if (slashShoeSizeMatch) {
       pushParsedSize(`${slashShoeSizeMatch[1]}${slashShoeSizeMatch[2] ? `.${slashShoeSizeMatch[2]}` : ""}`);
       pushParsedSize(`${slashShoeSizeMatch[3]}${slashShoeSizeMatch[4] ? `.${slashShoeSizeMatch[4]}` : ""}`);
@@ -711,6 +767,7 @@ export function reconstructPriorContext(opts: {
   const pc = opts.prevContext;
   const dbContextIsCurrent = dbTurns.length >= ctxParts.length;
   if (pc && dbContextIsCurrent) {
+    const lastTurnParsed = orderedTurns.length > 0 ? parseLocalConstraints(orderedTurns[orderedTurns.length - 1]) : null;
     if (!res.subjectQuery && typeof pc.subject_query === "string" && pc.subject_query.trim()) {
       res.subjectQuery = pc.subject_query.trim();
     }
@@ -725,12 +782,11 @@ export function reconstructPriorContext(opts: {
     }
     if (typeof pc.brand === "string" && pc.brand.trim() && !res.brand) {
       // Only adopt DB brand if the last replayed turn did NOT explicitly reset the brand
-      const lastTurnParsed = orderedTurns.length > 0 ? parseLocalConstraints(orderedTurns[orderedTurns.length - 1]) : null;
       if (!lastTurnParsed?.resetBrand) {
         res.brand = pc.brand.trim();
       }
     }
-    if (Array.isArray(pc.excluded_brands) && res.excludedBrands.length === 0) {
+    if (!lastTurnParsed?.resetExclusions && Array.isArray(pc.excluded_brands) && res.excludedBrands.length === 0) {
       res.excludedBrands = pc.excluded_brands.map(String).filter(Boolean);
     }
     if (Array.isArray(pc.entity_tokens) && pc.entity_tokens.length > 0 && res.entityTokens.length === 0) {
@@ -744,39 +800,42 @@ export function reconstructPriorContext(opts: {
       const sb = detectSubBrand(pc.sub_brand);
       if (sb) res.subBrand = sb;
     }
-    if (res.maxPrice == null) res.maxPrice = coercePositiveNumber(pc.max_price);
-    if (res.minPrice == null) res.minPrice = coercePositiveNumber(pc.min_price);
-    if (Array.isArray(pc.sizes) && pc.sizes.length > 0 && res.sizes.length === 0) {
+    if (res.maxPrice == null && !lastTurnParsed?.resetPrice) res.maxPrice = coercePositiveNumber(pc.max_price);
+    if (res.minPrice == null && !lastTurnParsed?.resetPrice) res.minPrice = coercePositiveNumber(pc.min_price);
+    if (!lastTurnParsed?.resetSize && Array.isArray(pc.sizes) && pc.sizes.length > 0 && res.sizes.length === 0) {
       res.sizes = pc.sizes.map(String).filter(Boolean);
       if (!res.size && res.sizes.length > 0) res.size = res.sizes[0];
     }
-    if (!res.size && typeof pc.size === "string" && pc.size.trim()) {
+    if (!lastTurnParsed?.resetSize && !res.size && typeof pc.size === "string" && pc.size.trim()) {
       res.size = pc.size.trim();
       if (res.sizes.length === 0) res.sizes = [res.size];
     }
-    if (!res.gender && typeof pc.gender === "string" && ["Uomo", "Donna"].includes(pc.gender)) res.gender = pc.gender;
-    if (!res.color && typeof pc.color === "string") res.color = getColorByKey(pc.color);
-    if (!res.store && typeof pc.store === "string" && pc.store.trim()) {
-      const st = extractStoreFilter(pc.store) ?? { id: pc.store.trim().toLowerCase(), label: pc.store.trim() };
+    if (!lastTurnParsed?.resetGender && !res.gender && typeof pc.gender === "string" && ["Uomo", "Donna"].includes(pc.gender)) res.gender = pc.gender;
+    if (!lastTurnParsed?.resetColor && !res.color && typeof pc.color === "string") res.color = getColorByKey(pc.color);
+    if (!lastTurnParsed?.resetStore && !res.store && typeof pc.store === "string" && pc.store.trim()) {
+      const st = resolveStoreById(pc.store) ?? { id: pc.store.trim().toLowerCase(), label: pc.store.trim() };
       res.store = st;
     }
-    if (Array.isArray(pc.excluded_stores) && res.excludedStores.length === 0) {
+    if (!lastTurnParsed?.resetExclusions && Array.isArray(pc.excluded_stores) && res.excludedStores.length === 0) {
       for (const sid of pc.excluded_stores.map(String).filter(Boolean)) {
-        const meta = KNOWN_STORES.find((s) => s.id === sid.toLowerCase());
+        const meta = resolveStoreById(sid);
         res.excludedStores.push({ id: sid.toLowerCase(), label: meta?.label ?? sid });
       }
     }
-    if (Array.isArray(pc.excluded_features) && res.excludedFeatures.length === 0) {
+    if (!lastTurnParsed?.resetExclusions && Array.isArray(pc.excluded_features) && res.excludedFeatures.length === 0) {
       res.excludedFeatures = pc.excluded_features.map(String).filter(Boolean);
     }
-    if (!res.sortBy && typeof pc.sort_by === "string" && ["price_asc", "price_desc", "discount_desc"].includes(pc.sort_by)) {
+    if (!lastTurnParsed?.resetSort && !res.sortBy && typeof pc.sort_by === "string" && ["price_asc", "price_desc", "discount_desc"].includes(pc.sort_by)) {
       res.sortBy = pc.sort_by as SortByMode;
     }
-    if (pc.free_shipping === true) res.freeShipping = true;
-    if (pc.on_sale === true) res.onSale = true;
-    if (res.minDiscount == null) res.minDiscount = coercePositiveNumber(pc.min_discount);
+    if (!lastTurnParsed?.resetFreeShipping && pc.free_shipping === true) res.freeShipping = true;
+    if (!lastTurnParsed?.resetOnSale && pc.on_sale === true) res.onSale = true;
+    if (!lastTurnParsed?.resetOnSale && res.minDiscount == null) res.minDiscount = coercePositiveNumber(pc.min_discount);
     if (Array.isArray(pc.features)) {
+      const exFeats = new Set(res.excludedFeatures);
       for (const f of pc.features.map(String).filter(Boolean)) {
+        if (f === "waterproof" && exFeats.has("no_waterproof")) continue;
+        if (f === "carbon" && exFeats.has("no_carbon")) continue;
         if (!res.features.includes(f)) res.features.push(f);
       }
     }
@@ -900,7 +959,9 @@ export function resolveFollowUpTransition(opts: {
 
   let rawCurrentEntities = isPureResetTurn ? [] : extractSpecificEntityTokens(normalizedQ, currentBrand);
   // Anti-contamination guardrail: during a filter-mutation follow-up (e.g. "Indosso taglia 42,5", "Calzerei 43", "Spendo max 150€")
-  // with NO new brand and NO new product type, a single stray alphabetic verb/filler token MUST NOT wipe prior search context!
+  // with NO new brand and NO new product type, a stray Italian verb/filler token MUST NOT wipe prior search context!
+  // Only wipe tokens that look like Italian verbs/fillers (e.g. calzerei, vorrei, spendo) — preserve real model switches ("Genesis sotto 140€")!
+  const LIKELY_VERB_OR_FILLER_RE = /^(?:indoss\w*|calz\w*|port\w*|vest\w*|spend\w*|pag\w*|vogl\w*|vorre\w*|cerco\w*|trov\w*|mostr\w*|guard\w*|prefer\w*|cerch\w*|prend\w*|compr\w*|veder\w*|vedo|serv\w*|basat\w*|entro|circa|tipo|roba|cos[ae]|solo|tutt[eio]|ancor\w*)$/i;
   if (
     isFollowUp &&
     !categorySwitched &&
@@ -912,6 +973,7 @@ export function resolveFollowUpTransition(opts: {
     !currentExplicitPType &&
     rawCurrentEntities.length === 1 &&
     !/^\d+$/.test(rawCurrentEntities[0]) &&
+    LIKELY_VERB_OR_FILLER_RE.test(rawCurrentEntities[0]) &&
     Boolean(prior.subjectQuery || prior.productType || prior.brand)
   ) {
     rawCurrentEntities = [];
@@ -959,9 +1021,36 @@ export function resolveFollowUpTransition(opts: {
       ? replaceOrStripBrandInSubject(baseSub, prior.brand, null)
       : baseSub;
   } else if (brandSwitched && !currentExplicitPType && currentEntities.length === 0) {
-    effectiveSubjectQuery = prior.subjectQuery
+    let baseSw = prior.subjectQuery
       ? replaceOrStripBrandInSubject(prior.subjectQuery, prevBrand, currentBrand)
       : normalizedQ;
+    // Also strip prior brand-specific model/entity tokens so "Forerunner 265" -> "Suunto" becomes "orologio gps Suunto"
+    if (prior.entityTokens.length > 0) {
+      let strippedEnt = baseSw;
+      for (const et of prior.entityTokens) {
+        strippedEnt = strippedEnt.replace(new RegExp(`\\b${escapeRegExp(et)}\\b`, "gi"), " ");
+      }
+      strippedEnt = strippedEnt.replace(/\s+/g, " ").trim();
+      const onlyBrand = !strippedEnt || strippedEnt.toLowerCase() === (currentBrand ?? "").toLowerCase();
+      if (onlyBrand && detProductType) {
+        const ptLabels: Partial<Record<ProductType, string>> = {
+          gps_watch: "orologio gps",
+          shoes: "scarpe running",
+          trail_shoes: "scarpe trail",
+          heart_rate_monitor: "fascia cardio",
+          bike_computer: "ciclocomputer",
+          eyewear: "occhiali sportivi",
+          padel_racket: "racchetta padel",
+          tennis_racket: "racchetta tennis",
+          long_sleeve_top: "maglia manica lunga",
+          jacket: "giacca",
+        };
+        baseSw = `${ptLabels[detProductType] ?? ""} ${currentBrand ?? ""}`.trim();
+      } else if (!onlyBrand) {
+        baseSw = strippedEnt;
+      }
+    }
+    effectiveSubjectQuery = baseSw;
   } else if (isDigitOnlyRefinement) {
     effectiveSubjectQuery = [currentBrand ?? prevBrand, ...currentEntities].filter(Boolean).join(" ");
   } else if (broadeningFollowUp && prior.entityTokens.length > 0 && currentEntities.length === 0) {
@@ -979,9 +1068,23 @@ export function resolveFollowUpTransition(opts: {
       const catLabel = detProductType === "gps_watch"
         ? (useCase === "running_watch" ? "orologio gps running" : "orologio gps sport")
         : detProductType === "shoes"
-        ? "scarpe running"
+        ? (useCase === "gym_hyrox" ? "scarpe palestra crossfit" : "scarpe running")
         : detProductType === "trail_shoes"
         ? "scarpe trail running"
+        : detProductType === "eyewear"
+        ? "occhiali sportivi"
+        : detProductType === "padel_racket"
+        ? "racchetta padel"
+        : detProductType === "tennis_racket"
+        ? "racchetta tennis"
+        : detProductType === "heart_rate_monitor"
+        ? "fascia cardio"
+        : detProductType === "bike_computer"
+        ? "ciclocomputer gps"
+        : detProductType === "jacket"
+        ? "giacca sportiva"
+        : detProductType === "long_sleeve_top"
+        ? "maglia manica lunga"
         : (broadened || normalizedQ);
       effectiveSubjectQuery = catLabel;
     } else {
@@ -1061,12 +1164,12 @@ export function guardLlmPlanFilters(
     ? (llmPTypeRaw as ProductType)
     : null;
 
-  const hasDigits = /\d/.test(normalizedQ);
-  const llmMaxPrice = hasDigits ? coercePositiveNumber(llmPlan.max_price) : null;
-  const llmMinPrice = hasDigits ? coercePositiveNumber(llmPlan.min_price) : null;
+  const hasPriceCue = /(?:€|euro|eur|\bsotto\b|\bsopra\b|\boltre\b|\bentro\b|\bfino\s+a|\bbudget\b|\bprezz[oi]\b|\bmax\b|\bmin\b|\bmassimo\b|\bminimo\b|\bsui\b|\bcirca\b|\bmeno\s+di\b|\bpi[uù]\s+di\b|\bunder\b|\bover\b|<=?|>=?|\btra\s+\d+\s+e\s+\d+|\bda\s+\d+\s+a\s+\d+)/i.test(normalizedQ) && /\d/.test(normalizedQ);
+  const llmMaxPrice = hasPriceCue ? coercePositiveNumber(llmPlan.max_price) : null;
+  const llmMinPrice = hasPriceCue ? coercePositiveNumber(llmPlan.min_price) : null;
 
-  const hasSizeCue = /\b(tagli[ae]|numero|misur[ae]|size|tg\.?|xxxs|xxs|xs|xl|xxl|xxxl|2xl|3xl|(?:3[5-9]|4[0-9])(?:[.,]5)?(?!\s*(?:l\b|lt\b|litr[oi]\b|ml\b|mm\b|cm\b|kg\b|gr?\b|w\b|%)))\b/i.test(normalizedQ) &&
-    !/\b\d+(?:[.,]\d+)?\s*(?:l\b|lt\b|litr[oi]\b|ml\b|cl\b|mm\b|cm\b|km\b|kg\b|gr?\b|grammi\b|w\b|watt\b|%)/i.test(normalizedQ);
+  const hasSizeCue = /\b(?:tagli[ae]|numero|misur[ae]|size|tg\.?|us|uk)\s*(?:[23]?x?[sml]{1,2}|\d{1,2}(?:[.,]5)?)\b|\b(?:xxxs|xxs|xs|xl|xxl|xxxl|2xl|3xl)\b/i.test(normalizedQ) ||
+    extractBareFootwearSize(normalizedQ) != null;
   const VALID_PARSED_SIZE_RE = /^(?:xxxs|xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl|xs\/s|s\/m|m\/l|l\/xl|(?:2[8-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?)$/i;
   const rawLlmSize = llmPlan.size && String(llmPlan.size).trim().toLowerCase() !== "null"
     ? String(llmPlan.size).trim()
@@ -1083,14 +1186,17 @@ export function guardLlmPlanFilters(
   const hasColorCue = detectColorConstraint(normalizedQ) != null ||
     /\b(color[ei]|scur[oaie]|chiar[oaie]|fluo|pastello|total\s*black|tinta)\b/i.test(normalizedQ);
   const llmColor = hasColorCue && typeof llmPlan.color === "string" && llmPlan.color.trim() && llmPlan.color.trim().toLowerCase() !== "null"
-    ? detectColorConstraint(llmPlan.color)
+    ? (getColorByKey(llmPlan.color) ?? detectColorConstraint(llmPlan.color))
     : null;
 
   const llmBrandRaw = llmPlan.brand && String(llmPlan.brand).trim().toLowerCase() !== "null"
     ? String(llmPlan.brand).trim()
     : null;
   const llmBrandCanon = llmBrandRaw ? canonicalizeBrandName(llmBrandRaw) : null;
-  const llmBrandCandidate = llmBrandCanon && KNOWN_BRANDS.some((kb) => kb.toLowerCase() === llmBrandCanon.toLowerCase())
+  const queryBrandsLow = new Set(extractAllBrands(normalizedQ).map((b) => b.toLowerCase()));
+  const llmBrandCandidate = llmBrandCanon &&
+      KNOWN_BRANDS.some((kb) => kb.toLowerCase() === llmBrandCanon.toLowerCase()) &&
+      queryBrandsLow.has(llmBrandCanon.toLowerCase())
     ? KNOWN_BRANDS.find((kb) => kb.toLowerCase() === llmBrandCanon.toLowerCase())!
     : null;
 
@@ -1216,10 +1322,10 @@ export function resolveProceedToCatalogModels(
     return { shouldSearchRecommended: false, selectedModels: [] };
   }
 
-  // If user pivots to a brand NOT present in recommendedModels, do not reuse old recommendations
+  // If user pivots to a brand NOT present in recommendedModels, do not reuse old recommendations (word-boundary safe!)
   const joinedModelsLow = cleanModels.join(" ").toLowerCase();
   const queryBrands = extractAllBrands(low);
-  if (queryBrands.length > 0 && !queryBrands.some((b) => joinedModelsLow.includes(b.toLowerCase()))) {
+  if (queryBrands.length > 0 && !queryBrands.some((b) => new RegExp(`\\b${escapeRegExp(b.toLowerCase())}\\b`, "i").test(joinedModelsLow))) {
     return { shouldSearchRecommended: false, selectedModels: [] };
   }
 
@@ -1230,6 +1336,12 @@ export function resolveProceedToCatalogModels(
     if (modelsPt && normalizeProductTypeGroup(explicitPt) !== normalizeProductTypeGroup(modelsPt)) {
       return { shouldSearchRecommended: false, selectedModels: [] };
     }
+  }
+
+  // Don't treat conversational follow-up questions ("ok ma va bene per piedi piatti?") as proceed-to-catalog triggers!
+  if (low.includes("?") && /\b(?:va\s+bene|adatt[aeio]|calza|veste|differenz|meglio|peso|dura|consigl)\b/i.test(low) &&
+      !/\b(?:cerca|trova|mostra|prezz|offert|negoz)\b/i.test(low)) {
+    return { shouldSearchRecommended: false, selectedModels: [] };
   }
 
   const proceedIntent = /\b(?:s[iì]|ok|okay|va\s+bene|procedi|vai|cerca(?:li|le|meli|mele)?|trov(?:ali|ale|ameli|amele)?|mostra(?:mi|meli|mele|ne)?|fammi\s+vedere|vediamol[eio]|quanto\s+costa(?:no)?|che\s+prezz[oi]|prezzi|offerte|negozi|su\s+fitmatch|quest[eio]\s+modelli|quei\s+modelli|tutt[eio]\s+(?:e\s+)?\d*|il\s+primo|la\s+prima|il\s+secondo|la\s+seconda|il\s+terzo|la\s+terza|il\s+quarto|la\s+quarta|nella\s+mia\s+taglia)\b/i.test(low);
@@ -1302,7 +1414,7 @@ export function classifyAutoSearchRoute(opts: {
   const low = opts.normalizedQ.trim().toLowerCase();
   const hasExplicitShoppingAdvisoryOrComparison =
     opts.transition.allQueryBrands.length >= 2 ||
-    /\b(?:confronta|confronto|\bvs\b|versus|differenz[ae]|miglior[ie]|consigli[ao]|consigliami|trovami|rotazione|per\s+(?:gara|maratona|mezza|trail|palestra|hyrox|triathlon|inverno|pioggia|principiant|appoggio|ginocchi|schiena))\b|\?/i.test(low);
+    /\b(?:confronta|confronto|\bvs\b|versus|differenz[ae]|miglior[ie]|consigli[ao]|consigliami|trovami|rotazione|per\s+(?:gara|maratona|mezza|trail|palestra|hyrox|triathlon|inverno|pioggia|principiant|appoggio|ginocchi|schiena))\b/i.test(low);
 
   if (hasExplicitShoppingAdvisoryOrComparison) {
     return "agent_shopping";

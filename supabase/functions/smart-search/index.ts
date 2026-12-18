@@ -28,6 +28,7 @@ import {
   ProductType,
   type ResolvedModelCandidate,
   resolveDescriptiveModels,
+  resolveStoreById,
   sanitizeEntityTokens,
   saveChatTurn,
   searchCatalogMultiQuery,
@@ -35,6 +36,7 @@ import {
   sortOffersForUsableBestPrice,
   SortByMode,
   sortByGenerationProximity,
+  type StoreCouponRecord,
   SubQuerySpec,
   UseCase,
   WebSource,
@@ -53,10 +55,70 @@ import {
   resolveProceedToCatalogModels,
 } from "../_shared/followup.ts";
 
-const SMART_SEARCH_CACHE_VERSION = "v26_model_resolution_4";
+const SMART_SEARCH_CACHE_VERSION = "v28_images_fixed";
 const CACHE_TTL_RESULTS_MS = 15 * 60 * 1000;   // 15 min for grounded product searches
 const CACHE_TTL_EMPTY_MS = 5 * 60 * 1000;      // 5 min for valid LLM empty / Q&A responses
 const CACHE_TTL_WEB_ADVICE_MS = 2 * 60 * 60 * 1000; // 2 hours for web-grounded Q&A/advice
+
+let _dynamicStoresCache: { expiresAt: number; stores: Array<{ id: string; label: string }> } | null = null;
+async function getDynamicStores(supabase: ReturnType<typeof createServiceClient>): Promise<Array<{ id: string; label: string }>> {
+  if (!supabase) return [];
+  const now = Date.now();
+  if (_dynamicStoresCache && _dynamicStoresCache.expiresAt > now) {
+    return _dynamicStoresCache.stores;
+  }
+  try {
+    const { data, error } = await supabase.from("stores").select("id,name").limit(100);
+    if (error || !Array.isArray(data)) return _dynamicStoresCache?.stores ?? [];
+    const stores = data
+      .map((r) => ({ id: String(r.id ?? "").trim().toLowerCase(), label: String(r.name ?? "").trim() }))
+      .filter((s) => s.id && s.label);
+    _dynamicStoresCache = { expiresAt: now + 10 * 60 * 1000, stores };
+    return stores;
+  } catch {
+    return _dynamicStoresCache?.stores ?? [];
+  }
+}
+
+let _activeCouponsCache: { expiresAt: number; coupons: StoreCouponRecord[] } | null = null;
+async function getActiveStoreCoupons(supabase: ReturnType<typeof createServiceClient>): Promise<StoreCouponRecord[]> {
+  if (!supabase) return [];
+  const now = Date.now();
+  if (_activeCouponsCache && _activeCouponsCache.expiresAt > now) {
+    return _activeCouponsCache.coupons;
+  }
+  try {
+    const nowIso = new Date(now).toISOString();
+    const { data, error } = await supabase
+      .from("store_coupons")
+      .select("id,store_id,code,title,discount_type,discount_value,min_spend,only_sale_items,only_full_price,applies_to_brands,excluded_brands,applies_to_categories,match_confidence,ends_at")
+      .eq("is_active", true)
+      .eq("status", "active")
+      .or(`ends_at.is.null,ends_at.gt.${nowIso}`)
+      .limit(100);
+    if (error || !Array.isArray(data)) return _activeCouponsCache?.coupons ?? [];
+    const coupons: StoreCouponRecord[] = data.map((c) => ({
+      id: String(c.id ?? ""),
+      store_id: String(c.store_id ?? "").toLowerCase(),
+      code: c.code ? String(c.code) : null,
+      title: String(c.title ?? "Promozione"),
+      discount_type: c.discount_type ? String(c.discount_type) : null,
+      discount_value: c.discount_value != null ? Number(c.discount_value) : null,
+      min_spend: c.min_spend != null ? Number(c.min_spend) : null,
+      only_sale_items: Boolean(c.only_sale_items),
+      only_full_price: Boolean(c.only_full_price),
+      applies_to_brands: Array.isArray(c.applies_to_brands) ? c.applies_to_brands.map(String) : [],
+      excluded_brands: Array.isArray(c.excluded_brands) ? c.excluded_brands.map(String) : [],
+      applies_to_categories: Array.isArray(c.applies_to_categories) ? c.applies_to_categories.map(String) : [],
+      match_confidence: c.match_confidence ? String(c.match_confidence) : null,
+      ends_at: c.ends_at ? String(c.ends_at) : null,
+    }));
+    _activeCouponsCache = { expiresAt: now + 5 * 60 * 1000, coupons };
+    return coupons;
+  } catch {
+    return _activeCouponsCache?.coupons ?? [];
+  }
+}
 
 async function buildSearchCacheKey(params: {
   q: string;
@@ -400,6 +462,7 @@ function buildSmartFallbackMerchandising(opts: {
   isExactModel: boolean;
   resolvedModelNames?: string[];
   resolvedModelOutOfStock?: boolean;
+  usedUnverifiedSizeFallback?: boolean;
 }): {
   summary: string;
   sections: CuratedSection[];
@@ -419,6 +482,7 @@ function buildSmartFallbackMerchandising(opts: {
     preferredSize,
     resolvedModelNames = [],
     resolvedModelOutOfStock = false,
+    usedUnverifiedSizeFallback = false,
   } = opts;
   if (results.length === 0) {
     return { summary: "", sections: [], featuredCards: [], comparativeCards: [], followUps: [] };
@@ -518,7 +582,7 @@ function buildSmartFallbackMerchandising(opts: {
     return {
       product: p,
       badge_text: computeDiscountBadge(p),
-      highlights: buildGroundedHighlights(p, { size, useCase, productType }),
+      highlights: buildGroundedHighlights(p, { size, usedUnverifiedSizeFallback, useCase, productType }),
     };
   });
 
@@ -928,7 +992,11 @@ Deno.serve(async (req: Request) => {
       elapsed_ms: Date.now() - startedAt,
     });
 
-    const local = parseLocalConstraints(q);
+    const [extraStores, activeCoupons] = await Promise.all([
+      getDynamicStores(supabase),
+      getActiveStoreCoupons(supabase),
+    ]);
+    const local = parseLocalConstraints(q, extraStores);
     const effectivePreferredSize = preferredSize && preferredSize.trim() ? preferredSize.trim() : null;
     const isFollowUp = Boolean(
       (contextQuery && contextQuery.trim()) ||
@@ -1479,7 +1547,7 @@ Deno.serve(async (req: Request) => {
     const guardedLlm = guardLlmPlanFilters(normalizedQ, llmPlan);
     const { llmPType, llmMaxPrice, llmMinPrice, llmSize, llmGender, llmColor, llmBrandCandidate } = guardedLlm;
 
-    const productType: ProductType | null = detProductType ?? llmPType;
+    let productType: ProductType | null = detProductType ?? llmPType;
     const VALID_USE_CASES = new Set<string>([
       "road_racing", "tempo_speed", "max_cushion", "stability", "daily_trainer",
       "trail_technical", "trail_waterproof", "gym_hyrox", "padel_control", "padel_power",
@@ -1562,9 +1630,9 @@ Deno.serve(async (req: Request) => {
         llmColor ??
         (!categorySwitched && isFollowUp ? prior.color : null));
 
-    // Store resolution (supports both store id and display name in query OR URL param)
+    // Store resolution (supports both store id and display name in query OR URL param, plus dynamic DB stores)
     const paramStore = storeParam && storeParam.trim()
-      ? (extractStoreFilter(storeParam) ?? { id: storeParam.trim().toLowerCase(), label: storeParam.trim() })
+      ? (resolveStoreById(storeParam, extraStores) ?? extractStoreFilter(storeParam, extraStores) ?? { id: storeParam.trim().toLowerCase(), label: storeParam.trim() })
       : null;
     const resolvedStore = local.resetStore
       ? null
@@ -1686,7 +1754,7 @@ Deno.serve(async (req: Request) => {
         inheritedPrevBrand ??
         (llmBrand && normalizedQ.toLowerCase().includes(llmBrand.toLowerCase()) ? llmBrand : null));
 
-    const category = (categoryParam && categoryParam.trim() && categoryParam !== "all" && categoryParam !== "tutti")
+    let category = (categoryParam && categoryParam.trim() && categoryParam !== "all" && categoryParam !== "tutti")
       ? categoryParam.trim()
       : mapProductTypeToCategory(productType);
 
@@ -1952,6 +2020,7 @@ Deno.serve(async (req: Request) => {
       useCase,
       entityTokens: isPureQA ? qaEntities : effectiveEntityTokens,
       isComparison,
+      hasStoreFilter: Boolean(effectiveStore),
     });
 
     if (isPureQA) {
@@ -2051,10 +2120,12 @@ Deno.serve(async (req: Request) => {
       }
 
       // For brand + road shoes, prepend race or road flagship anchors according to useCase!
-      // Only prepend when no specific Stage-1 use-case primary is already covering the exact sub-use (or prepend race flagships for road_racing).
+      // Skip for lifestyle/sneaker queries ("BW Army", "Samba", "Gazelle", "Stan Smith", "MM6", etc.) so running flagships never pollute them!
+      const isLifestyleSneakerQuery = /\b(?:bw\s*army|samba|gazelle|stan\s*smith|spezial|campus|forum|air\s*force|dunk|jordan|maison\s*margiela|mm6|replica|sneakers?|casual|streetwear)\b/i.test(normalizedQ) &&
+        !/\b(?:running|corsa|maratona|mezza\s+maratona|trail|tempo\s+run)\b/i.test(normalizedQ);
       const hasPrependSuppression = plannedSubQueries.some((sq) => sq.role === "primary") &&
         (useCase === "max_cushion" || useCase === "stability" || useCase === "gym_hyrox");
-      if (brand && productType === "shoes" && effectiveEntityTokens.length === 0 && !isComparison && !hasPrependSuppression && !hasResolvedModels && !/\b(trail|sterrato|montagna|sentier[oi])\b/i.test(normalizedQ)) {
+      if (brand && productType === "shoes" && !isLifestyleSneakerQuery && effectiveEntityTokens.length === 0 && !isComparison && !hasPrependSuppression && !hasResolvedModels && !/\b(trail|sterrato|montagna|sentier[oi])\b/i.test(normalizedQ)) {
         const brandKey = brand.toLowerCase();
         const raceSeeds = (useCase === "road_racing" || useCase === "tempo_speed")
           ? BRAND_RACE_SHOE_FLAGSHIPS[brandKey]
@@ -2099,7 +2170,9 @@ Deno.serve(async (req: Request) => {
           maxPrice != null ? `sotto €${Math.round(maxPrice)}` : null,
           sortBy === "price_asc" ? "più economiche" : sortBy === "discount_desc" ? "sconti più alti" : null,
         ].filter(Boolean);
-        const prioritizeBrowse = plannedSubQueries.length === 0 || sortBy != null || local.resetExclusions || local.resetAllFilters || loadMore || broadeningFollowUp;
+        const prioritizeBrowse = plannedSubQueries.length === 0 || sortBy != null || local.resetExclusions || local.resetAllFilters || loadMore || broadeningFollowUp ||
+          Boolean(effectiveStore && !brand && effectiveEntityTokens.length === 0) ||
+          Boolean(isLifestyleSneakerQuery && !brand && effectiveEntityTokens.length === 0);
         const browseSpec: SubQuerySpec = {
           label: browseParts.join(" ") || normalizedQ,
           terms: [], // Direct SQL-filtered catalog scan in search_products_catalog_v4 + parallel filtered pgvector RRF
@@ -2108,10 +2181,15 @@ Deno.serve(async (req: Request) => {
           productType,
           entityTokens: [],
           browseOnly: true,
-          allowSemantic: !sortBy && !colorConstraint && !loadMore,
+          allowSemantic: !sortBy && !colorConstraint && !loadMore && !effectiveStore,
           limit: sortBy != null || loadMore ? 48 : 40,
         };
-        if (prioritizeBrowse) {
+        if (effectiveStore && !brand && effectiveEntityTokens.length === 0) {
+          // On brandless store-browse queries (e.g. "Sneakers su Footpatrol", "Scarpe non su Cisalfa ma su Decathlon"),
+          // browse the store's actual inventory directly instead of forcing road-running flagships that may not be stocked!
+          plannedSubQueries.length = 0;
+          plannedSubQueries.push(browseSpec);
+        } else if (prioritizeBrowse) {
           plannedSubQueries.unshift(browseSpec);
         } else {
           plannedSubQueries.push(browseSpec);
@@ -2119,12 +2197,28 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // Deterministic sibling expansion for compound model lines of a KNOWN brand (e.g. "adizero dropset" -> also fetch "dropset 4", "dropset 3")
+    // Deterministic sibling expansion ONLY for recognized compound sub-brand + model lines (e.g. "adizero dropset" -> also fetch "dropset 4", "dropset 3")
+    // NEVER expand variant/store modifiers like "solebox", "decon", "devon", "lux", "mid", "low"!
+    const SIBLING_LINE_PREFIXES = new Set(["adizero", "gel", "wave", "fresh", "fuelcell", "zoom", "air", "cloud", "terrex", "acg"]);
+    const VARIANT_MODIFIER_SKIP = new Set([
+      "decon", "devon", "lux", "mid", "low", "high", "wide", "gtx", "se", "og", "pack",
+      "music", "solar", "sapphire", "titanium", "lite", "light", "plus", "ultra", "pro",
+      "max", "elite", "edition", "leather", "suede", "male", "female", "court", "army",
+      "solebox", "footpatrol", "bstn", "irun",
+    ]);
     if (brand && effectiveEntityTokens.length >= 2 && !isComparison && !isPureQA) {
       const nonDigitTokens = effectiveEntityTokens.filter((t) => !/^\d+$/.test(t));
+      const firstLine = nonDigitTokens[0]?.toLowerCase() ?? "";
       const coreModel = nonDigitTokens[nonDigitTokens.length - 1];
       const hasNonPrimary = plannedSubQueries.some((sq) => sq.role !== "primary");
-      if (coreModel && coreModel.length >= 4 && !hasNonPrimary) {
+      if (
+        SIBLING_LINE_PREFIXES.has(firstLine) &&
+        coreModel &&
+        coreModel.length >= 4 &&
+        coreModel.toLowerCase() !== firstLine &&
+        !VARIANT_MODIFIER_SKIP.has(coreModel.toLowerCase()) &&
+        !hasNonPrimary
+      ) {
         const siblingTerm = `${brand} ${coreModel}`;
         pushSubQuery({
           label: `${siblingTerm} serie completa`,
@@ -2355,6 +2449,7 @@ Deno.serve(async (req: Request) => {
       diversifyModels: shouldDiversifyModels,
       relaxDiversity: loadMore,
       totalLimit: totalLimitRequested,
+      coupons: activeCoupons,
     });
 
     let finalResults = multiRes.products;
@@ -2392,6 +2487,7 @@ Deno.serve(async (req: Request) => {
         isComparison,
         diversifyModels: shouldDiversifyModels,
         totalLimit: totalLimitRequested,
+        coupons: activeCoupons,
       });
       if (noColorRes.hadRpcError) hadRpcError = true;
       if (noColorRes.products.length > 0) {
@@ -2435,6 +2531,7 @@ Deno.serve(async (req: Request) => {
           semanticQuery: effectiveSemanticQuery ?? normalizedQ,
           allowSemantic: !colorConstraint && !effectiveStore && excludedBrands.length === 0 && !sortBy,
           limit: 20,
+          coupons: activeCoupons,
           onRpcError: () => {
             hadRpcError = true;
           },
@@ -2472,6 +2569,7 @@ Deno.serve(async (req: Request) => {
             semanticQuery: null,
             allowSemantic: false,
             limit: 24,
+            coupons: activeCoupons,
             onRpcError: () => {
               hadRpcError = true;
             },
@@ -2621,6 +2719,7 @@ Deno.serve(async (req: Request) => {
           semanticQuery: effectiveSubjectQuery,
           allowSemantic: !colorConstraint && !effectiveStore && excludedBrands.length === 0 && !sortBy,
           limit: 18,
+          coupons: activeCoupons,
           onRpcError: () => {
             hadRpcError = true;
           },
@@ -2701,6 +2800,7 @@ Deno.serve(async (req: Request) => {
         diversifyModels: !isExactModel && !isComparison,
         relaxDiversity: false,
         totalLimit: Math.min(totalLimitRequested, 24),
+        coupons: activeCoupons,
       });
       if (noSizeRes.hadRpcError) hadRpcError = true;
 
@@ -2767,6 +2867,86 @@ Deno.serve(async (req: Request) => {
       };
     }
 
+    // Cross-category entity rescue for multi-category brands + model numbers/tokens (e.g. "Garmin 840" -> Edge 840 cycling,
+    // when bare "Garmin" defaulted productType to "gps_watch" without an explicit category noun in the query!)
+    const hasExplicitCategoryNounInQ = /\b(?:orologi[o]?|smartwatch|sportwatch|gps\s*watch|cardiofrequenzimetro|forerunner|fenix|instinct|epix|venu|vivoactive|ciclocomputer|bike\s*computer|contachilometri|edge|fascia\s*cardio|hrm|scarp[ae]|sneakers?|shoes?|scarpon[ei]|scarpin[oi]|magli[ae]|t[\s-]*shirt|canott[ae]|pantalon[ie]|pantaloncin[oi]|shorts?|leggings?|tights?|giacc(?:a|he)|calz[ae]|guant[oi]|cappellin[oi]|occhial[ie]|zain[oi]|gilet|borracc|racchett[ae]|rull[oi]|trainer|gel|barrett[ae]|costum[ei]|occhialin[oi])\b/i.test(normalizedQ);
+    if (
+      !loadMore &&
+      !isPureQA &&
+      finalResults.length === 0 &&
+      !hadRpcError &&
+      brand != null &&
+      effectiveEntityTokens.length > 0 &&
+      productType != null &&
+      !hasExplicitCategoryNounInQ
+    ) {
+      const rescueAnchor = [brand, ...effectiveEntityTokens].join(" ").trim();
+      const rescueTerms = Array.from(new Set([rescueAnchor, effectiveEntityTokens.join(" ")])).filter((t) => t.length >= 2);
+      const rescueRes = await searchCatalogMultiQuery(supabase, {
+        rawQuery: normalizedQ,
+        subQueries: [{
+          label: rescueAnchor,
+          terms: rescueTerms,
+          role: "primary",
+          brand,
+          productType: null,
+          entityTokens: effectiveEntityTokens,
+          allowSemantic: false,
+          limit: 24,
+        }],
+        brand,
+        excludedBrands: excludedBrands.length > 0 ? excludedBrands : null,
+        category: null,
+        productType: null,
+        useCase: null,
+        maxPrice: effectiveMaxPriceNum,
+        minPrice: effectiveMinPriceNum,
+        size,
+        sizes: sizes.length > 0 ? sizes : null,
+        preferredSize: effectivePreferredSize,
+        gender,
+        store: effectiveStore,
+        excludedStores: excludedStoreIds.length > 0 ? excludedStoreIds : null,
+        excludedFeatures: excludedFeatures.length > 0 ? excludedFeatures : null,
+        freeShipping,
+        onSale,
+        minDiscount,
+        colorTokens: colorConstraint?.sqlTokens ?? null,
+        requireColor: Boolean(colorConstraint),
+        sortBy,
+        excludeIds: excludeIds.length > 0 ? excludeIds : null,
+        isComparison: false,
+        diversifyModels: false,
+        relaxDiversity: true,
+        totalLimit: 24,
+        coupons: activeCoupons,
+      });
+      const rawRescue = applyStrictOfferFilters(rescueRes.products);
+      // Prefer core devices over cases/mounts/protective films/spare parts when core devices exist
+      const ACCESSORY_NAME_RE = /\b(?:custodi[ae]|cover|case\b|pellicol[ae]|vetro\s*temp[ea]?rato|protezion[ei]|ricambi[o]?|alett[ae]|supporto|staff[ae]|mount\b|cinturin[oi]|strap\b|cavo|caricator[ei])\b/i;
+      const coreRescue = rawRescue.filter((p) => !ACCESSORY_NAME_RE.test(p.canonical_name));
+      const guardedRescue = coreRescue.length > 0 ? coreRescue : rawRescue;
+      if (guardedRescue.length > 0) {
+        multiRes = rescueRes;
+        finalResults = guardedRescue;
+        for (const p of guardedRescue) roleById[p.id] = "primary";
+        const topName = guardedRescue[0].canonical_name;
+        if (/\b(?:edge|ciclocomputer|contachilometri|elemnt|karoo|bryton\s+rider|igpsport)\b/i.test(topName)) {
+          productType = "bike_computer";
+          category = "cycling";
+        } else if (/\b(?:fascia\s*cardio|hrm|h10|h9|verity|tickr|trackr\s*hr)\b/i.test(topName)) {
+          productType = "heart_rate_monitor";
+          category = "sensor";
+        } else if (/\b(?:occhial[ie]|sutro|radar|jawbreaker|holbrook|sunglasses)\b/i.test(topName)) {
+          productType = "eyewear";
+          category = "eyewear";
+        } else if (/\b(?:forerunner|fenix|instinct|epix|venu|vivoactive|enduro|smartwatch|sportwatch)\b/i.test(topName)) {
+          productType = "gps_watch";
+          category = "gps_watch";
+        }
+      }
+    }
+
     // Branch D: Zero-Results Web Fallback (model unavailable / newly released -> web explanation + in-stock alternatives)
     let webFallbackSummaryNote: string | null = null;
     let webFallbackAlternativesSection: CuratedSection | null = null;
@@ -2794,9 +2974,10 @@ Deno.serve(async (req: Request) => {
           "Sei l'assistente tecnico sportivo di FitMatch.\n" +
           "L'utente ha cercato un prodotto che al momento non ha offerte attive nei negozi partner italiani di FitMatch.\n" +
           "Cerca online informazioni su questo modello/richiesta e rispondi in italiano indicando:\n" +
-          "1) 'explanation': 1-2 frasi chiare su cos'è il prodotto e perché può mancare (es. appena uscito, edizione limitata o fuori catalogo) senza inventare prezzi falsi.\n" +
-          "2) 'alternative_models': 2-3 nomi ESATTI di modelli sportivi tecnicamente equivalenti molto diffusi nei negozi sportivi italiani/europei (es. ['Asics Novablast 5', 'Saucony Endorphin Speed 4']).\n" +
-          'Rispondi SOLO con JSON valido: {"explanation":"...","alternative_models":["...","..."]}',
+          "1) 'model_exists': false SE il modello cercato è fittizio, inventato, gibberish o chiaramente inesistente (es. 'Adidas Xyzzy 9999'), true SE esiste realmente (es. appena uscito, fuori produzione o non in stock).\n" +
+          "2) 'explanation': 1-2 frasi chiare su cos'è il prodotto e perché può mancare (oppure che il modello non esiste) senza inventare prezzi falsi.\n" +
+          "3) 'alternative_models': SE 'model_exists' è false lascia array VUOTO []. SE 'model_exists' è true indica 2-3 nomi ESATTI di modelli sportivi tecnicamente equivalenti molto diffusi nei negozi sportivi italiani/europei (es. ['Asics Novablast 5', 'Saucony Endorphin Speed 4']).\n" +
+          'Rispondi SOLO con JSON valido: {"model_exists":true,"explanation":"...","alternative_models":["...","..."]}',
         userPrompt: `Richiesta utente senza risultati in catalogo: "${q}" (soggetto normalizzato: "${effectiveSubjectQuery}")`,
         models: webAdvisorModels,
         temperature: 0.2,
@@ -2809,7 +2990,11 @@ Deno.serve(async (req: Request) => {
 
       const altJson = webAltRes?.json ?? null;
       const altExplanation = typeof altJson?.explanation === "string" ? altJson.explanation.trim() : "";
-      const rawAlts = Array.isArray(altJson?.alternative_models)
+      const modelDeclaredMissing = altJson?.model_exists === false ||
+        /\b(?:non\s+esiste\s+(?:un|alcun|nessun)\s+modello|modello\s+(?:inesistente|fittizi[oa]|inventat[oa]|non\s+esistente)|nome\s+(?:fittizi[oa]|inventat[oa]|inesistente))\b/i.test(altExplanation);
+      const rawAlts = modelDeclaredMissing
+        ? []
+        : Array.isArray(altJson?.alternative_models)
         ? altJson.alternative_models.map((m) => String(m ?? "").trim()).filter((m) => m.length >= 3).slice(0, 3)
         : [];
       const altModels = rawAlts.filter((m) => m.toLowerCase() !== effectiveSubjectQuery.toLowerCase());
@@ -2867,6 +3052,7 @@ Deno.serve(async (req: Request) => {
           diversifyModels: true,
           relaxDiversity: false,
           totalLimit: 20,
+          coupons: activeCoupons,
         });
 
         const guardedAlt = applyStrictOfferFilters(altRes.products);
@@ -3130,6 +3316,7 @@ Deno.serve(async (req: Request) => {
         isExactModel,
         resolvedModelNames,
         resolvedModelOutOfStock,
+        usedUnverifiedSizeFallback,
       });
 
       if (usedUnverifiedSizeFallback && sizeFallbackNote) {
@@ -3238,18 +3425,21 @@ Deno.serve(async (req: Request) => {
         const dStores = p.distinct_store_count ?? new Set(p.offers.map((o) => o.store_id)).size;
         const saveStr = (p.cross_store_savings != null && p.cross_store_savings >= 5) ? `save€${Math.round(p.cross_store_savings)}` : "";
         const shipStr = bestOffer?.is_free_shipping ? "free_ship" : "";
+        const couponStr = (bestOffer?.coupon_discount_pct && bestOffer?.estimated_coupon_price != null)
+          ? `|coupon:-${bestOffer.coupon_discount_pct}%(~€${bestOffer.estimated_coupon_price.toFixed(2)})`
+          : "";
         const bestStore = bestOffer?.store_name ?? "";
         const sample = (bestOffer?.title ?? "").replace(/\|/g, " ").slice(0, 65);
-        return `${idx}|${roleTag}|${p.canonical_name}|${p.gender ?? "Unisex"}|${priceStr}${broadStr}|${saveStr}|${disc}|${dStores}store(${bestStore}${shipStr ? "," + shipStr : ""})|${sample}`;
+        return `${idx}|${roleTag}|${p.canonical_name}|${p.gender ?? "Unisex"}|${priceStr}${broadStr}|${saveStr}|${disc}|${dStores}store(${bestStore}${shipStr ? "," + shipStr : ""})${couponStr}|${sample}`;
       }).join("\n");
 
       const merchSystemPrompt =
         "Sei l'Esperto Tecnico Sportivo e Price Analyst AI di FitMatch (superiore a Google Shopping e ChatGPT grazie a prezzi e taglie live su 25+ negozi italiani).\n" +
-        "Ricevi la query dell'utente, filtri attivi (`use_case`, taglia, budget, genere) e la lista REALE dei prodotti trovati (`idx|ruolo|nome|genere|prezzo(+nota_stock)|risparmio|sconto|n_store(best_store)|titolo_offerta`).\n\n" +
+        "Ricevi la query dell'utente, filtri attivi (`use_case`, taglia, budget, genere) e la lista REALE dei prodotti trovati (`idx|ruolo|nome|genere|prezzo(+nota_stock)|risparmio|sconto|n_store(best_store)(|coupon:...)|titolo_offerta`).\n\n" +
         "REGOLE TASSATIVE:\n" +
         "1. 'summary' (2-3 frasi dense, autorevoli e concrete in italiano, max 360 caratteri):\n" +
-        "   - Spiega brevemente PERCHÉ i top 2-3 modelli si adattano al 'use_case' esatto (es. per mezza maratona gara: piastra carbonio/nylon e schiuma PEBA/ZoomX/Lightstrike Pro), cita prezzi REALI, numero di store confrontati e risparmio reale.\n" +
-        "   - Se 'size' è impostato, conferma che tutti i risultati hanno quella taglia in stock.\n" +
+        "   - Spiega brevemente PERCHÉ i top 2-3 modelli si adattano al 'use_case' esatto (es. per mezza maratona gara: piastra carbonio/nylon e schiuma PEBA/ZoomX/Lightstrike Pro), cita prezzi REALI, numero di store REALI (se c'è solo 1 store scrivi 'disponibile da [NomeStore]', MAI 'confrontato su 1 store'!) e risparmio reale (se presente `coupon:...` puoi citare lo sconto stimato con coupon).\n" +
+        "   - SOLO se 'size' nei Filtri attivi è NON-null (es. '42.5'), puoi confermare che tutti i risultati hanno quella taglia in stock. Se 'size' è null, NON affermare MAI che una taglia (nemmeno 'user_profile_size_hint') sia disponibile su tutti i modelli!\n" +
         "   - Se 'size' è null e il best price ha '(1sz;multi=€XXX)', avvisa con trasparenza che il prezzo minimo è su una sola taglia residua e cita il prezzo con ampia disponibilità!\n" +
         "   - Se 'sort_by' è 'price_asc', evidenzia subito l'opzione più conveniente con il suo prezzo reale.\n" +
         (generationFallbackNote
@@ -3263,10 +3453,10 @@ Deno.serve(async (req: Request) => {
         "   - Includi fino a 12-14 prodotti per sezione, zero duplicati, minimo 2 prodotti per sezione.\n" +
         "3. 'featured' (esattamente 2 schede contrastanti se N >= 2, altrimenti 1):\n" +
         "   - Scegli 2 modelli di riferimento di brand diversi (se 'brand' è null).\n" +
-        "   - Per ciascuno scrivi 3 'highlights' CONCRETI (4-8 parole l'uno): (1) specifica tecnica reale del modello (es. schiuma/piastra/drop/sensore), (2) profilo atleta ideale, (3) vantaggio FitMatch reale (es. store confrontati, risparmio €, spedizione gratis, conferma taglia).\n" +
+        "   - Per ciascuno scrivi 3 'highlights' CONCRETI (4-8 parole l'uno): (1) specifica tecnica reale del modello (es. schiuma/piastra/drop/sensore), (2) profilo atleta ideale, (3) vantaggio FitMatch reale (es. store confrontati se >1, venduto da [Store] se 1, risparmio €, coupon attivo, spedizione gratis, conferma taglia SOLO se 'size' != null).\n" +
         "   - VIETA ASSOLUTAMENTE bullet vuoti o generici come 'Design aerodinamico', 'Ottima reattività', 'Stabilità migliorata', 'Massima leggerezza', 'Tecnologia di ammortizzazione', 'Suola ad alta trazione', 'Ottima vestibilità', 'Comfort superiore', 'Stile versatile'!\n" +
         "4. 'follow_ups' (3 pillole brevi, 2-5 parole l'una, contestuali e NON ripetitive dei filtri già attivi):\n" +
-        "   - Se 'size' è null usa es. 'Indosso taglia 42,5' (o 'Mostrami la mia taglia'); suggerisci un budget sensato o un vincolo tecnico complementare ('Senza piastra in carbonio', 'Solo Uomo', 'Spedizione gratuita').\n\n" +
+        "   - Se 'size' è null usa es. 'Indosso taglia <user_profile_size_hint>' (o 'Mostrami la mia taglia'); suggerisci un budget sensato o un vincolo tecnico complementare ('Senza piastra in carbonio', 'Solo Uomo', 'Spedizione gratuita').\n\n" +
         "Rispondi SOLO con JSON valido:\n" +
         '{"summary":"...","sections":[{"title":"...","subtitle":"...","indices":[0,1]}],"featured":[{"index":0,"ideal_for":"...","highlights":["...","...","..."]}],"follow_ups":["...","...","..."]}';
 
@@ -3278,6 +3468,7 @@ Deno.serve(async (req: Request) => {
           }
         : undefined;
 
+      // NEVER include preferred_size inside Filtri attivi (prevents Stage-2 LLM from claiming it is in stock for all models!)
       const activeFiltersSummary = {
         subject: effectiveSubjectQuery,
         use_case: useCase ?? undefined,
@@ -3285,7 +3476,6 @@ Deno.serve(async (req: Request) => {
         excluded_brands: excludedBrands.length > 0 ? excludedBrands : undefined,
         gender,
         size,
-        preferred_size: effectivePreferredSize,
         max_price: maxPrice,
         min_price: minPrice,
         color: colorConstraint?.label ?? null,
@@ -3301,6 +3491,10 @@ Deno.serve(async (req: Request) => {
         generation_fallback_note: generationFallbackNote ?? undefined,
       };
 
+      const profileSizeFollowUpHint = (!size && effectivePreferredSize)
+        ? `\nHint solo per follow_ups (NON è un filtro attivo, NON citare nel summary come disponibile!): user_profile_size_hint="${effectivePreferredSize}"`
+        : "";
+
       const resolvedMerchHint = (hasResolvedModels && resolvedModelNames.length > 0)
         ? (resolvedModelOutOfStock
           ? `\nMODELLO IDENTIFICATO DALLA DESCRIZIONE UTENTE: ${resolvedModelNames.join(", ")}${modelResolution?.reasoning_it ? ` (${modelResolution.reasoning_it})` : ""}. Al momento NON è disponibile in stock nei negozi partner: apri il summary nominando subito il modello identificato e presentando le alternative reali trovate.`
@@ -3310,6 +3504,7 @@ Deno.serve(async (req: Request) => {
       const merchPrompt =
         `Query: "${q}"` +
         resolvedMerchHint +
+        profileSizeFollowUpHint +
         (priorHistoryLines.length > 0 ? `\nCronologia:\n${priorHistoryLines.join("\n")}` : "") +
         `\nFiltri attivi: ${JSON.stringify(activeFiltersSummary)}` +
         `\nProdotti (${manifestIndices.length} su ${finalResults.length} totali):\n${compactCatalogLines}`;
@@ -3342,8 +3537,22 @@ Deno.serve(async (req: Request) => {
       });
 
       if (merchJson) {
-        // 1. Grounded summary with zero-trust anti-hallucination guardrail
-        const llmSummary = typeof merchJson.summary === "string" ? merchJson.summary.trim() : "";
+        // 1. Grounded summary with deterministic truthfulness sanitizer (zero false unavailability, zero fake size availability, zero "confrontate su 1 store")
+        const rawLlmSummary = typeof merchJson.summary === "string" ? merchJson.summary.trim() : "";
+        const sanitizeMerchText = (txt: string): string => {
+          let out = txt
+            .replace(/\bconfrontat([aeio])\s+su\s+1\s+store\b/gi, (_m, g) => `disponibil${g === "a" ? "e" : g === "o" ? "e" : "i"} su 1 store`)
+            .replace(/\bconfronto\s+su\s+1\s+store\b/gi, "disponibile su 1 store");
+          if (!size || usedUnverifiedSizeFallback) {
+            out = out
+              .split(/(?<=[.!?])\s+/)
+              .filter((sent) => !/\b(?:(?:la\s+)?taglia\s+[a-z0-9.,/]+\s+(?:è|risulta|e['’])\s+disponibil|tutt[ei]\s+(?:i\s+modelli\s+|le\s+opzioni\s+)?(?:sono\s+)?disponibil[ei]\s+(?:in|nella)\s+taglia|disponibil[ei]\s+per\s+tutti\s+i\s+modelli\s+in\s+taglia)/i.test(sent))
+              .join(" ")
+              .trim();
+          }
+          return out.replace(/\s{2,}/g, " ").trim();
+        };
+        const llmSummary = sanitizeMerchText(rawLlmSummary);
         const hasFalseUnavailabilityClaim =
           !generationFallbackNote &&
           !sizeFallbackNote &&
@@ -3594,7 +3803,9 @@ Deno.serve(async (req: Request) => {
           seenFeatIdx.add(idx);
           const prod = finalResults[idx];
           const llmHls = Array.isArray(fObj.highlights)
-            ? fObj.highlights.map((h) => String(h ?? "").trim()).filter((h) => !isClicheHighlight(h, productType))
+            ? fObj.highlights
+                .map((h) => sanitizeMerchText(String(h ?? "").trim()))
+                .filter((h) => h.length >= 4 && !isClicheHighlight(h, productType))
             : [];
           const hls = buildGroundedHighlights(prod, { size, usedUnverifiedSizeFallback, useCase, productType }, llmHls);
           builtFeatured.push({
@@ -3746,6 +3957,7 @@ Deno.serve(async (req: Request) => {
       brand,
       category,
       gender,
+      store: resolvedStore?.label ?? effectiveStore ?? null,
       max_price: maxPrice,
       min_price: minPrice,
       size,

@@ -204,10 +204,10 @@ class CategoryCrawler:
         batch.clear()
         return count
 
-    def _detect_category(self, title: str, url: Optional[str] = None) -> str:
+    def _detect_category(self, title: str, url: Optional[str] = None, available_sizes: Optional[List[str]] = None) -> str:
         """Categorize product by title keywords + structured store URL using ProductNormalizer as single source of truth."""
         tl = (title or "").lower()
-        art_type = ProductNormalizer.detect_article_type(title, url=url)
+        art_type = ProductNormalizer.detect_article_type(title, url=url, available_sizes=available_sizes)
         if art_type == "non_sport":
             return "non_sport"
         if art_type in (

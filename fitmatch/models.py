@@ -5,8 +5,18 @@ from typing import Optional, List, Any
 from datetime import datetime
 
 
+_PLACEHOLDER_IMAGE_RE = re.compile(
+    r"(?:no[-_]?image|default[-_]?img|missing[-_]?image|/blank\.|/spacer\.|/1x1\.|blank\.gif|pixel\.gif|spacer\.gif|placeholder)",
+    re.IGNORECASE,
+)
+_TRUNCATED_CDN_IMAGE_RE = re.compile(
+    r"(?:/images/w_\d+|/image/upload/[^/]+|/cdn-cgi/image/[^/]+)$|/a/images/[^/]+/u_[0-9a-f-]+(?:\?|$)",
+    re.IGNORECASE,
+)
+
+
 def clean_image_url(url: Optional[str]) -> Optional[str]:
-    """Validate and sanitize product/offer image URLs, eliminating placeholders and invalid paths."""
+    """Validate and sanitize product/offer image URLs, eliminating placeholders, truncated CDN transforms, and invalid paths."""
     if not url or not isinstance(url, str):
         return None
     cleaned = url.strip()
@@ -14,8 +24,9 @@ def clean_image_url(url: Optional[str]) -> Optional[str]:
         return None
     if "|" in cleaned or any(ch in cleaned for ch in (" ", "\t", "\n", "\r")):
         return None
-    lower = cleaned.lower()
-    if any(p in lower for p in ("blank.gif", "pixel.gif", "spacer.gif", "placeholder")):
+    if _PLACEHOLDER_IMAGE_RE.search(cleaned):
+        return None
+    if _TRUNCATED_CDN_IMAGE_RE.search(cleaned):
         return None
     return cleaned
 

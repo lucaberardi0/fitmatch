@@ -3616,7 +3616,7 @@ struct ProductDetailView: View {
 
         let resolvedPid = product.offers.first?.product_id ?? product.id_val
         let refPrice = currentOffer?.price ?? product.best_price
-        var fetched = await SupabaseManager.shared.fetchRelatedProductsDirect(
+        let fetched = await SupabaseManager.shared.fetchRelatedProductsDirect(
             excludingProductId: resolvedPid,
             excludingCanonicalName: product.canonical_name,
             category: product.category,
@@ -3626,24 +3626,8 @@ struct ProductDetailView: View {
             limit: 8
         )
 
-        // Fallback if category was unknown and returned few items
-        if fetched.count < 4 {
-            let catKw = product.isComparable ? ["running"] : ["fitness"]
-            let extra = await SupabaseManager.shared.fetchSmartProductsDirect(
-                category: product.category,
-                keywords: catKw,
-                gender: product.gender,
-                limit: 12
-            )
-            for item in extra where item.id != product.id && item.canonical_name != product.canonical_name {
-                if !fetched.contains(where: { $0.id == item.id || $0.canonical_name == item.canonical_name }) {
-                    fetched.append(item)
-                }
-            }
-        }
-
         let limited = Array(fetched.prefix(8))
-        let prefetchUrls = limited.compactMap { URL(string: $0.image_url ?? "") }
+        let prefetchUrls = limited.compactMap { URL(string: $0.cardImageUrl ?? "") }
         ImageCacheManager.shared.prefetch(urls: prefetchUrls, maxPixelSize: 400)
         await MainActor.run {
             self.relatedProducts = limited
@@ -3667,7 +3651,7 @@ struct ShopRelatedProductCard: View {
 
     var body: some View {
         ShopProductCardShell(
-            imageUrl: product.image_url,
+            imageUrl: product.cardImageUrl,
             maxPixelSize: 500,
             imageHeight: 164,
             surface: .shopSurface,

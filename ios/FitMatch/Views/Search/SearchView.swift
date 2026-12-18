@@ -9,7 +9,7 @@ struct SearchView: View {
     @ObservedObject private var tabCoordinator = TabCoordinator.shared
     @State private var searchText: String = ""
     @FocusState private var isSearchFieldFocused: Bool
-    @FocusState private var isFollowUpFieldFocused: Bool
+    @State private var isFollowUpFieldFocused: Bool = false
     @State private var wasSearchKeyboardActive: Bool = false
     @State private var hasAutoFocused: Bool = false
     @State private var showVisualSearch: Bool = false
@@ -483,6 +483,9 @@ struct SearchView: View {
                     if dest != nil {
                         showAgentSheetFromClassic = false
                     }
+                }
+                .onDisappear {
+                    isFollowUpFieldFocused = false
                 }
             }
             .onChange(of: searchText) { _, newValue in
@@ -1275,6 +1278,8 @@ struct SearchView: View {
                     .onSubmit {
                         handleSearchOrComparison(query: searchText)
                     }
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                    .contentShape(Rectangle())
 
                 if !searchText.isEmpty {
                     Button(action: {
@@ -1308,7 +1313,7 @@ struct SearchView: View {
             .padding(.trailing, 10)
             .padding(.vertical, 9)
             .frame(minHeight: 56)
-            .shopGlassPill(interactive: true, fallbackFill: Color.white.opacity(0.92))
+            .shopGlassPill(interactive: false, fallbackFill: Color.white.opacity(0.92))
             .contentShape(Capsule())
             .onTapGesture {
                 if !isSearchFieldFocused {
@@ -3339,107 +3344,29 @@ struct SearchView: View {
     }
 
     private func followUpInputBar(isModalSheet: Bool) -> some View {
-        let bottomPad: CGFloat = {
-            if isModalSheet {
-                if (wasSearchKeyboardActive || isAnyKeyboardFocused) && keyboardObserver.effectiveKeyboardOffset > 0 {
-                    return keyboardObserver.effectiveKeyboardOffset + 8
+        FollowUpInputBarView(
+            text: $followUpInputText,
+            externalFocused: $isFollowUpFieldFocused,
+            isModalSheet: isModalSheet,
+            isBusy: isLoading || isFollowUpLoading,
+            wasSearchKeyboardActive: wasSearchKeyboardActive,
+            floatingBarBottomPadding: floatingBarBottomPadding,
+            onCameraTap: {
+                ShopHaptics.tap()
+                hideAllKeyboards()
+                if isModalSheet {
+                    showAgentSheetFromClassic = false
                 }
-                return 14
-            }
-            return floatingBarBottomPadding
-        }()
-        let hasText = !followUpInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let isBusy = isLoading || isFollowUpLoading
-        let showKeyboardDismiss = isFollowUpFieldFocused || (wasSearchKeyboardActive && keyboardObserver.isKeyboardVisible)
-
-        return HStack(spacing: 10) {
-            // Main Liquid Glass Pill Capsule
-            HStack(spacing: 10) {
-                Button(action: {
-                    ShopHaptics.tap()
-                    hideAllKeyboards()
-                    if isModalSheet {
-                        showAgentSheetFromClassic = false
-                    }
-                    showVisualSearch = true
-                }) {
-                    Image(systemName: "camera")
-                        .font(.system(size: 16.5, weight: .medium))
-                        .foregroundColor(Color(red: 95/255, green: 95/255, blue: 108/255))
-                        .frame(width: 36, height: 36)
-                        .background(Color.black.opacity(0.04))
-                        .clipShape(Circle())
-                }
-                .buttonStyle(ShopCardPressStyle.icon)
-
-                TextField(isModalSheet ? "Fai un'altra domanda..." : "Fai una domanda di follow-up...", text: $followUpInputText)
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundColor(.shopDark)
-                    .focused($isFollowUpFieldFocused)
-                    .submitLabel(.send)
-                    .onSubmit {
-                        sendFollowUp()
-                    }
-                    .disabled(isBusy)
-
-                if hasText {
-                    Button(action: {
-                        followUpInputText = ""
-                    }) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 16))
-                            .foregroundColor(Color(red: 170/255, green: 170/255, blue: 180/255))
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                }
-
-                Button(action: {
-                    ShopHaptics.tap()
-                    sendFollowUp()
-                }) {
-                    Circle()
-                        .fill((hasText && !isBusy) ? Color.shopPurple : Color.shopSurfaceElevated)
-                        .frame(width: 36, height: 36)
-                        .overlay(
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 14.5, weight: .bold))
-                                .foregroundColor((hasText && !isBusy) ? .white : Color(red: 145/255, green: 145/255, blue: 156/255))
-                        )
-                        .shadow(color: (hasText && !isBusy) ? Color.shopPurple.opacity(0.24) : .clear, radius: 6, y: 2)
-                }
-                .buttonStyle(ShopCardPressStyle.icon)
-                .disabled(!hasText || isBusy)
-            }
-            .padding(.leading, 10)
-            .padding(.trailing, 10)
-            .padding(.vertical, 9)
-            .frame(minHeight: 56)
-            .shopGlassPill(interactive: true, fallbackFill: Color.white.opacity(0.92))
-
-            // Separate Circular X Button ONLY while keyboard/focus is active (or modal dismiss)
-            if showKeyboardDismiss {
-                Button(action: {
-                    ShopHaptics.tap()
-                    hideAllKeyboards()
-                }) {
-                    ZStack {
-                        Color.clear
-                        Image(systemName: "xmark")
-                            .font(.system(size: 15.5, weight: .semibold))
-                            .foregroundColor(.shopDark)
-                    }
-                    .frame(width: 56, height: 56)
-                    .contentShape(Circle())
-                    .shopGlassCircle(interactive: true, fallbackFill: Color.white.opacity(0.94))
-                }
-                .buttonStyle(ShopCardPressStyle.icon)
-                .contentShape(Circle())
-                .transition(.scale.combined(with: .opacity))
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, bottomPad)
-        .animation(.easeOut(duration: 0.22), value: showKeyboardDismiss)
+                showVisualSearch = true
+            },
+            onSubmit: {
+                sendFollowUp()
+            },
+            onDismissKeyboard: {
+                hideAllKeyboards()
+            },
+            keyboardObserver: keyboardObserver
+        )
     }
 
     private func hideAllKeyboards() {
@@ -4411,6 +4338,153 @@ struct SearchView: View {
 }
 
 // MARK: - Bottom Scrim & Structured ChatGPT Markdown Renderer
+private struct FollowUpInputBarView: View {
+    @Binding var text: String
+    @Binding var externalFocused: Bool
+    let isModalSheet: Bool
+    let isBusy: Bool
+    let wasSearchKeyboardActive: Bool
+    let floatingBarBottomPadding: CGFloat
+    let onCameraTap: () -> Void
+    let onSubmit: () -> Void
+    let onDismissKeyboard: () -> Void
+    @ObservedObject var keyboardObserver: KeyboardObserver
+
+    @FocusState private var isFieldFocused: Bool
+
+    var body: some View {
+        let bottomPad: CGFloat = {
+            if isModalSheet {
+                if (isFieldFocused || keyboardObserver.isKeyboardVisible) && keyboardObserver.effectiveKeyboardOffset > 0 {
+                    return keyboardObserver.effectiveKeyboardOffset + 8
+                }
+                return 14
+            }
+            return floatingBarBottomPadding
+        }()
+        let hasText = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let showKeyboardDismiss = isFieldFocused || (
+            isModalSheet
+                ? keyboardObserver.isKeyboardVisible
+                : (wasSearchKeyboardActive && keyboardObserver.isKeyboardVisible)
+        )
+
+        return HStack(spacing: 10) {
+            // Main Liquid Glass Pill Capsule (interactive: false prevents iOS 26 glass from swallowing TextField taps)
+            HStack(spacing: 10) {
+                Button(action: onCameraTap) {
+                    Image(systemName: "camera")
+                        .font(.system(size: 16.5, weight: .medium))
+                        .foregroundColor(Color(red: 95/255, green: 95/255, blue: 108/255))
+                        .frame(width: 36, height: 36)
+                        .background(Color.black.opacity(0.04))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(ShopCardPressStyle.icon)
+
+                TextField(isModalSheet ? "Fai un'altra domanda..." : "Fai una domanda di follow-up...", text: $text)
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundColor(.shopDark)
+                    .focused($isFieldFocused)
+                    .submitLabel(.send)
+                    .onSubmit {
+                        onSubmit()
+                    }
+                    .disabled(isBusy)
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if !isBusy && !isFieldFocused {
+                            isFieldFocused = true
+                        }
+                    }
+
+                if hasText {
+                    Button(action: {
+                        text = ""
+                    }) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 16))
+                            .foregroundColor(Color(red: 170/255, green: 170/255, blue: 180/255))
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
+
+                Button(action: {
+                    ShopHaptics.tap()
+                    onSubmit()
+                }) {
+                    Circle()
+                        .fill((hasText && !isBusy) ? Color.shopPurple : Color.shopSurfaceElevated)
+                        .frame(width: 36, height: 36)
+                        .overlay(
+                            Image(systemName: "arrow.up")
+                                .font(.system(size: 14.5, weight: .bold))
+                                .foregroundColor((hasText && !isBusy) ? .white : Color(red: 145/255, green: 145/255, blue: 156/255))
+                        )
+                        .shadow(color: (hasText && !isBusy) ? Color.shopPurple.opacity(0.24) : .clear, radius: 6, y: 2)
+                }
+                .buttonStyle(ShopCardPressStyle.icon)
+                .disabled(!hasText || isBusy)
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 10)
+            .padding(.vertical, 9)
+            .frame(minHeight: 56)
+            .shopGlassPill(interactive: false, fallbackFill: Color.white.opacity(0.92))
+            .contentShape(Capsule())
+            .onTapGesture {
+                if !isBusy && !isFieldFocused {
+                    isFieldFocused = true
+                }
+            }
+
+            // Separate Circular X Button ONLY while keyboard/focus is active
+            if showKeyboardDismiss {
+                Button(action: {
+                    ShopHaptics.tap()
+                    isFieldFocused = false
+                    onDismissKeyboard()
+                }) {
+                    ZStack {
+                        Color.clear
+                        Image(systemName: "xmark")
+                            .font(.system(size: 15.5, weight: .semibold))
+                            .foregroundColor(.shopDark)
+                    }
+                    .frame(width: 56, height: 56)
+                    .contentShape(Circle())
+                    .shopGlassCircle(interactive: true, fallbackFill: Color.white.opacity(0.94))
+                }
+                .buttonStyle(ShopCardPressStyle.icon)
+                .contentShape(Circle())
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, bottomPad)
+        .animation(.easeOut(duration: 0.22), value: showKeyboardDismiss)
+        .onChange(of: isFieldFocused) { _, focused in
+            if externalFocused != focused {
+                externalFocused = focused
+            }
+        }
+        .onChange(of: externalFocused) { _, focused in
+            if isFieldFocused != focused {
+                isFieldFocused = focused
+            }
+        }
+        .onDisappear {
+            if isFieldFocused {
+                isFieldFocused = false
+            }
+            if externalFocused {
+                externalFocused = false
+            }
+        }
+    }
+}
+
 struct SearchBottomFadeScrim: View {
     var height: CGFloat = 172
     var solidStartLocation: CGFloat = 0.48

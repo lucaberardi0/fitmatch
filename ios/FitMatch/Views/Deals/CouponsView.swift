@@ -27,7 +27,6 @@ struct CouponsView: View {
 
     @State private var selectedStatusTab: CouponStatusTab = .active
     @State private var selectedStoreId: String? = nil
-    @State private var onlyWithCode: Bool = false
     @State private var copiedCouponId: String? = nil
     @State private var toastMessage: String? = nil
     @State private var expandedTermsIds: Set<String> = []
@@ -76,9 +75,6 @@ struct CouponsView: View {
     private var filteredCoupons: [StoreCoupon] {
         couponsMatchingStatus.filter { c in
             if let sid = selectedStoreId, c.store_id.lowercased() != sid {
-                return false
-            }
-            if onlyWithCode && !c.hasCode {
                 return false
             }
             return true
@@ -173,30 +169,6 @@ struct CouponsView: View {
                 }
 
                 Spacer()
-
-                Button(action: {
-                    ShopHaptics.tap()
-                    withAnimation(ShopMotion.pillSlide) {
-                        onlyWithCode.toggle()
-                    }
-                }) {
-                    HStack(spacing: 5) {
-                        Image(systemName: onlyWithCode ? "number.square.fill" : "number.square")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Text("Solo codici")
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    }
-                    .foregroundColor(onlyWithCode ? .shopPurple : .shopTextMuted)
-                    .padding(.horizontal, 10.5)
-                    .frame(height: 30)
-                    .background(onlyWithCode ? Color.shopPurpleLight : Color.white)
-                    .clipShape(Capsule())
-                    .overlay(
-                        Capsule()
-                            .stroke(onlyWithCode ? Color.shopPurple.opacity(0.35) : Color.shopBorder, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(ShopCardPressStyle.pill)
             }
 
             Text("Codici verificati e promo extra sui negozi partner")
@@ -734,12 +706,11 @@ struct CouponsView: View {
             accentColor: .shopPurple,
             title: visibleCouponsBase.isEmpty ? "Nessun coupon attivo" : "Nessun risultato",
             subtitle: subtitle,
-            primaryTitle: selectedStoreId != nil || onlyWithCode || selectedStatusTab != .active ? "Mostra tutti" : "Aggiorna",
+            primaryTitle: selectedStoreId != nil || selectedStatusTab != .active ? "Mostra tutti" : "Aggiorna",
             primaryIcon: "arrow.clockwise",
             onPrimaryTap: {
-                if selectedStoreId != nil || onlyWithCode || selectedStatusTab != .active {
+                if selectedStoreId != nil || selectedStatusTab != .active {
                     selectedStoreId = nil
-                    onlyWithCode = false
                     selectedStatusTab = .active
                 } else {
                     Task { await couponManager.refresh(force: true) }

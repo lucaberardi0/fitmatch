@@ -281,22 +281,39 @@ _TRAILING_TITLE_SIZE_RE = re.compile(
         | (?:(?:[234]?X{1,3}[SML]|[SML])(?:\s*/\s*(?:X{1,2}[SML]|[SML]))?)
         | (?:one\s*size|no\s*size|unica|os)
     )
+    (?:\s+(?:black|white|grey|gray|blue|red|green|yellow|beige|brown|pink|purple|orange|nero|bianco|grigio|blu|rosso|verde|giallo|male|female|men|women|unisex|uomo|donna))?
     \s*$
     """
+)
+_INLINE_PAREN_EU_SIZE_RE = re.compile(
+    r"(?i)\s*\(\s*(?:(?:size|taglia|tg\.?|eu|us|uk)\s*[:\-]?\s*)?(?P<sz>(?:3[5-9]|4[0-9])(?:\s*[12]/3|[.,]5)?)\s*\)\s*"
+)
+_INLINE_EU_LABEL_SIZE_RE = re.compile(
+    r"(?i)[\s,\-–—|•]+(?:eu|size|taglia|tg\.?)\s*[:\-]?\s*(?P<sz>(?:3[5-9]|4[0-9])(?:\s*(?:1/3|2/3|1/2)|[.,]\d+)?)(?=\s|$|[,|\-–—])"
 )
 
 
 def _strip_trailing_size_from_title(title: str) -> Tuple[str, str]:
-    """Strip trailing variant size tokens (e.g. 'Size 41 1/3', 'Taglia M') and return (clean_title, extracted_size)."""
+    """Strip variant size tokens (e.g. 'Size 41 1/3', 'Size 41 1/3 Black', 'EU 36 2/3', 'Taglia M') and return (clean_title, extracted_size)."""
     raw = (title or "").strip()
     if not raw:
         return "", ""
     m = _TRAILING_TITLE_SIZE_RE.search(raw)
-    if not m:
-        return raw, ""
-    cleaned = raw[: m.start()].strip(" \t\r\n,-–—|•")
-    extracted = (m.group("sz") or "").strip()
-    return (cleaned or raw), extracted
+    if m:
+        extracted = (m.group("sz") or "").strip()
+        cleaned = (raw[: m.start()] + raw[m.end():]).strip(" \t\r\n,-–—|•")
+        return (cleaned or raw), extracted
+    m2 = _INLINE_PAREN_EU_SIZE_RE.search(raw)
+    if m2:
+        extracted = (m2.group("sz") or "").strip()
+        cleaned = re.sub(r"\s{2,}", " ", raw[: m2.start()] + " " + raw[m2.end():]).strip(" \t\r\n,-–—|•")
+        return (cleaned or raw), extracted
+    m3 = _INLINE_EU_LABEL_SIZE_RE.search(raw)
+    if m3:
+        extracted = (m3.group("sz") or "").strip()
+        cleaned = re.sub(r"\s{2,}", " ", raw[: m3.start()] + " " + raw[m3.end():]).strip(" \t\r\n,-–—|•")
+        return (cleaned or raw), extracted
+    return raw, ""
 
 
 def _resolve_canonical_offer_product_id(row: Dict[str, Any], store_id: str) -> str:
@@ -400,6 +417,7 @@ def _is_relevant_sportswear_row(
     normalizer: ProductNormalizer,
     crawler: CategoryCrawler,
     url: str,
+    available_sizes: Optional[List[str]] = None,
 ) -> Tuple[bool, str]:
     """Filter out non-sport fashion/lifestyle junk while keeping shoes, sportswear, sneakers & gear."""
     if not title or len(title.strip()) < 4:
@@ -407,7 +425,7 @@ def _is_relevant_sportswear_row(
     if normalizer.is_non_sport_junk(title):
         return False, "non_sport"
 
-    cat = crawler._detect_category(f"{title} {category_hint}".strip(), url=url)
+    cat = crawler._detect_category(f"{title} {category_hint}".strip(), url=url, available_sizes=available_sizes)
     if cat == "non_sport":
         return False, "non_sport"
     return True, cat
@@ -619,7 +637,8 @@ class AwinFeedImporter:
                 skipped_invalid += 1
                 continue
 
-            brand = _ci_get(row, "brand_name", "brand", "merchant_brand") or self.normalizer.extract_brand(title)
+            raw_brand = _ci_get(row, "brand_name", "brand", "merchant_brand")
+            brand = self.normalizer.canonicalize_brand(raw_brand, title, url=merchant_url)
             full_title = (
                 f"{brand} {title}"
                 if brand and brand.lower() not in title.lower()
@@ -663,7 +682,9 @@ class AwinFeedImporter:
             for field_val in raw_fields:
                 if not field_val:
                     continue
-                for piece in re.split(r"[,|]", field_val):
+                # Split multi-URL fields on pipe or comma ONLY when followed by a new http(s):// URL
+                # so commas inside CDN transform paths (e.g. Adidas w_1080,h_1080,f_auto) are NEVER truncated!
+                for piece in re.split(r"\s*\|\s*|,\s*(?=https?://)", field_val):
                     p_clean = piece.strip()
                     if not p_clean:
                         continue
@@ -716,16 +737,18 @@ class AwinFeedImporter:
         skipped_non_sport = 0
 
         for prod in grouped.values():
+            gender_src = f"{prod.title} {prod.gender_hint}".strip()
+            gender = self.normalizer.extract_gender(gender_src, prod.url)
+            size_gender = "women" if is_female_context(gender=gender, title=gender_src) else None
+            # Pre-normalize sizes without category so UK/US shoe sizes can inform footwear detection
+            pre_sizes = _normalize_feed_sizes(prod.raw_sizes, store_id=store_id, gender=size_gender, category=None)
             ok, category = _is_relevant_sportswear_row(
-                prod.title, prod.category_hint, self.normalizer, self.crawler, prod.url
+                prod.title, prod.category_hint, self.normalizer, self.crawler, prod.url, available_sizes=pre_sizes
             )
             if not ok:
                 skipped_non_sport += 1
                 continue
 
-            gender_src = f"{prod.title} {prod.gender_hint}".strip()
-            gender = self.normalizer.extract_gender(gender_src, prod.url)
-            size_gender = "women" if is_female_context(gender=gender, title=gender_src) else None
             sizes = _normalize_feed_sizes(prod.raw_sizes, store_id=store_id, gender=size_gender, category=category)
 
             offer = Offer(
@@ -744,13 +767,20 @@ class AwinFeedImporter:
             )
 
             cluster_key = self.normalizer.extract_cluster_key(offer)
-            canonical_base, _ = self.normalizer.clean_title(offer.title)
-            brand_clean = prod.brand or self.normalizer.extract_brand(offer.title)
+            brand_clean = self.normalizer.canonicalize_brand(prod.brand, offer.title, url=prod.url)
+            canonical_base, _ = self.normalizer.clean_title(offer.title, brand_clean)
             canonical = (
                 f"{brand_clean} {canonical_base.title()}"
                 if brand_clean and brand_clean.lower() not in canonical_base.lower()
                 else canonical_base.title()
             )
+            if brand_clean:
+                canonical = re.sub(
+                    r"^(" + re.escape(brand_clean) + r"\s+)+",
+                    f"{brand_clean} ",
+                    canonical,
+                    flags=re.IGNORECASE,
+                ).strip()
             by_category[category].append({
                 "cluster_key": cluster_key,
                 "canonical_name": canonical,

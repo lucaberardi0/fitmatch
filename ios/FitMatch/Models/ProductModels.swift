@@ -707,14 +707,34 @@ struct Offer: Identifiable, Codable, Hashable {
         return String(format: "-%.0f%%", discount_pct)
     }
 
+    static func isValidProductImageURL(_ raw: String?) -> Bool {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return false
+        }
+        let lower = trimmed.lowercased()
+        guard lower.hasPrefix("http://") || lower.hasPrefix("https://") else {
+            return false
+        }
+        if lower.range(of: #"(?:no[-_]?image|default[-_]?img|missing[-_]?image|/blank\.|/spacer\.|/1x1\.|blank\.gif|pixel\.gif|spacer\.gif|placeholder)"#, options: .regularExpression) != nil {
+            return false
+        }
+        if lower.range(of: #"(?:/images/w_\d+|/image/upload/[^/]+|/cdn-cgi/image/[^/]+)$|/a/images/[^/]+\/u_[0-9a-f-]+(?:\?|$)"#, options: .regularExpression) != nil {
+            return false
+        }
+        return true
+    }
+
     var allImages: [String] {
         var imgs: [String] = []
-        if let primary = image_url, !primary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let primary = image_url?.trimmingCharacters(in: .whitespacesAndNewlines), Offer.isValidProductImageURL(primary) {
             imgs.append(primary)
         }
         if let g = gallery_images {
-            for img in g where !img.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                if !imgs.contains(img) { imgs.append(img) }
+            for img in g {
+                let clean = img.trimmingCharacters(in: .whitespacesAndNewlines)
+                if Offer.isValidProductImageURL(clean) && !imgs.contains(clean) {
+                    imgs.append(clean)
+                }
             }
         }
         return imgs
@@ -787,12 +807,15 @@ struct MatchedProduct: Identifiable, Codable, Hashable {
 
     var allImages: [String] {
         var imgs: [String] = []
-        if let primary = image_url, !primary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let primary = image_url?.trimmingCharacters(in: .whitespacesAndNewlines), Offer.isValidProductImageURL(primary) {
             imgs.append(primary)
         }
         if let g = gallery_images {
-            for img in g where !img.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                if !imgs.contains(img) { imgs.append(img) }
+            for img in g {
+                let clean = img.trimmingCharacters(in: .whitespacesAndNewlines)
+                if Offer.isValidProductImageURL(clean) && !imgs.contains(clean) {
+                    imgs.append(clean)
+                }
             }
         }
         for o in offers {
@@ -912,7 +935,7 @@ struct MatchedProduct: Identifiable, Codable, Hashable {
         if let offerImg = primaryOffer?.allImages.first, !offerImg.isEmpty {
             return offerImg
         }
-        if let img = image_url?.trimmingCharacters(in: .whitespacesAndNewlines), !img.isEmpty {
+        if let img = image_url?.trimmingCharacters(in: .whitespacesAndNewlines), Offer.isValidProductImageURL(img) {
             return img
         }
         return allImages.first
@@ -1512,12 +1535,15 @@ struct StoreShowcaseProduct: Identifiable, Codable, Hashable {
 
     var allImages: [String] {
         var imgs: [String] = []
-        if let primary = image_url, !primary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let primary = image_url?.trimmingCharacters(in: .whitespacesAndNewlines), Offer.isValidProductImageURL(primary) {
             imgs.append(primary)
         }
         if let g = gallery_images {
-            for img in g where !img.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                if !imgs.contains(img) { imgs.append(img) }
+            for img in g {
+                let clean = img.trimmingCharacters(in: .whitespacesAndNewlines)
+                if Offer.isValidProductImageURL(clean) && !imgs.contains(clean) {
+                    imgs.append(clean)
+                }
             }
         }
         return imgs

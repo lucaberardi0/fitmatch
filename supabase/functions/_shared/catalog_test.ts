@@ -1,8 +1,10 @@
 import {
+  brandMatchesFamily,
   buildCanonicalMergeKey,
   buildCatalogSearchTerms,
   buildSizeVariantsForSql,
   cleanDisplayProductName,
+  computeBestCouponForOffer,
   detectExplicitProductType,
   detectSingleProductType,
   detectSubBrand,
@@ -23,6 +25,7 @@ import {
   isBroadeningFollowUp,
   isFringeShoeResidueOffer,
   isProductCompatible,
+  isValidImageUrl,
   type MatchedProductOut,
   matchesResolvedModel,
   mergeResolvedModelResults,
@@ -33,9 +36,12 @@ import {
   offerMatchesGender,
   parseResolvedModelsPayload,
   type ResolvedModelCandidate,
+  resolveStoreById,
   sanitizeOfferSizesForCategory,
   sortByGenerationProximity,
   sortOffersForUsableBestPrice,
+  stripStoreMentions,
+  tokenMatchesText,
   type OfferOut,
 } from "./catalog.ts";
 
@@ -1796,5 +1802,329 @@ Deno.test("Web-Grounded Model Resolution: descriptive detector, payload parser, 
     ),
     false,
     "Short sleeve tee rejected for long_sleeve_top",
+  );
+});
+
+Deno.test("Systemic overhaul: all 27 stores, stripStoreMentions, contrastive negation & feature negation", () => {
+  // Missing live stores now recognized
+  assertEq(extractStoreFilter("Adidas bw army su solebox")?.id, "solebox", "solebox");
+  assertEq(extractStoreFilter("Sneakers su Footpatrol")?.id, "footpatrol", "footpatrol");
+  assertEq(extractStoreFilter("Scarpe Nike su BSTN")?.id, "bstn", "bstn");
+  assertEq(extractStoreFilter("Scarpe su i-Run")?.id, "irun", "i-Run");
+  assertEq(extractStoreFilter("Giacca su all4cycling")?.id, "all4cycling", "all4cycling");
+  assertEq(extractStoreFilter("Bici su evolutionbikes")?.id, "evolutionbikes", "evolutionbikes");
+  assertEq(extractStoreFilter("Scarpe su nike.com")?.id, "nike", "nike.com context-gated");
+  assertEq(extractStoreFilter("Scarpe su adidas.it")?.id, "adidas", "adidas.it context-gated");
+  assertEq(extractStoreFilter("Scarpe su puma.com")?.id, "puma", "puma.com context-gated");
+  assertEq(extractStoreFilter("Scarpe adidas")?.id ?? null, null, "bare brand 'adidas' MUST NOT trigger store filter");
+  assertEq(extractStoreFilter("Scarpe nike")?.id ?? null, null, "bare brand 'nike' MUST NOT trigger store filter");
+  assertEq(extractStoreFilter("Racchetta su smashinn")?.id, "tradeinn", "Tradeinn sub-store smashinn");
+  assertEq(extractStoreFilter("Occhiali su snowinn")?.id, "tradeinn", "Tradeinn sub-store snowinn");
+  assertEq(resolveStoreById("solebox")?.label, "Solebox", "resolveStoreById solebox");
+  assertEq(resolveStoreById("footpatrol")?.label, "Footpatrol", "resolveStoreById footpatrol");
+
+  // stripStoreMentions removes store prepositions cleanly
+  const stripped = stripStoreMentions("Adidas bw army su solebox");
+  assert(!/solebox/i.test(stripped), `stripStoreMentions should remove solebox: ${stripped}`);
+  assert(/bw army/i.test(stripped), `stripStoreMentions should preserve model tokens: ${stripped}`);
+
+  // Contrastive negation stops at "ma" / "però" / "invece" / "solo su"
+  assertEq(extractExcludedStores("non su Cisalfa ma su Decathlon").map((s) => s.id), ["cisalfa"], "excludes only Cisalfa");
+  assertEq(extractStoreFilter("non su Cisalfa ma su Decathlon")?.id, "decathlon", "keeps Decathlon as target store");
+
+  // Feature negation + store filter
+  assertEq(extractExcludedBrands("scarpe senza gore-tex su Solebox"), [], "senza gore-tex is NOT excluded brand");
+  assertEq(extractStoreFilter("scarpe senza gore-tex su Solebox")?.id, "solebox", "still captures Solebox");
+  assertEq(extractExcludedBrands("scarpe running non Nike sotto 130 euro"), ["Nike"], "excludes Nike");
+  assertEq(extractExcludedBrands("scarpe non Nike ma Adidas"), ["Nike"], "excludes Nike only before contrastive 'ma'");
+});
+
+Deno.test("Systemic overhaul: brand family matching, Unicode boundaries & collision guards", () => {
+  // Brand families
+  assertEq(brandMatchesFamily("adidas Originals", "adidas Originals BW Army", "Adidas"), true, "adidas Originals matches Adidas family");
+  assertEq(brandMatchesFamily("ASICS SportStyle", "ASICS GEL-NYC", "Asics"), true, "ASICS SportStyle matches Asics family");
+  assertEq(brandMatchesFamily("On Running", "On Cloudmonster", "On"), true, "On Running matches On family");
+  assertEq(brandMatchesFamily("Nike Jordan", "Nike Air Jordan 1", "Jordan"), true, "Nike Jordan matches Jordan family");
+  assertEq(brandMatchesFamily("MM6 Maison Margiela", "MM6 x Salomon", "Maison Margiela"), true, "MM6 Maison Margiela matches Maison Margiela");
+  assertEq(brandMatchesFamily("Nike", "Nike Pegasus 41", "Adidas"), false, "Nike does not match Adidas");
+
+  // Accented / punctuation brands & collision guards
+  assertEq(extractBrand("Maglia Alé ciclismo"), "Alé", "Unicode Alé brand detected");
+  assertEq(extractBrand("Occhiali RH+"), "RH+", "RH+ brand detected");
+  assertEq(extractBrand("Adidas Stan Smith"), "Adidas", "Stan Smith must NOT collide with Smith");
+  assertEq(extractAllBrands("Adidas Stan Smith").includes("Smith"), false, "Stan Smith never extracts Smith");
+  assertEq(extractAllBrands("Jordan Travis Scott").includes("Scott"), false, "Travis Scott never extracts Scott");
+  assertEq(extractAllBrands("Sella Brooks England").includes("Brooks"), false, "Brooks England never extracts Brooks");
+  assertEq(extractAllBrands("Scarpe da corsa 361€").includes("361°"), false, "361€ never extracts 361°");
+  assertEq(extractAllBrands("Fascia headband per running").includes("Head"), false, "headband never extracts Head");
+  assertEq(extractAllBrands("Adidas BW Army Polar Blue").includes("Polar"), false, "Polar Blue never extracts Polar");
+  assertEq(extractBrand("Scarpe da corsa On"), "On", "Scarpe da corsa On extracts On");
+});
+
+Deno.test("Systemic overhaul: fuzzy matching, entity extraction, modelFamilyKey & typo safety", () => {
+  // 1-edit fuzzy matching on >=5 char non-numeric tokens
+  assertEq(tokenMatchesText("devon", "Adidas Bw Army Decon"), "fuzzy", "devon -> decon fuzzy match");
+  assertEq(tokenMatchesText("decon", "Adidas Bw Army Decon"), "exact", "decon -> decon exact match");
+  assertEq(tokenMatchesText("pegasus", "Adidas Bw Army Decon"), "none", "pegasus -> bw army none");
+  assertEq(tokenMatchesText("245", "Garmin Forerunner 255"), "none", "numeric tokens NEVER fuzzy match");
+
+  // Entity tokens keep model numbers and strip store mentions
+  assertEq(extractSpecificEntityTokens("Adidas bw army su solebox", "Adidas"), ["bw", "army"], "bw army without solebox");
+  assertEq(extractSpecificEntityTokens("Garmin 245", "Garmin"), ["245"], "Garmin 245 keeps 245");
+  assertEq(extractSpecificEntityTokens("Nike Air Max 90", "Nike"), ["air", "max", "90"], "Air Max 90 keeps max and 90");
+  assertEq(extractSpecificEntityTokens("Brooks Ghost Max 2", "Brooks"), ["ghost", "max", "2"], "Ghost Max 2 keeps max and 2");
+
+  // Multi-word brands diversify cleanly in modelFamilyKey
+  const nb1 = {
+    canonical_name: "New Balance Fresh Foam 1080 v14",
+    brand: "New Balance",
+  } as MatchedProductOut;
+  const nb2 = {
+    canonical_name: "New Balance FuelCell Rebel v4",
+    brand: "New Balance",
+  } as MatchedProductOut;
+  assert(
+    modelFamilyKey(nb1) !== modelFamilyKey(nb2),
+    `Expected distinct modelFamilyKey for NB 1080 vs Rebel: ${modelFamilyKey(nb1)} vs ${modelFamilyKey(nb2)}`,
+  );
+  const ls1 = {
+    canonical_name: "La Sportiva Bushido III",
+    brand: "La Sportiva",
+  } as MatchedProductOut;
+  const ls2 = {
+    canonical_name: "La Sportiva Prodigio Pro",
+    brand: "La Sportiva",
+  } as MatchedProductOut;
+  assert(
+    modelFamilyKey(ls1) !== modelFamilyKey(ls2),
+    `Expected distinct modelFamilyKey for La Sportiva Bushido vs Prodigio: ${modelFamilyKey(ls1)} vs ${modelFamilyKey(ls2)}`,
+  );
+});
+
+Deno.test("Systemic overhaul: isProductCompatible URL/bundle/category guards & coupon computation", () => {
+  // Polar Blue shoe NOT rejected by Polar watch brand
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Saucony Ride 18",
+        brand: "Saucony",
+        category: "shoes",
+        gender: "Uomo",
+        best_price: 120,
+        offers: [{ title: "Saucony Ride 18 - Polar Blue", url: "https://example.com/ride-18-polar-blue" }],
+      },
+      "shoes",
+      "scarpe saucony",
+    ),
+    true,
+    "Polar Blue colorway shoe is compatible",
+  );
+  // Watch bundled with strap accepted
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Garmin Forerunner 265 con cinturino in silicone",
+        brand: "Garmin",
+        category: "gps_watch",
+        gender: "Unisex",
+        best_price: 399,
+        offers: [{ title: "Garmin Forerunner 265 con cinturino in silicone", url: "https://example.com/fr265" }],
+      },
+      "gps_watch",
+      "garmin forerunner 265",
+    ),
+    true,
+    "Watch with strap bundle accepted as gps_watch",
+  );
+  // HRM listing compatible watches accepted
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Garmin HRM-Pro Plus fascia cardio compatibile Forerunner",
+        brand: "Garmin",
+        category: "sensor",
+        gender: "Unisex",
+        best_price: 99,
+        offers: [{ title: "Garmin HRM-Pro Plus fascia cardio compatibile Forerunner", url: "https://example.com/hrm-pro-plus" }],
+      },
+      "heart_rate_monitor",
+      "garmin hrm pro fascia cardio",
+    ),
+    true,
+    "HRM mentioning compatible watch accepted",
+  );
+  // Bike computer with mount bundle accepted
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Garmin Edge 540 con supporto frontale",
+        brand: "Garmin",
+        category: "gear",
+        gender: "Unisex",
+        best_price: 329,
+        offers: [{ title: "Garmin Edge 540 con supporto frontale", url: "https://example.com/edge-540" }],
+      },
+      "bike_computer",
+      "ciclocomputer garmin edge 540",
+    ),
+    true,
+    "Edge 540 with mount accepted as bike_computer",
+  );
+  // Eyewear with case accepted
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Oakley Sutro con custodia rigida",
+        brand: "Oakley",
+        category: "cycling",
+        gender: "Unisex",
+        best_price: 139,
+        offers: [{ title: "Oakley Sutro con custodia rigida", url: "https://example.com/sutro" }],
+      },
+      "eyewear",
+      "occhiali oakley sutro",
+    ),
+    true,
+    "Oakley Sutro with case accepted as eyewear",
+  );
+  // Gloves allowed under headwear? Wait: allowed categories include gloves
+  assert(
+    (getAllowedCategoriesForProductType("headwear") ?? []).includes("gloves"),
+    "headwear allowed categories include gloves",
+  );
+
+  // Coupon computation respects store, sale/full-price, min_spend, expiry and computes estimated_price
+  const best = computeBestCouponForOffer(
+    {
+      store_id: "solebox",
+      price: 67.89,
+      original_price: 149.99,
+      discount_pct: 55,
+      is_free_shipping: false,
+      shipping_cost: 9.99,
+    },
+    { brand: "Adidas", category: "shoes", canonical_name: "Adidas BW Army Decon" },
+    [
+      {
+        id: "c1",
+        store_id: "solebox",
+        code: null,
+        title: "CHRISTMAS SALE - 30% OFF*!",
+        discount_type: "percent",
+        discount_value: 30,
+        min_spend: null,
+        only_sale_items: true,
+        only_full_price: false,
+        applies_to_brands: [],
+        excluded_brands: [],
+        applies_to_categories: [],
+        match_confidence: "conditional",
+        ends_at: "2099-01-01T00:00:00Z",
+      },
+      {
+        id: "c2",
+        store_id: "bstn",
+        code: "BIG50",
+        title: "50% OFF BSTN",
+        discount_type: "percent",
+        discount_value: 50,
+        min_spend: null,
+        only_sale_items: false,
+        only_full_price: false,
+        applies_to_brands: [],
+        excluded_brands: [],
+        applies_to_categories: [],
+        match_confidence: "store_wide",
+        ends_at: "2099-01-01T00:00:00Z",
+      },
+    ],
+  );
+  assert(best != null, "Should return matching Solebox coupon");
+  assertEq(best?.discount_pct, 30, "Best Solebox coupon is 30%");
+  assertEq(best?.estimated_price, 47.52, "Estimated price matches €47.52");
+});
+
+Deno.test("Invariant: allowed and blocked categories never overlap for any ProductType", () => {
+  const allProductTypes = [
+    "leggings_tights", "shorts", "pants", "long_sleeve_top", "short_sleeve_top",
+    "singlet_top", "top", "jacket", "socks", "headwear", "heart_rate_monitor",
+    "bike_computer", "gps_watch", "eyewear", "hydration", "shoes", "trail_shoes",
+    "padel_racket", "tennis_racket", "football_boots", "basketball_shoes",
+    "padel_shoes", "tennis_shoes", "volleyball_shoes", "swim", "winter_sports",
+    "nutrition", "smart_trainer",
+  ] as const;
+  for (const pt of allProductTypes) {
+    const allowed = new Set(getAllowedCategoriesForProductType(pt) ?? []);
+    const blocked = new Set(getBlockedCategoriesForProductType(pt) ?? []);
+    const overlap = [...allowed].filter((c) => blocked.has(c));
+    assertEq(
+      overlap,
+      [],
+      `ProductType '${pt}' has contradictory allowed ∩ blocked categories: ${JSON.stringify(overlap)}`,
+    );
+  }
+});
+
+Deno.test("E2E benchmark regressions: store preposition brand strip, 'ma' stopword, no road flagships on store/lifestyle browse", () => {
+  assertEq(
+    extractBrand("Scarpe non su Cisalfa ma su Decathlon"),
+    null,
+    "store preposition 'su Decathlon' must NOT lock brand='Decathlon'",
+  );
+  assertEq(
+    extractBrand("Scarpe Decathlon"),
+    "Decathlon",
+    "bare brand/store 'Scarpe Decathlon' still extracts brand='Decathlon'",
+  );
+  assertEq(
+    extractSpecificEntityTokens("Scarpe non su Cisalfa ma su Decathlon", null),
+    [],
+    "Italian conjunction 'ma' must NOT become an entity token",
+  );
+  const footpatrolTerms = buildCatalogSearchTerms({
+    rawQuery: "Sneakers su Footpatrol",
+    productType: "shoes",
+    hasStoreFilter: true,
+  });
+  const joined = footpatrolTerms.join(" | ").toLowerCase();
+  assert(!joined.includes("novablast"), `Should NOT inject road flagship novablast on store browse: ${joined}`);
+  assert(!joined.includes("brooks ghost"), `Should NOT inject road flagship brooks ghost on store browse: ${joined}`);
+  assert(!joined.includes("hoka clifton"), `Should NOT inject road flagship hoka clifton on store browse: ${joined}`);
+
+  // Single refurbished offer in a cluster must NOT nuke brand-new offers
+  assertEq(
+    isProductCompatible(
+      {
+        canonical_name: "Garmin Edge 840 Solar",
+        brand: "Garmin",
+        category: "cycling",
+        gender: "Unisex",
+        best_price: 399,
+        offers: [
+          { title: "Garmin Edge 840 Solar Ricondizionato", url: "https://example.com/refurb" },
+          { title: "Garmin Edge 840 Solar - Ciclocomputer - Nero", url: "https://example.com/new" },
+        ],
+      },
+      "bike_computer",
+      "Garmin 840",
+    ),
+    true,
+    "1 refurbished offer must NOT reject brand-new Garmin Edge 840 Solar cluster",
+  );
+});
+
+Deno.test("Image URL sanitization rejects truncated CDN transforms & placeholders while keeping valid comma-transform and -blank.webp URLs", () => {
+  assertEq(isValidImageUrl("https://assets.adidas.com/images/w_1080"), false, "truncated Adidas URL rejected");
+  assertEq(isValidImageUrl("https://product.alltricks.com/merch/no-image-v2.jpg"), false, "Alltricks no-image placeholder rejected");
+  assertEq(isValidImageUrl("https://static.nike.com/a/images/c_limit%2Ch_2500%2Cw_2500%2Cf_png/u_9ddf04c7-2a9a-4d76-add1-d15af8f0263d?a=1"), false, "incomplete Nike template URL rejected");
+  assertEq(
+    isValidImageUrl("https://assets.adidas.com/images/w_1080,h_1080,f_auto,q_auto:sensitive,fl_lossy/a90c608a97f7488690fd8be05452ce1f_9366/Scarpe_R71_Verde_IH1326_01_standard.jpg"),
+    true,
+    "full Adidas comma-transform URL accepted",
+  );
+  assertEq(
+    isValidImageUrl("https://www.tradeinn.com/f/14047/140474202/pentagon-felpa-hawk-blank.webp"),
+    true,
+    "real Tradeinn -blank.webp filename accepted",
   );
 });
