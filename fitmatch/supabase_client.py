@@ -3326,13 +3326,15 @@ class SupabaseClient:
             "formatted_review_count": store_data.get("formatted_review_count"),
             "card_theme": store_data.get("card_theme", "white"),
             "accent_color": store_data.get("accent_color"),
-            "logo_url": store_data.get("logo_url"),
             "base_url": store_data.get("base_url"),
             "free_shipping_threshold": store_data.get("free_shipping_threshold"),
             "standard_shipping_cost": store_data.get("standard_shipping_cost"),
             "courier": store_data.get("courier"),
             "updated_at": datetime.now(timezone.utc).isoformat()
         }
+        logo_url = str(store_data.get("logo_url") or "").strip()
+        if logo_url:
+            payload["logo_url"] = logo_url
         awin_mid = str(store_data.get("awin_merchant_id") or "").strip()
         if awin_mid and awin_mid.isdigit():
             payload["awin_merchant_id"] = awin_mid

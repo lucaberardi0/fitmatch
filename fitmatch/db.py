@@ -1909,7 +1909,7 @@ class Database:
                     formatted_review_count = excluded.formatted_review_count,
                     card_theme = excluded.card_theme,
                     accent_color = excluded.accent_color,
-                    logo_url = excluded.logo_url,
+                    logo_url = COALESCE(NULLIF(TRIM(excluded.logo_url), ''), stores.logo_url),
                     base_url = excluded.base_url,
                     free_shipping_threshold = excluded.free_shipping_threshold,
                     standard_shipping_cost = excluded.standard_shipping_cost,

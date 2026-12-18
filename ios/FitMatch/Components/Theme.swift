@@ -504,13 +504,7 @@ struct ShopStoreLogo: View {
                             .stroke(hasRedRing ? Color(red: 225/255, green: 55/255, blue: 45/255) : Color.shopBorder, lineWidth: hasRedRing ? 1.6 : 0.8)
                     )
 
-                if let asset = assetName, let uiImage = UIImage(named: asset) {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: size * 0.84, height: size * 0.84)
-                        .clipShape(Circle())
-                } else if let logoURL = remoteLogoURL {
+                if let logoURL = remoteLogoURL {
                     ShopCachedAsyncImage(url: logoURL, maxPixelSize: max(120, size * 3)) { phase in
                         if let img = phase.image {
                             img

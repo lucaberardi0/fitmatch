@@ -29,7 +29,7 @@ class PumaScraper(BaseScraper):
     standard_shipping_cost = 4.95
     courier = "DHL"
     country = "IT"
-    logo_url = "https://eu.puma.com/assets/logo-puma-black.png"
+    logo_url = "https://goopfdvnqhdmsoutkldp.supabase.co/storage/v1/object/public/store-logos/puma.png"
 
     _TOKEN_TTL_SECONDS = 1200  # 20 minutes
 
