@@ -379,6 +379,12 @@ struct ShopStoreLogo: View {
         if s.contains("nonsolosport") { return "NS" }
         if s.contains("intersport") { return "IS" }
         if s.contains("bshopzone") { return "BZ" }
+        if s.contains("solebox") { return "SB" }
+        if s.contains("bstn") { return "BS" }
+        if s.contains("footpatrol") { return "FP" }
+        if s.contains("all4cycling") { return "A4" }
+        if s.contains("evolution") { return "EB" }
+        if s.contains("i-run") || s == "irun" { return "IR" }
         if s.contains("nike") { return "NK" }
         if s.contains("adidas") { return "AD" }
         if s.contains("puma") { return "PM" }
@@ -413,6 +419,12 @@ struct ShopStoreLogo: View {
         if s.contains("nonsolosport") { return Color(red: 29/255, green: 29/255, blue: 27/255) }
         if s.contains("intersport") { return Color(red: 226/255, green: 0/255, blue: 26/255) }
         if s.contains("bshopzone") { return Color(red: 46/255, green: 125/255, blue: 50/255) }
+        if s.contains("solebox") { return Color(red: 17/255, green: 17/255, blue: 17/255) }
+        if s.contains("bstn") { return Color(red: 26/255, green: 26/255, blue: 28/255) }
+        if s.contains("footpatrol") { return Color(red: 28/255, green: 28/255, blue: 30/255) }
+        if s.contains("all4cycling") { return Color(red: 215/255, green: 38/255, blue: 38/255) }
+        if s.contains("evolution") { return Color(red: 30/255, green: 64/255, blue: 175/255) }
+        if s.contains("i-run") || s == "irun" { return Color(red: 230/255, green: 81/255, blue: 0/255) }
         if s.contains("nike") { return Color(red: 98/255, green: 125/255, blue: 86/255) }
         if s.contains("adidas") { return Color(red: 17/255, green: 17/255, blue: 17/255) }
         if s.contains("puma") { return Color(red: 24/255, green: 24/255, blue: 24/255) }

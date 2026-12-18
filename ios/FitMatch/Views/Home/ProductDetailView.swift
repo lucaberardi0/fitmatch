@@ -1674,14 +1674,27 @@ struct ProductDetailView: View {
         let isCopied = copiedCouponId == coupon.id
         let isTermsExpanded = expandedCouponTermsId == coupon.id
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        let logoUrl = offer.flatMap { off in
+            DynamicCatalogRegistry.shared.storeItem(for: off.store_id)?.logo_url
+                ?? DynamicCatalogRegistry.shared.storeItem(for: off.store_name)?.logo_url
+        }
+
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                ShopStoreLogo(
+                    storeName: coupon.store_name,
+                    showVerified: false,
+                    showLabel: false,
+                    size: 24,
+                    logoURL: logoUrl
+                )
+
                 Text(coupon.formattedDiscountBadge)
                     .font(.system(size: 11.5, weight: .heavy, design: .rounded))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 8.5)
+                    .foregroundColor(.shopPurple)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 3.5)
-                    .background(Color.shopPurple)
+                    .background(Color.shopPurpleLight)
                     .clipShape(Capsule())
 
                 Text(res.eligibilityReason)
@@ -1731,13 +1744,13 @@ struct ProductDetailView: View {
                                 .foregroundColor(.shopDark)
                         }
                         .padding(.horizontal, 11)
-                        .frame(height: 34)
-                        .background(isCopied ? Color.shopGreenLight : Color.white)
+                        .frame(height: 36)
+                        .background(isCopied ? Color.shopGreenLight : Color.shopPurpleLight.opacity(0.45))
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .strokeBorder(style: StrokeStyle(lineWidth: 1.1, dash: isCopied ? [] : [4, 3]))
-                                .foregroundColor(isCopied ? Color.shopGreen.opacity(0.6) : Color.shopPurple.opacity(0.5))
+                                .foregroundColor(isCopied ? Color.shopGreen.opacity(0.6) : Color.shopPurple.opacity(0.45))
                         )
                     }
                     .buttonStyle(ShopCardPressStyle.pill)
@@ -1768,7 +1781,7 @@ struct ProductDetailView: View {
                         .foregroundColor(.white)
                         .padding(.horizontal, 12)
                         .frame(maxWidth: .infinity)
-                        .frame(height: 34)
+                        .frame(height: 36)
                         .shopPrimaryPill(color: .shopPurple)
                     }
                     .buttonStyle(ShopCardPressStyle.cta)
@@ -1801,13 +1814,14 @@ struct ProductDetailView: View {
                 }
             }
         }
-        .padding(12)
-        .background(Color.shopPurpleLight.opacity(0.45))
-        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .padding(13)
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .stroke(Color.shopPurple.opacity(0.22), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.shopPurple.opacity(0.24), lineWidth: 1)
         )
+        .shadow(color: Color.black.opacity(0.025), radius: 6, x: 0, y: 2)
     }
 
     private func copyProductCouponCode(_ code: String, couponId: String) {
