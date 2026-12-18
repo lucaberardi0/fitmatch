@@ -5,7 +5,6 @@ enum HomeSubTab: Int, CaseIterable, Identifiable {
     case offerte = 1
     case coupon = 2
     case seguiGia = 3
-    case salvati = 4
 
     var id: Int { rawValue }
 
@@ -15,7 +14,6 @@ enum HomeSubTab: Int, CaseIterable, Identifiable {
         case .offerte: return "Offerte"
         case .coupon: return "Coupon"
         case .seguiGia: return "Segui già"
-        case .salvati: return "Salvati"
         }
     }
 
@@ -25,7 +23,6 @@ enum HomeSubTab: Int, CaseIterable, Identifiable {
         case .offerte: return isSelected ? "tag.fill" : "tag"
         case .coupon: return isSelected ? "ticket.fill" : "ticket"
         case .seguiGia: return isSelected ? "checkmark.seal.fill" : "checkmark.seal"
-        case .salvati: return isSelected ? "heart.fill" : "heart"
         }
     }
 }
@@ -142,7 +139,7 @@ struct HomeView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .transition(.opacity)
                     } else {
-                        // MARK: - 2. Native Individual iOS Pills Sub-Navigation: Per te | Offerte | Segui già | Salvati
+                        // MARK: - 2. Native Individual iOS Pills Sub-Navigation: Per te | Offerte | Coupon | Segui già
                         subNavigationPills
                             .padding(.bottom, 4)
 
@@ -185,21 +182,9 @@ struct HomeView: View {
                                     }
                                 })
                                 .opacity(activeSubTab == .seguiGia ? 1 : 0)
-                                .offset(x: activeSubTab == .seguiGia ? 0 : (activeSubTab.rawValue > HomeSubTab.seguiGia.rawValue ? -14 : 14))
+                                .offset(x: activeSubTab == .seguiGia ? 0 : 14)
                                 .allowsHitTesting(activeSubTab == .seguiGia)
                                 .accessibilityHidden(activeSubTab != .seguiGia)
-                            }
-
-                            if mountedSubTabs.contains(.salvati) {
-                                WishlistView(selectedTab: $selectedTab, embedded: true, isActiveTab: selectedTab == 0 && activeSubTab == .salvati, onSelectPerTe: {
-                                    withAnimation(ShopMotion.pillSlide) {
-                                        activeSubTab = .perTe
-                                    }
-                                })
-                                .opacity(activeSubTab == .salvati ? 1 : 0)
-                                .offset(x: activeSubTab == .salvati ? 0 : 14)
-                                .allowsHitTesting(activeSubTab == .salvati)
-                                .accessibilityHidden(activeSubTab != .salvati)
                             }
                         }
                         .animation(ShopMotion.pillSlide, value: activeSubTab)
@@ -426,9 +411,7 @@ struct HomeView: View {
 
         Button(action: {
             ShopHaptics.tap()
-            if tab == .salvati {
-                TabCoordinator.shared.selectTab(2, focusSearch: false, fromSource: "home_pill", haptic: false)
-            } else if activeSubTab == tab {
+            if activeSubTab == tab {
                 TabCoordinator.shared.triggerScrollToTop(for: 0)
             } else {
                 mountedSubTabs.insert(tab)
