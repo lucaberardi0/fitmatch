@@ -193,7 +193,7 @@ def parse_coupon_rules(
     # 1. Min spend detection (must come before fixed discount extraction so €100 threshold isn't mistaken for €100 off)
     min_spend: Optional[float] = None
     min_spend_patterns = (
-        r"(?:min(?:imum)?\.?\s*(?:spend|order|purchase)|spend(?:\s+at\s+least|\s+over)?|orders?\s*(?:over|above|of)|spesa\s+minima(?:\s+di)?|ordine\s+minimo(?:\s+di)?|ordini\s*(?:superiori\s*a|da|sopra\s*i?)|minimo\s+d['’]?acquisto)\s*[:\-]?\s*(?:[€£]\s*)?(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:€|eur|£)?",
+        r"(?:mov|minimum\s+order\s+value|min(?:imum)?\.?\s*(?:spend|order|purchase)|spend(?:\s+at\s+least|\s+over)?|orders?\s*(?:over|above|of)|spesa\s+minima(?:\s+di)?|ordine\s+minimo(?:\s+di)?|ordini\s*(?:superiori\s*a|da|sopra\s*i?)|minimo\s+d['’]?acquisto)\s*[:\-]?\s*(?:[€£]\s*)?(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:€|eur|£)?",
         r"(?:€|eur)\s*(\d{1,4}(?:[.,]\d{1,2})?)\s*\+",
         r"(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:€|eur)\s*(?:or\s+more|o\s+pi[uù]|\+)",
     )
@@ -301,7 +301,7 @@ def parse_coupon_rules(
     # 6. Match confidence
     has_vague_qualifier = bool(
         re.search(
-            r"\b(?:selected|selezionat[ie]|fino\s+al|up\s+to|alcuni\s+(?:articoli|prodotti)|exclusions?\s+apply|esclusioni\s+applicabili|t&c\s*apply|terms\s+apply)\b",
+            r"\b(?:selected|selezionat[ie]|fino\s+al|up\s+to|some\s+(?:articles?|items?|styles?|products?)\s+excluded|alcuni\s+(?:articoli|prodotti)\s*(?:esclusi)?|exclusions?\s+apply|esclusioni\s+applicabili|t&c\s*apply|terms\s+apply|in\s+app\s+only|solo\s+(?:da\s+)?app|first\s+(?:app\s+)?(?:order|purchase)|primo\s+ordine|new\s+customers?)\b",
             full_text,
             re.I,
         )
@@ -618,6 +618,8 @@ class AwinCouponSyncer:
         title = str(raw.get("title") or "").strip()
         description = str(raw.get("description") or "").strip()
         terms = str(raw.get("terms") or "").strip()
+        if terms.lower() in {"k.a.", "k.a", "n/a", "na", "none", "-", "*", "**"}:
+            terms = ""
         if not title:
             title = description or (f"Codice {code}" if code else "Promozione partner")
 

@@ -65,6 +65,38 @@ def test_parse_coupon_rules_solebox_and_adidas_examples():
     assert min_spend_fixed["only_full_price"] is True
     assert min_spend_fixed["only_sale_items"] is False
 
+    bstn_mov = parse_coupon_rules(
+        title="Affiliate Only Sale",
+        description="20% Off Selected Styles",
+        terms="MOV 160€",
+        offer_type="voucher",
+        code="AFF20",
+        store_id="bstn",
+    )
+    assert bstn_mov["min_spend"] == 160.0
+    assert bstn_mov["discount_value"] == 20.0
+    assert bstn_mov["match_confidence"] == "conditional"
+
+    vans_excl = parse_coupon_rules(
+        title="Vans Deal - 25% off",
+        terms="*Some articles excluded",
+        offer_type="voucher",
+        code="VANS25",
+        store_id="solebox",
+    )
+    assert vans_excl["applies_to_brands"] == ["vans"]
+    assert vans_excl["match_confidence"] == "conditional"
+
+    app_only = parse_coupon_rules(
+        title="First App Purchase",
+        description="15% for you 1st App Order (in App Only)",
+        terms="",
+        offer_type="voucher",
+        code="APP15",
+        store_id="bstn",
+    )
+    assert app_only["match_confidence"] == "conditional"
+
 
 def test_evaluate_and_rank_coupons_for_offer():
     now = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
