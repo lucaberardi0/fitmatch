@@ -574,17 +574,28 @@ class AwinCouponSyncer:
         adv_name = str(adv.get("name") or raw.get("advertiserName") or "").strip()
 
         regions_raw = raw.get("regions") or {}
+        def _extract_region_list(seq: Any) -> List[str]:
+            codes: List[str] = []
+            if not isinstance(seq, list):
+                return codes
+            for r in seq:
+                if isinstance(r, dict):
+                    val = str(r.get("countryCode") or r.get("code") or r.get("name") or "").strip().upper()
+                    if val:
+                        codes.append(val)
+                elif r:
+                    val = str(r).strip().upper()
+                    if val:
+                        codes.append(val)
+            return codes
+
         if isinstance(regions_raw, dict):
             if regions_raw.get("all"):
                 regions = ["ALL"]
             else:
-                regions = [str(r).strip().upper() for r in (regions_raw.get("list") or regions_raw.get("regionCodes") or []) if r]
+                regions = _extract_region_list(regions_raw.get("list") or regions_raw.get("regionCodes") or [])
         elif isinstance(regions_raw, list):
-            regions = [
-                str(r.get("countryCode") or r.get("code") or r).strip().upper()
-                for r in regions_raw
-                if r
-            ]
+            regions = _extract_region_list(regions_raw)
         else:
             regions = []
 

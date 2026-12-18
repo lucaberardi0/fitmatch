@@ -244,7 +244,7 @@ def test_awin_coupon_syncer_normalizes_and_upserts(monkeypatch):
                     "title": "End Of Season Sales",
                     "startDate": future_start,
                     "endDate": future_end,
-                    "regions": {"all": False, "list": ["IT"]},
+                    "regions": {"all": False, "list": [{"id": 11, "name": "Italy", "countryCode": "IT"}]},
                 }
             ],
         }
