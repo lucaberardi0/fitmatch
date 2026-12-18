@@ -195,3 +195,84 @@ def test_supabase_save_chat_turn_validates_user_id_uuid():
     assert captured_sessions[-1]["user_id"] == "a6a4e25d-c4fc-4481-ba7b-22f8e24fc8cb"
 
 
+def test_supabase_request_retries_once_on_57014_read_and_rpc():
+    import io
+    import json
+    import urllib.error
+    from unittest.mock import patch
+    from fitmatch.supabase_client import SupabaseClient
+
+    sc = SupabaseClient(base_url="https://example.supabase.co", api_key="test")
+
+    def make_57014_error(url):
+        return urllib.error.HTTPError(
+            url=url,
+            code=500,
+            msg="Internal Server Error",
+            hdrs=None,
+            fp=io.BytesIO(b'{"code":"57014","message":"canceling statement due to statement timeout"}'),
+        )
+
+    class _FakeResp:
+        status = 200
+        headers = {"Content-Range": "0-0/1"}
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        def read(self):
+            return json.dumps(self._payload).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    # 1. GET request retries once on 57014 and succeeds
+    get_calls = {"count": 0}
+
+    def fake_urlopen_get(req, context=None, timeout=20):
+        get_calls["count"] += 1
+        if get_calls["count"] == 1:
+            raise make_57014_error(req.full_url)
+        return _FakeResp([{"id": "1"}])
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen_get), patch("time.sleep") as mock_sleep:
+        res_get = sc._request("products?limit=1")
+    assert res_get["status"] == 200
+    assert res_get["data"] == [{"id": "1"}]
+    assert get_calls["count"] == 2
+    mock_sleep.assert_called_once()
+
+    # 2. POST rpc/... retries once on 57014 and succeeds
+    rpc_calls = {"count": 0}
+
+    def fake_urlopen_rpc(req, context=None, timeout=20):
+        rpc_calls["count"] += 1
+        if rpc_calls["count"] == 1:
+            raise make_57014_error(req.full_url)
+        return _FakeResp([{"id": "p1"}])
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen_rpc), patch("time.sleep") as mock_sleep:
+        res_rpc = sc._request("rpc/search_products_catalog_v4", method="POST", data={"search_terms": ["pegasus"]})
+    assert res_rpc["status"] == 200
+    assert res_rpc["data"] == [{"id": "p1"}]
+    assert rpc_calls["count"] == 2
+    mock_sleep.assert_called_once()
+
+    # 3. POST table write must NOT retry on 57014
+    write_calls = {"count": 0}
+
+    def fake_urlopen_write(req, context=None, timeout=20):
+        write_calls["count"] += 1
+        raise make_57014_error(req.full_url)
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen_write), patch("time.sleep") as mock_sleep:
+        res_write = sc._request("store_offers", method="POST", data={"id": "o1"})
+    assert res_write["status"] == 500
+    assert write_calls["count"] == 1
+    mock_sleep.assert_not_called()
+
+
+

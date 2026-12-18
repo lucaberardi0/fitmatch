@@ -11,7 +11,7 @@ def test_puma_scraper_instantiation_and_registry():
     assert "eu.puma.com/it/it" in scraper.base_url
     assert scraper.country == "IT"
     assert scraper.accent_color == "#181818"
-    assert scraper.logo_url == "https://eu.puma.com/assets/logo-puma-black.png"
+    assert scraper.logo_url == "https://goopfdvnqhdmsoutkldp.supabase.co/storage/v1/object/public/store-logos/puma.png"
 
     registry = ScraperRegistry()
     assert any(s.store_id == "puma" for s in registry.scrapers)

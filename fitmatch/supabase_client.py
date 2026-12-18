@@ -405,6 +405,7 @@ class SupabaseClient:
         return_representation: bool = False,
         count_planned: bool = False,
         timeout: int = 20,
+        _timeout_retry: bool = True,
     ) -> Any:
         url = f"{self.base_url}/{endpoint}" if not endpoint.startswith("http") else endpoint
         is_table_write = (
@@ -445,6 +446,26 @@ class SupabaseClient:
                     return_representation=return_representation,
                     count_planned=True,
                     timeout=timeout,
+                    _timeout_retry=_timeout_retry,
+                )
+            is_read_or_rpc = (
+                method.upper() == "GET"
+                or endpoint.startswith("rpc/")
+                or "/rpc/" in endpoint
+            )
+            if _timeout_retry and is_read_or_rpc and "57014" in err_body:
+                logger.warning(f"[Supabase] Statement timeout (57014) on {method} {url}; retrying once")
+                time.sleep(0.8)
+                return self._request(
+                    endpoint,
+                    method=method,
+                    data=data,
+                    upsert=upsert,
+                    count_exact=count_exact,
+                    return_representation=return_representation,
+                    count_planned=count_planned,
+                    timeout=timeout,
+                    _timeout_retry=False,
                 )
             logger.error(f"[Supabase] HTTP {e.code} on {method} {url}: {err_body}")
             return {"status": e.code, "error": err_body, "data": None}
@@ -2765,7 +2786,7 @@ class SupabaseClient:
                 query_params.append(f"raw_title=ilike.*{w}*")
 
         endpoint = f"store_offers?{'&'.join(query_params)}"
-        resp = self._request(endpoint, count_exact=True)
+        resp = self._request(endpoint, count_planned=True)
         offers_data = resp.get("data") or []
 
         # If strict multi-word query returned 0 results, retry with primary keyword
@@ -2780,7 +2801,7 @@ class SupabaseClient:
                     f"raw_title=ilike.*{words[0]}*",
                     f"limit={limit}"
                 ]
-                fallback_resp = self._request(f"store_offers?{'&'.join(fallback_params)}", count_exact=True)
+                fallback_resp = self._request(f"store_offers?{'&'.join(fallback_params)}", count_planned=True)
                 offers_data = fallback_resp.get("data") or []
 
         cr = resp.get("content_range") or ""

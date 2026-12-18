@@ -1,5 +1,6 @@
 import re
 import json
+import time
 import uuid
 import logging
 import threading
@@ -352,6 +353,33 @@ class TradeinnScraper(BaseScraper):
             except Exception as e:
                 logger.debug(f"[Tradeinn] Shop {shop_id} attempt error: {e}")
                 continue
+
+        if not results and preferred_shops:
+            time.sleep(1.0)
+            retry_payload = {
+                "action": "buscador_google",
+                "palabras": clean_query,
+                "id_tienda": preferred_shops[0],
+                "idioma": "ita",
+                "visitorid": str(uuid.uuid4()),
+                "nextToken": ""
+            }
+            try:
+                with cffi_requests.Session() as retry_sess:
+                    resp = retry_sess.post(
+                        self.SEARCH_ENDPOINT,
+                        data=retry_payload,
+                        headers=headers,
+                        impersonate="chrome",
+                        timeout=self.timeout
+                    )
+                    if resp.status_code == 200 and resp.text:
+                        data = resp.json()
+                        items = data.get("results", [])
+                        if items:
+                            results = items
+            except Exception as e:
+                logger.debug(f"[Tradeinn] Fresh-session retry error: {e}")
 
         if not results:
             return []
