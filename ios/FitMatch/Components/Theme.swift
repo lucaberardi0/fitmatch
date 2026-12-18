@@ -332,7 +332,7 @@ extension View {
     }
 }
 
-// MARK: - Shop Store Logo Component for 8 Verified Retailers
+// MARK: - Shop Store Logo Component for Verified Retailers
 
 struct ShopStoreLogo: View {
     let storeName: String
@@ -343,16 +343,34 @@ struct ShopStoreLogo: View {
     var logoURL: String? = nil
 
     var assetName: String? {
-        let s = storeName.lowercased()
+        let s = storeName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if s.contains("cisalfa") { return "store_cisalfa" }
         if s.contains("maxi") { return "store_maxisport" }
         if s.contains("mister") { return "store_misterrunning" }
         if s.contains("nencini") { return "store_nencini" }
         if s.contains("top4") { return "store_top4running" }
-        if s.contains("running warehouse") || s.contains("warehouse") { return "store_runningwarehouse" }
+        if s.contains("running warehouse") || s.contains("runningwarehouse") || s.contains("warehouse") { return "store_runningwarehouse" }
         if s.contains("nike") { return "store_nike" }
         if s.contains("adidas") { return "store_adidas" }
         if s.contains("puma") { return "store_puma" }
+        if s.contains("all4cycling") { return "store_all4cycling" }
+        if s.contains("alltricks") { return "store_alltricks" }
+        if s.contains("basketball") { return "store_basketballstore" }
+        if s.contains("bshopzone") { return "store_bshopzone" }
+        if s.contains("bstn") { return "store_bstn" }
+        if s.contains("decathlon") { return "store_decathlon" }
+        if s.contains("deporvillage") || s.contains("depor") { return "store_deporvillage" }
+        if s.contains("df sport") || s.contains("df_sport") || s.contains("sportspecialist") { return "store_df_sportspecialist" }
+        if s.contains("evolution") { return "store_evolutionbikes" }
+        if s.contains("footpatrol") { return "store_footpatrol" }
+        if s.contains("intersport") { return "store_intersport" }
+        if s.contains("i-run") || s == "irun" { return "store_irun" }
+        if s.contains("nonsolosport") || s.contains("non solo sport") { return "store_nonsolosport" }
+        if s.contains("solebox") { return "store_solebox" }
+        if s.contains("sportit") { return "store_sportit" }
+        if s.contains("sportler") { return "store_sportler" }
+        if s.contains("tennis-point") || s.contains("tennis_point") || s.contains("tennis point") { return "store_tennis_point" }
+        if s.contains("tradeinn") || s.contains("runnerinn") || s.contains("bikeinn") || s.contains("trekkinn") { return "store_tradeinn" }
         return nil
     }
 
@@ -486,7 +504,13 @@ struct ShopStoreLogo: View {
                             .stroke(hasRedRing ? Color(red: 225/255, green: 55/255, blue: 45/255) : Color.shopBorder, lineWidth: hasRedRing ? 1.6 : 0.8)
                     )
 
-                if let logoURL = remoteLogoURL {
+                if let asset = assetName, let uiImage = UIImage(named: asset) {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: size * 0.84, height: size * 0.84)
+                        .clipShape(Circle())
+                } else if let logoURL = remoteLogoURL {
                     ShopCachedAsyncImage(url: logoURL, maxPixelSize: max(120, size * 3)) { phase in
                         if let img = phase.image {
                             img
