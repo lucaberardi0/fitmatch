@@ -1135,6 +1135,70 @@ class SupabaseClient:
             return data
         return {}
 
+    def refresh_catalog_mvs(self) -> Dict[str, Any]:
+        """Refresh Home/Deals/Store materialized views immediately after scheduled syncs."""
+        pipeline_secret = (os.environ.get("PIPELINE_ADMIN_SECRET") or "").strip()
+        if len(pipeline_secret) < 16:
+            return {"status": "skipped_no_secret"}
+        res = self._request(
+            "rpc/pipeline_refresh_catalog_mvs",
+            method="POST",
+            data={"p_secret": pipeline_secret},
+            timeout=60,
+        )
+        data = res.get("data")
+        if res.get("status") in (200, 201) and isinstance(data, dict):
+            return data
+        return {"status": "error", "error": res.get("error")}
+
+    def upsert_coupons(
+        self,
+        source: str,
+        coupons: List[Dict[str, Any]],
+        prune_missing: bool = False,
+    ) -> Dict[str, Any]:
+        """Upsert normalized partner coupons via privileged pipeline_upsert_coupons RPC."""
+        pipeline_secret = (os.environ.get("PIPELINE_ADMIN_SECRET") or "").strip()
+        if len(pipeline_secret) < 16:
+            return {"status": "skipped_no_secret", "upserted": 0, "expired": 0}
+        res = self._request(
+            "rpc/pipeline_upsert_coupons",
+            method="POST",
+            data={
+                "p_secret": pipeline_secret,
+                "p_source": source,
+                "p_coupons": coupons or [],
+                "p_prune_missing": bool(prune_missing),
+            },
+            timeout=35,
+        )
+        data = res.get("data")
+        if res.get("status") in (200, 201) and isinstance(data, dict):
+            return data
+        return {"status": "error", "error": res.get("error"), "upserted": 0, "expired": 0}
+
+    def get_active_coupons(
+        self,
+        store_id: Optional[str] = None,
+        include_upcoming: bool = True,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        """Read active (and optionally upcoming) partner coupons from Supabase."""
+        filters = [
+            "select=id,source,external_id,store_id,store_name,awin_merchant_id,offer_type,code,title,description,terms,discount_type,discount_value,min_spend,only_sale_items,only_full_price,applies_to_brands,excluded_brands,applies_to_categories,match_confidence,is_verified,regions,landing_url,affiliate_url,starts_at,ends_at,status,is_active,last_synced_at",
+            "is_active=eq.true",
+            "order=ends_at.asc.nullslast",
+            f"limit={max(1, min(int(limit), 500))}",
+        ]
+        if store_id:
+            filters.append(f"store_id=eq.{urllib.parse.quote(store_id.strip().lower(), safe='')}")
+        if not include_upcoming:
+            filters.append("status=eq.active")
+        res = self._request(f"store_coupons?{'&'.join(filters)}", method="GET")
+        if res.get("status") == 200 and isinstance(res.get("data"), list):
+            return res["data"]
+        return []
+
     # MARK: - Sync Sessions Tracking
 
     def create_sync_session(
@@ -3269,6 +3333,9 @@ class SupabaseClient:
             "courier": store_data.get("courier"),
             "updated_at": datetime.now(timezone.utc).isoformat()
         }
+        awin_mid = str(store_data.get("awin_merchant_id") or "").strip()
+        if awin_mid and awin_mid.isdigit():
+            payload["awin_merchant_id"] = awin_mid
         res = self._request("stores?on_conflict=id", method="POST", data=payload, upsert=True)
         return res.get("status") in (200, 201)
 

@@ -144,6 +144,14 @@ private struct ProductDetailSizeOption: Identifiable {
     let isPreferred: Bool
 }
 
+private enum LiveVerifyBadgeState: Equatable {
+    case idle
+    case checking
+    case verifiedNow
+    case updatedLive
+    case soldOut
+}
+
 private struct ProductDetailCheaperOffer: Equatable {
     let index: Int
     let offer: Offer
@@ -640,6 +648,7 @@ struct ProductDetailView: View {
     @State private var selectedOfferIndex: Int = 0
     @State private var isHydratingOffers: Bool = false
     @State private var hasHydratedOffers: Bool = false
+    @State private var liveVerifyState: LiveVerifyBadgeState = .idle
     @State private var selectedSize: String? = nil
     @State private var selectedVariant: String? = nil
     @State private var selectedImageIndex: Int = 0
@@ -675,6 +684,12 @@ struct ProductDetailView: View {
     // Precomputed Derived View State
     @State private var derived: ProductDetailDerivedState
     @State private var tabBarVisibilityToken: String = "product_detail_\(UUID().uuidString)"
+
+    // Eligible Store Coupons
+    @ObservedObject private var couponManager = CouponManager.shared
+    @State private var copiedCouponId: String? = nil
+    @State private var showAllCoupons: Bool = false
+    @State private var expandedCouponTermsId: String? = nil
 
     // In-App Toast & Offer-Switch Undo Banner
     @State private var showCartToast: Bool = false
@@ -871,6 +886,13 @@ struct ProductDetailView: View {
                             .padding(.horizontal, ShopLayout.screenPadding)
                             .padding(.bottom, ShopLayout.sectionSpacing)
 
+                            // 2B. Eligible Partner Coupons for Active Store Offer
+                            if !eligibleCoupons.isEmpty {
+                                eligibleCouponsSection
+                                    .padding(.horizontal, ShopLayout.screenPadding)
+                                    .padding(.bottom, ShopLayout.sectionSpacing)
+                            }
+
                             // 3. Unified Visual Colorway Selector
                             if availableVariantOptions.count > 1 {
                                 colorSelectionSection
@@ -1057,6 +1079,7 @@ struct ProductDetailView: View {
             ImageCacheManager.shared.prefetch(urls: urls, maxPixelSize: 1200)
         }
         .task {
+            couponManager.ensureLoaded()
             let transitionDeadline = ContinuousClock.now + .milliseconds(380)
             let needsHydration = shouldHydrateOffers()
 
@@ -1084,6 +1107,9 @@ struct ProductDetailView: View {
 
             guard !Task.isCancelled else { return }
             applyHydratedProductResult(hydrated)
+
+            // Trigger on-demand live merchant verification when offer is stale or sparse
+            async let liveVerifyTask: Void = performLiveVerificationIfNeeded(force: false)
 
             // Defer off-screen gallery & partner thumbnail prefetching until after transition settles
             let offscreenGallery = displayedImages.dropFirst().compactMap { URL(string: $0) }
@@ -1115,6 +1141,7 @@ struct ProductDetailView: View {
                 }
             }()
             await loadRelatedProducts()
+            _ = await liveVerifyTask
             _ = await recentTask
         }
     }
@@ -1595,6 +1622,209 @@ struct ProductDetailView: View {
         .padding(.top, 2)
     }
 
+    // MARK: - 3B. Eligible Partner Coupons Section
+
+    private var eligibleCoupons: [CouponEligibilityResult] {
+        guard let offer = currentOffer else { return [] }
+        return couponManager.eligibleCoupons(forOffer: offer, product: product)
+    }
+
+    private var eligibleCouponsSection: some View {
+        let items = showAllCoupons ? eligibleCoupons : Array(eligibleCoupons.prefix(2))
+        let offer = currentOffer
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "ticket.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(.shopPurple)
+                Text(eligibleCoupons.count == 1 ? "Coupon compatibile" : "Coupon compatibili (\(eligibleCoupons.count))")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundColor(.shopDark)
+                Spacer()
+                if let storeName = offer?.store_name {
+                    Text(storeName)
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundColor(.shopTextMuted)
+                }
+            }
+
+            ForEach(items) { res in
+                eligibleCouponCard(res, offer: offer)
+            }
+
+            if eligibleCoupons.count > 2 {
+                Button(action: {
+                    withAnimation(ShopMotion.pillSlide) {
+                        showAllCoupons.toggle()
+                    }
+                }) {
+                    Text(showAllCoupons ? "Mostra meno coupon" : "Vedi altri \(eligibleCoupons.count - 2) coupon")
+                        .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                        .foregroundColor(.shopPurple)
+                        .padding(.top, 2)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func eligibleCouponCard(_ res: CouponEligibilityResult, offer: Offer?) -> some View {
+        let coupon = res.coupon
+        let isCopied = copiedCouponId == coupon.id
+        let isTermsExpanded = expandedCouponTermsId == coupon.id
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(coupon.formattedDiscountBadge)
+                    .font(.system(size: 11.5, weight: .heavy, design: .rounded))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8.5)
+                    .padding(.vertical, 3.5)
+                    .background(Color.shopPurple)
+                    .clipShape(Capsule())
+
+                Text(res.eligibilityReason)
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .foregroundColor(res.meetsMinSpend && !res.isConditional ? .shopGreen : .shopDark.opacity(0.78))
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if let validity = coupon.formattedValidityLabel {
+                    Text(validity)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundColor(coupon.isExpiringSoon ? .shopRed : .shopTextMuted)
+                }
+            }
+
+            Text(coupon.title)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .foregroundColor(.shopDark)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let estPrice = res.formattedEstimatedFinalPrice, let estSav = res.formattedEstimatedSavings {
+                HStack(spacing: 6) {
+                    Text("Prezzo stimato col coupon:")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(.shopTextMuted)
+                    Text(estPrice)
+                        .font(.system(size: 13, weight: .heavy, design: .rounded))
+                        .foregroundColor(.shopGreen)
+                    Text("(-\(estSav))")
+                        .font(.system(size: 11.5, weight: .bold, design: .rounded))
+                        .foregroundColor(.shopGreen)
+                }
+            }
+
+            HStack(spacing: 8) {
+                if let code = coupon.cleanCode {
+                    Button(action: {
+                        copyProductCouponCode(code, couponId: coupon.id)
+                    }) {
+                        HStack(spacing: 6) {
+                            Image(systemName: isCopied ? "checkmark.circle.fill" : "doc.on.doc")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(isCopied ? .shopGreen : .shopPurple)
+                            Text(isCopied ? "Copiato!" : code)
+                                .font(.system(size: 13, weight: .heavy, design: .monospaced))
+                                .foregroundColor(.shopDark)
+                        }
+                        .padding(.horizontal, 11)
+                        .frame(height: 34)
+                        .background(isCopied ? Color.shopGreenLight : Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(style: StrokeStyle(lineWidth: 1.1, dash: isCopied ? [] : [4, 3]))
+                                .foregroundColor(isCopied ? Color.shopGreen.opacity(0.6) : Color.shopPurple.opacity(0.5))
+                        )
+                    }
+                    .buttonStyle(ShopCardPressStyle.pill)
+                }
+
+                if let activeOffer = offer {
+                    Button(action: {
+                        if let code = coupon.cleanCode {
+                            copyProductCouponCode(code, couponId: coupon.id)
+                        } else {
+                            ShopHaptics.tap()
+                        }
+                        let url = APIService.shared.outboundRedirectURL(
+                            targetUrl: activeOffer.url,
+                            storeId: activeOffer.store_id,
+                            offerId: activeOffer.id,
+                            source: "product_detail_coupon"
+                        )
+                        UIApplication.shared.open(url)
+                    }) {
+                        HStack(spacing: 4) {
+                            Text(coupon.hasCode ? "Copia e vai su \(activeOffer.store_name)" : "Attiva su \(activeOffer.store_name)")
+                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                .lineLimit(1)
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 10.5, weight: .bold))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 34)
+                        .shopPrimaryPill(color: .shopPurple)
+                    }
+                    .buttonStyle(ShopCardPressStyle.cta)
+                }
+            }
+
+            if let terms = coupon.terms?.trimmingCharacters(in: .whitespacesAndNewlines), !terms.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Button(action: {
+                        withAnimation(ShopMotion.pillSlide) {
+                            expandedCouponTermsId = isTermsExpanded ? nil : coupon.id
+                        }
+                    }) {
+                        HStack(spacing: 4) {
+                            Text("Termini coupon")
+                                .font(.system(size: 11, weight: .semibold))
+                            Image(systemName: isTermsExpanded ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .foregroundColor(.shopTextMuted)
+                    }
+                    .buttonStyle(.plain)
+
+                    if isTermsExpanded {
+                        Text(terms)
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundColor(.shopTextMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.shopPurpleLight.opacity(0.45))
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .stroke(Color.shopPurple.opacity(0.22), lineWidth: 1)
+        )
+    }
+
+    private func copyProductCouponCode(_ code: String, couponId: String) {
+        UIPasteboard.general.string = code
+        ShopHaptics.success()
+        withAnimation(ShopMotion.pillSlide) {
+            copiedCouponId = couponId
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            if copiedCouponId == couponId {
+                withAnimation(ShopMotion.pillSlide) {
+                    copiedCouponId = nil
+                }
+            }
+        }
+    }
+
     // MARK: - 4. Colorway-Aware Size Selection Grid
 
     private var visibleSizeOptions: [ProductDetailSizeOption] {
@@ -1639,7 +1869,15 @@ struct ProductDetailView: View {
 
                 Spacer(minLength: 6)
 
-                if !derived.activeVariantHasKnownSizes {
+                if currentOffer?.in_stock == false || liveVerifyState == .soldOut {
+                    HStack(spacing: 4) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("Esaurito")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                    .foregroundColor(.red)
+                } else if !derived.activeVariantHasKnownSizes {
                     Text("Da verificare")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundColor(.shopTextMuted)
@@ -1674,6 +1912,12 @@ struct ProductDetailView: View {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(.shopGreen)
                 }
+
+                liveVerificationPill
+            }
+
+            if currentOffer?.in_stock == false {
+                soldOutOfferBanner
             }
 
             if derived.activeVariantHasKnownSizes {
@@ -2221,7 +2465,40 @@ struct ProductDetailView: View {
             .buttonStyle(ShopCardPressStyle.icon)
             .accessibilityLabel("Avviso prezzo")
 
-            if hasSize {
+            if currentOffer?.in_stock == false {
+                if let altOffer = product.offers.first(where: { $0.in_stock != false && $0.id != offer.id }) {
+                    Button(action: {
+                        ShopHaptics.tap()
+                        if let idx = product.offers.firstIndex(where: { $0.id == altOffer.id }) {
+                            withAnimation(ShopMotion.pillSlide) {
+                                selectedOfferIndex = idx
+                                selectedVariant = altOffer.displayVariant
+                                unavailableSizeInquiry = nil
+                                refreshDerivedState()
+                            }
+                        }
+                    }) {
+                        Text("Passa a \(altOffer.store_name)")
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                            .padding(.horizontal, 16)
+                            .frame(height: 46)
+                            .shopPrimaryPill(color: .shopPurple)
+                    }
+                    .buttonStyle(ShopCardPressStyle.cta)
+                    .layoutPriority(2)
+                } else {
+                    Text("Esaurito")
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundColor(.shopTextMuted)
+                        .padding(.horizontal, 18)
+                        .frame(height: 46)
+                        .background(Color.shopSurfaceElevated)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Color.shopBorder, lineWidth: 1))
+                }
+            } else if hasSize {
                 Link(destination: outboundUrl) {
                     HStack(spacing: 5) {
                         Text(selectedSize != nil ? "Acquista · \(selectedSize!)" : "Acquista")
@@ -2727,7 +3004,40 @@ struct ProductDetailView: View {
                             }
 
                             if let sz = selectedSize {
-                                if hasSize {
+                                if currentOffer?.in_stock == false {
+                if let altOffer = product.offers.first(where: { $0.in_stock != false && $0.id != offer.id }) {
+                    Button(action: {
+                        ShopHaptics.tap()
+                        if let idx = product.offers.firstIndex(where: { $0.id == altOffer.id }) {
+                            withAnimation(ShopMotion.pillSlide) {
+                                selectedOfferIndex = idx
+                                selectedVariant = altOffer.displayVariant
+                                unavailableSizeInquiry = nil
+                                refreshDerivedState()
+                            }
+                        }
+                    }) {
+                        Text("Passa a \(altOffer.store_name)")
+                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                            .padding(.horizontal, 16)
+                            .frame(height: 46)
+                            .shopPrimaryPill(color: .shopPurple)
+                    }
+                    .buttonStyle(ShopCardPressStyle.cta)
+                    .layoutPriority(2)
+                } else {
+                    Text("Esaurito")
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundColor(.shopTextMuted)
+                        .padding(.horizontal, 18)
+                        .frame(height: 46)
+                        .background(Color.shopSurfaceElevated)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Color.shopBorder, lineWidth: 1))
+                }
+            } else if hasSize {
                                     Text("Tg. \(sz) disp.")
                                         .font(.system(size: 11.5, weight: .semibold))
                                         .foregroundColor(.shopGreen)
@@ -2948,23 +3258,254 @@ struct ProductDetailView: View {
     private func shouldHydrateOffers() -> Bool {
         guard !hasHydratedOffers else { return false }
         let candidateProductId = initialTappedOffer?.product_id ?? product.offers.first?.product_id ?? product.id_val
-        guard let pid = candidateProductId?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty else {
-            return false
-        }
-        let currentDistinctStores = Set(product.offers.map { $0.store_id.lowercased() }).count
-        let hasFreshness = product.offers.contains { ($0.last_checked_at ?? "").isEmpty == false }
-        return !(currentDistinctStores > 1 && !(product.gallery_images ?? []).isEmpty && product.category != nil && hasFreshness)
+        let hasPid = candidateProductId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let hasUrl = initialTappedOfferURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        return hasPid || hasUrl
     }
 
     private func fetchHydratedProductOffMain() async -> MatchedProduct? {
-        let candidateProductId = initialTappedOffer?.product_id ?? product.offers.first?.product_id ?? product.id_val
-        guard let pid = candidateProductId?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty else {
+        let candidateProductId = initialTappedOffer?.product_id ?? product.offers.first?.product_id ?? product.id_val ?? ""
+        let pid = candidateProductId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasUrl = initialTappedOfferURL?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        guard !pid.isEmpty || hasUrl else {
             return nil
         }
         return await SupabaseManager.shared.fetchHydratedProductDirect(
             productId: pid,
-            preferredOfferUrl: initialTappedOfferURL
+            preferredOfferUrl: initialTappedOfferURL,
+            preferredStoreId: initialTappedStoreId
         )
+    }
+
+    @ViewBuilder
+    private var liveVerificationPill: some View {
+        switch liveVerifyState {
+        case .checking:
+            HStack(spacing: 4) {
+                ProgressView()
+                    .scaleEffect(0.6)
+                    .tint(.shopPurple)
+                Text("Live")
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundColor(.shopPurple)
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Color.shopPurpleLight)
+            .clipShape(Capsule())
+        case .verifiedNow, .updatedLive:
+            Button(action: {
+                ShopHaptics.tap()
+                Task { await performLiveVerificationIfNeeded(force: true) }
+            }) {
+                HStack(spacing: 3) {
+                    Image(systemName: "checkmark.shield.fill")
+                        .font(.system(size: 10, weight: .bold))
+                    Text(liveVerifyState == .updatedLive ? "Aggiornato" : "Live OK")
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                }
+                .foregroundColor(.shopGreen)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Color.shopGreen.opacity(0.12))
+                .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Verifica nuovamente disponibilità live")
+        case .soldOut:
+            EmptyView()
+        case .idle:
+            Button(action: {
+                ShopHaptics.tap()
+                Task { await performLiveVerificationIfNeeded(force: true) }
+            }) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(.shopTextMuted)
+                    .frame(width: 24, height: 24)
+                    .background(Color.shopSurface)
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Aggiorna taglie e prezzo live")
+        }
+    }
+
+    @ViewBuilder
+    private var soldOutOfferBanner: some View {
+        let storeName = currentOffer?.store_name ?? "questo negozio"
+        let altOffer = product.offers.first(where: { $0.in_stock != false && $0.id != currentOffer?.id })
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(.orange)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Offerta esaurita su \(storeName)")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(.shopDark)
+                if let alt = altOffer {
+                    Text("Disponibile su \(alt.store_name) a \(alt.formattedPrice)")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(.shopTextMuted)
+                } else {
+                    Text("Verifica su un altro rivenditore o salva per monitorare il riassortimento.")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(.shopTextMuted)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if let alt = altOffer {
+                Button(action: {
+                    ShopHaptics.tap()
+                    if let idx = product.offers.firstIndex(where: { $0.id == alt.id }) {
+                        withAnimation(ShopMotion.pillSlide) {
+                            selectedOfferIndex = idx
+                            selectedVariant = alt.displayVariant
+                            unavailableSizeInquiry = nil
+                            refreshDerivedState()
+                        }
+                    }
+                }) {
+                    Text("Passa")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Color.shopPurple)
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(11)
+        .background(Color.orange.opacity(0.08))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.orange.opacity(0.28), lineWidth: 1)
+        )
+    }
+
+    private func offerNeedsLiveCheck(_ offer: Offer?) -> Bool {
+        guard let offer else { return false }
+        if (offer.available_sizes ?? []).count <= 1 { return true }
+        guard let checkedRaw = offer.last_checked_at?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !checkedRaw.isEmpty else {
+            return true
+        }
+        let isoFrac = ISO8601DateFormatter()
+        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoPlain = ISO8601DateFormatter()
+        isoPlain.formatOptions = [.withInternetDateTime]
+        guard let checkedDate = isoFrac.date(from: checkedRaw) ?? isoPlain.date(from: checkedRaw) else {
+            return true
+        }
+        return Date().timeIntervalSince(checkedDate) > 15 * 60
+    }
+
+    private func performLiveVerificationIfNeeded(force: Bool) async {
+        let activeOffer = await MainActor.run { currentOffer ?? product.offers.first }
+        guard let targetOffer = activeOffer else { return }
+        if !force && !offerNeedsLiveCheck(targetOffer) {
+            await MainActor.run {
+                if self.liveVerifyState == .idle {
+                    self.liveVerifyState = targetOffer.in_stock == false ? .soldOut : .verifiedNow
+                }
+            }
+            return
+        }
+
+        let indicatorTask = Task {
+            if !force {
+                try? await Task.sleep(for: .milliseconds(350))
+            }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self.liveVerifyState = .checking
+            }
+        }
+
+        let resp = await APIService.shared.verifyOfferLive(
+            productId: targetOffer.product_id ?? product.id_val,
+            storeId: targetOffer.store_id,
+            offerUrl: targetOffer.url,
+            force: force,
+            maxAgeMinutes: 15
+        )
+        indicatorTask.cancel()
+        guard !Task.isCancelled else { return }
+
+        await MainActor.run {
+            if let liveCoupons = resp?.coupons, !liveCoupons.isEmpty {
+                self.couponManager.mergeLiveCoupons(liveCoupons)
+            }
+            guard let resp, resp.verified else {
+                self.liveVerifyState = .idle
+                return
+            }
+
+            var updatedOffers = self.product.offers
+            if let sibs = resp.sibling_offers, !sibs.isEmpty {
+                updatedOffers = sibs
+            }
+            if let verifiedOffer = resp.offer {
+                let normVerified = Offer.normalizedURL(verifiedOffer.url)
+                if let idx = updatedOffers.firstIndex(where: { Offer.normalizedURL($0.url) == normVerified }) {
+                    updatedOffers[idx] = verifiedOffer
+                } else {
+                    updatedOffers.insert(verifiedOffer, at: 0)
+                }
+            }
+
+            let targetNorm = Offer.normalizedURL(targetOffer.url)
+            let newIdx = updatedOffers.firstIndex(where: { Offer.normalizedURL($0.url) == targetNorm }) ?? 0
+            let newCurrent = updatedOffers.indices.contains(newIdx) ? updatedOffers[newIdx] : updatedOffers.first
+
+            let activePrices = updatedOffers.filter { $0.in_stock != false && $0.price > 0 }.map(\.price)
+            let minP = activePrices.min() ?? self.product.best_price
+            let maxP = activePrices.max() ?? self.product.highest_price
+            let storeCount = Set(updatedOffers.filter { $0.in_stock != false }.map { $0.store_id.lowercased() }).count
+            let savings: Double? = {
+                if let mn = minP, let mx = maxP, storeCount > 1, mx - mn > 1.0 { return mx - mn }
+                return nil
+            }()
+
+            let refreshedProduct = MatchedProduct(
+                id_val: self.product.id_val,
+                canonical_name: self.product.canonical_name,
+                brand: self.product.brand,
+                category: self.product.category,
+                image_url: self.product.image_url,
+                gallery_images: self.product.gallery_images,
+                gender: self.product.gender,
+                offers: updatedOffers,
+                best_price: minP,
+                highest_price: maxP,
+                cross_store_savings: savings
+            )
+
+            withAnimation(ShopMotion.pillSlide) {
+                self.product = refreshedProduct
+                self.selectedOfferIndex = newIdx
+                if let sel = self.selectedSize,
+                   let nc = newCurrent,
+                   nc.hasKnownSizes,
+                   !nc.hasSize(sel) {
+                    self.selectedSize = nil
+                }
+                if newCurrent?.in_stock == false {
+                    self.liveVerifyState = .soldOut
+                } else if resp.refreshed {
+                    self.liveVerifyState = .updatedLive
+                } else {
+                    self.liveVerifyState = .verifiedNow
+                }
+                self.refreshDerivedState()
+            }
+        }
     }
 
     @MainActor

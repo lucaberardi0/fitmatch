@@ -483,9 +483,15 @@ struct ShopDealGridCard: View {
                 )
             }
 
-            if let url = URL(string: product.product_url) {
+            if !product.product_url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button(action: {
-                    UIApplication.shared.open(url)
+                    let outboundUrl = APIService.shared.outboundRedirectURL(
+                        targetUrl: product.product_url,
+                        storeId: product.store_id,
+                        offerId: product.id,
+                        source: "deals_context_menu"
+                    )
+                    UIApplication.shared.open(outboundUrl)
                 }) {
                     Label("Apri offerta sullo store", systemImage: "arrow.up.right.square")
                 }

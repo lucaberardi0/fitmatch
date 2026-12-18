@@ -100,6 +100,14 @@ AWIN_ADVERTISER_PATTERNS: list[tuple[str, str]] = [
 ]
 
 
+def _is_awin_tracking_url(target_url: str) -> bool:
+    """Return True when target_url is already an Awin cread.php tracking URL."""
+    if not target_url:
+        return False
+    parsed = urllib.parse.urlparse(target_url.strip())
+    return "awin1.com" in (parsed.netloc or "").lower() and "cread.php" in (parsed.path or "").lower()
+
+
 def normalize_store_id(store_id: Optional[str]) -> Optional[str]:
     if not store_id:
         return None
@@ -319,15 +327,24 @@ class AffiliateManager:
         """Resolve Awin Merchant ID (`awinmid`) for a store or destination URL."""
         if not self._awin_publisher_id:
             return None
-        resolved_sid = normalize_store_id(store_id) or resolve_store_id_from_url(target_url)
-        if not resolved_sid:
+
+        candidates: list[str] = []
+        for cand in (normalize_store_id(store_id), resolve_store_id_from_url(target_url)):
+            if cand and cand not in candidates:
+                candidates.append(cand)
+        if not candidates:
             return None
 
-        if resolved_sid in self._static_awin_mids:
-            return self._static_awin_mids[resolved_sid]
+        for cand in candidates:
+            if cand in self._static_awin_mids:
+                return self._static_awin_mids[cand]
 
         self._discover_awin_merchant_ids_if_needed()
-        return self._discovered_awin_mids.get(resolved_sid)
+        for cand in candidates:
+            mid = self._discovered_awin_mids.get(cand)
+            if mid:
+                return mid
+        return None
 
     def generate_cuid(
         self,
@@ -386,7 +403,11 @@ class AffiliateManager:
         clean_url = target_url.strip()
         tracking_cuid = cuid or self.generate_cuid(store_id=store_id, offer_id=offer_id, device_id=device_id)
 
-        # 1. Priority: Awin Direct (higher commission & direct advertiser attribution)
+        # 1a. Already-wrapped Awin cread.php URLs must never fall through to Sovrn
+        if _is_awin_tracking_url(clean_url):
+            return self.build_awin_url(clean_url, merchant_id="", cuid=tracking_cuid)
+
+        # 1b. Priority: Awin Direct (higher commission & direct advertiser attribution)
         awin_mid = self.get_awin_merchant_id(store_id=store_id, target_url=clean_url)
         if awin_mid and self._awin_publisher_id:
             return self.build_awin_url(clean_url, merchant_id=awin_mid, cuid=tracking_cuid)
@@ -406,7 +427,7 @@ class AffiliateManager:
 
     def get_active_network(self, store_id: Optional[str] = None, target_url: str = "") -> str:
         """Return which monetization network will handle this store ('awin', 'sovrn', or 'direct')."""
-        if self.get_awin_merchant_id(store_id=store_id, target_url=target_url):
+        if _is_awin_tracking_url(target_url) or self.get_awin_merchant_id(store_id=store_id, target_url=target_url):
             return "awin"
         if self.sovrn_api_key:
             return "sovrn"

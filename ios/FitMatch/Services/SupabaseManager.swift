@@ -3547,13 +3547,19 @@ class SupabaseManager: ObservableObject {
 
     // MARK: - Multi-Store Offer Hydration for ProductDetailView
 
-    func fetchHydratedProductDirect(productId: String, preferredOfferUrl: String? = nil) async -> MatchedProduct? {
+    func fetchHydratedProductDirect(
+        productId: String,
+        preferredOfferUrl: String? = nil,
+        preferredStoreId: String? = nil
+    ) async -> MatchedProduct? {
         let trimmed = productId.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        let prefUrlTrimmed = preferredOfferUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty || !prefUrlTrimmed.isEmpty else { return nil }
 
         let restBase = self.restURL
         let headers = makeHeaders(isPublic: true)
         let urlSession = self.session
+        let prefStoreLow = preferredStoreId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         return await Task.detached(priority: .userInitiated) { () -> MatchedProduct? in
             struct ProductMetaRow: Codable {
@@ -3585,40 +3591,85 @@ class SupabaseManager: ObservableObject {
                 let last_checked_at: String?
             }
 
+            let selectOfferCols = "id,product_id,store_id,store_name,raw_title,current_price,original_price,discount_pct,product_url,image_url,gallery_images,available_sizes,in_stock,shipping_cost,free_shipping_threshold,courier,last_checked_at"
             var allowed = CharacterSet.urlQueryAllowed
             allowed.remove(charactersIn: "&=+#")
-            guard let encPid = trimmed.addingPercentEncoding(withAllowedCharacters: allowed),
-                  let offersUrl = URL(string: "\(restBase)/store_offers?product_id=eq.\(encPid)&in_stock=neq.false&current_price=gt.0&order=current_price.asc&limit=80&select=id,product_id,store_id,store_name,raw_title,current_price,original_price,discount_pct,product_url,image_url,gallery_images,available_sizes,in_stock,shipping_cost,free_shipping_threshold,courier,last_checked_at"),
-                  let prodUrl = URL(string: "\(restBase)/products?id=eq.\(encPid)&select=id,canonical_name,brand,category,gender,image_url,gallery_images&limit=1") else {
-                return nil
+
+            func fetchOffers(urlString: String) async -> [SiblingOfferRow] {
+                guard let url = URL(string: urlString) else { return [] }
+                var req = URLRequest(url: url)
+                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+                guard let (data, resp) = try? await urlSession.data(for: req),
+                      let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                      let decoded = try? JSONDecoder().decode([SiblingOfferRow].self, from: data) else {
+                    return []
+                }
+                return decoded
             }
 
-            let offersReq: URLRequest = {
-                var req = URLRequest(url: offersUrl)
-                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-                return req
-            }()
-            let prodReq: URLRequest = {
-                var req = URLRequest(url: prodUrl)
-                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-                return req
-            }()
+            var resolvedPid = trimmed
+            var siblingRows: [SiblingOfferRow] = []
+            if !resolvedPid.isEmpty, let encPid = resolvedPid.addingPercentEncoding(withAllowedCharacters: allowed) {
+                siblingRows = await fetchOffers(
+                    urlString: "\(restBase)/store_offers?product_id=eq.\(encPid)&in_stock=neq.false&current_price=gt.0&order=current_price.asc&limit=80&select=\(selectOfferCols)"
+                )
+            }
 
-            async let offersFetch = urlSession.data(for: offersReq)
-            async let prodFetch = urlSession.data(for: prodReq)
+            // Fallback lookup by exact/normalized offer URL when product_id changed after re-clustering or went OOS
+            let normPrefUrl = Offer.normalizedURL(prefUrlTrimmed)
+            let hasPreferredMatch = normPrefUrl != nil && siblingRows.contains {
+                Offer.normalizedURL($0.product_url) == normPrefUrl
+            }
+            var recoveredTappedRow: SiblingOfferRow? = nil
+            if !prefUrlTrimmed.isEmpty && (siblingRows.isEmpty || !hasPreferredMatch) {
+                if let encUrl = prefUrlTrimmed.addingPercentEncoding(withAllowedCharacters: allowed) {
+                    let exactMatches = await fetchOffers(
+                        urlString: "\(restBase)/store_offers?product_url=eq.\(encUrl)&limit=2&select=\(selectOfferCols)"
+                    )
+                    recoveredTappedRow = exactMatches.first
+                }
+                if recoveredTappedRow == nil {
+                    let baseNoQuery = prefUrlTrimmed.split(separator: "?").first.map(String.init) ?? prefUrlTrimmed
+                    let slug = baseNoQuery.split(separator: "/").last.map(String.init) ?? ""
+                    if slug.count >= 4, let encSlug = slug.addingPercentEncoding(withAllowedCharacters: allowed) {
+                        let storeFilter = (prefStoreLow != nil && !prefStoreLow!.isEmpty) ? "&store_id=eq.\(prefStoreLow!)" : ""
+                        let cands = await fetchOffers(
+                            urlString: "\(restBase)/store_offers?product_url=ilike.*\(encSlug)*\(storeFilter)&limit=10&select=\(selectOfferCols)"
+                        )
+                        recoveredTappedRow = cands.first(where: { Offer.normalizedURL($0.product_url) == normPrefUrl }) ?? cands.first
+                    }
+                }
+                if let rec = recoveredTappedRow {
+                    if let newPid = rec.product_id?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !newPid.isEmpty, newPid != resolvedPid {
+                        resolvedPid = newPid
+                        if let encNewPid = newPid.addingPercentEncoding(withAllowedCharacters: allowed) {
+                            siblingRows = await fetchOffers(
+                                urlString: "\(restBase)/store_offers?product_id=eq.\(encNewPid)&in_stock=neq.false&current_price=gt.0&order=current_price.asc&limit=80&select=\(selectOfferCols)"
+                            )
+                        }
+                    }
+                    if !siblingRows.contains(where: { $0.id == rec.id }) {
+                        siblingRows.insert(rec, at: 0)
+                    }
+                }
+            }
 
-            guard let (offersData, offersResp) = try? await offersFetch,
-                  let offersHttp = offersResp as? HTTPURLResponse, offersHttp.statusCode == 200,
-                  let siblingRows = try? JSONDecoder().decode([SiblingOfferRow].self, from: offersData),
-                  !siblingRows.isEmpty else {
+            guard !siblingRows.isEmpty else {
                 return nil
             }
 
             var prodMeta: ProductMetaRow? = nil
-            if let (prodData, prodResp) = try? await prodFetch,
-               let prodHttp = prodResp as? HTTPURLResponse, prodHttp.statusCode == 200,
-               let decoded = try? JSONDecoder().decode([ProductMetaRow].self, from: prodData) {
-                prodMeta = decoded.first
+            if !resolvedPid.isEmpty,
+               let encMetaPid = resolvedPid.addingPercentEncoding(withAllowedCharacters: allowed),
+               let prodUrl = URL(string: "\(restBase)/products?id=eq.\(encMetaPid)&select=id,canonical_name,brand,category,gender,image_url,gallery_images&limit=1") {
+                var prodReq = URLRequest(url: prodUrl)
+                for (k, v) in headers { prodReq.setValue(v, forHTTPHeaderField: k) }
+                if let (prodData, prodResp) = try? await urlSession.data(for: prodReq),
+                   let prodHttp = prodResp as? HTTPURLResponse, prodHttp.statusCode == 200,
+                   let decoded = try? JSONDecoder().decode([ProductMetaRow].self, from: prodData) {
+                    prodMeta = decoded.first
+                }
             }
 
             var seenOfferIds = Set<String>()
@@ -4591,6 +4642,36 @@ class SupabaseManager: ObservableObject {
         }
     }
 
+    func fetchAwinMerchantIDs() async -> [String: String] {
+        struct Row: Decodable {
+            let id: String
+            let awin_merchant_id: String?
+        }
+
+        guard let url = URL(string: "\(restURL)/stores?select=id,awin_merchant_id&awin_merchant_id=not.is.null") else {
+            return [:]
+        }
+
+        var req = URLRequest(url: url)
+        for (k, v) in makeHeaders(isPublic: true) { req.setValue(v, forHTTPHeaderField: k) }
+
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse, http.statusCode == 200,
+              let rows = try? JSONDecoder().decode([Row].self, from: data) else {
+            return [:]
+        }
+
+        var map: [String: String] = [:]
+        for row in rows {
+            let sid = row.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let mid = (row.awin_merchant_id ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !sid.isEmpty, !mid.isEmpty, mid.allSatisfy(\.isNumber) {
+                map[sid] = mid
+            }
+        }
+        return map
+    }
+
     // MARK: - Direct Store Details & Paginated Catalog (RPC v2)
 
     func fetchStoreCatalogPageDirect(
@@ -5140,5 +5221,36 @@ class SupabaseManager: ObservableObject {
             }
         }
         return out
+    }
+
+    // MARK: - Partner Store Coupons
+
+    func fetchActiveStoreCoupons(storeId: String? = nil, limit: Int = 200) async -> [StoreCoupon] {
+        var comps = URLComponents(string: "\(restURL)/store_coupons")
+        var items = [
+            URLQueryItem(name: "select", value: "id,source,external_id,store_id,store_name,awin_merchant_id,offer_type,code,title,description,terms,discount_type,discount_value,min_spend,only_sale_items,only_full_price,applies_to_brands,excluded_brands,applies_to_categories,match_confidence,is_verified,regions,landing_url,affiliate_url,starts_at,ends_at,status,is_active,last_synced_at"),
+            URLQueryItem(name: "is_active", value: "eq.true"),
+            URLQueryItem(name: "order", value: "ends_at.asc.nullslast"),
+            URLQueryItem(name: "limit", value: "\(max(1, min(limit, 400)))"),
+        ]
+        if let sid = storeId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !sid.isEmpty {
+            items.append(URLQueryItem(name: "store_id", value: "eq.\(sid)"))
+        }
+        comps?.queryItems = items
+        guard let url = comps?.url else { return [] }
+
+        var req = URLRequest(url: url, timeoutInterval: 8.0)
+        req.httpMethod = "GET"
+        for (k, v) in makeHeaders(isPublic: true) { req.setValue(v, forHTTPHeaderField: k) }
+
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return []
+            }
+            return (try? JSONDecoder().decode([StoreCoupon].self, from: data)) ?? []
+        } catch {
+            return []
+        }
     }
 }

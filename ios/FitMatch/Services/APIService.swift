@@ -47,7 +47,71 @@ class APIService: ObservableObject {
         return caches.appendingPathComponent("fitmatch_personalized_deals_v1.json")
     }()
 
+    // Affiliate networks (Awin Direct priority + Sovrn //Commerce fallback)
+    private let awinPublisherId = "2519255"
+    private let sovrnApiKey = "bc9e0db8eb869194e60dcb42219bf689"
+    private static let awinMerchantIDsCacheKey = "fitmatch_awin_merchant_ids_v1"
+    private static let defaultAwinMerchantIDs: [String: String] = [
+        "cisalfa": "16259",
+        "nike": "16337",
+        "adidas": "77014",
+        "bstn": "104981",
+        "footpatrol": "18937",
+        "solebox": "20964",
+    ]
+    private static let storeIdAliases: [String: String] = [
+        "df_sport": "df_sportspecialist",
+        "tennispoint": "tennis_point",
+        "cisalfa sport": "cisalfa",
+        "nencini sport": "nencini",
+    ]
+    private static let storeDomainToId: [String: String] = [
+        "cisalfasport.it": "cisalfa",
+        "nike.com": "nike",
+        "adidas.it": "adidas",
+        "bstn.com": "bstn",
+        "footpatrol.it": "footpatrol",
+        "footpatrol.com": "footpatrol",
+        "solebox.com": "solebox",
+        "sportler.com": "sportler",
+        "decathlon.it": "decathlon",
+        "puma.com": "puma",
+        "deporvillage.it": "deporvillage",
+        "alltricks.it": "alltricks",
+        "maxisport.com": "maxisport",
+        "misterrunning.com": "misterrunning",
+        "nencinisport.it": "nencini",
+        "top4running.it": "top4running",
+        "runningwarehouse.eu": "runningwarehouse",
+        "tradeinn.com": "tradeinn",
+        "df-sportspecialist.it": "df_sportspecialist",
+        "sportit.com": "sportit",
+        "tennis-point.it": "tennis_point",
+        "basketballstore.net": "basketballstore",
+        "nonsolosport.it": "nonsolosport",
+        "nonsolosport.com": "nonsolosport",
+        "intersport.it": "intersport",
+        "bshopzone.it": "bshopzone",
+        "bshopzone.com": "bshopzone",
+        "all4cycling.com": "all4cycling",
+        "evolutionbikes.it": "evolutionbikes",
+        "i-run.it": "irun",
+    ]
+    private var awinMerchantIDs: [String: String] = defaultAwinMerchantIDs
+
     init() {
+        var initialAwinMap = Self.defaultAwinMerchantIDs
+        if let cached = UserDefaults.standard.dictionary(forKey: Self.awinMerchantIDsCacheKey) as? [String: String] {
+            for (k, v) in cached {
+                let sid = Self.normalizeStoreId(k) ?? k.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let mid = v.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !sid.isEmpty, !mid.isEmpty, mid.allSatisfy(\.isNumber) {
+                    initialAwinMap[sid] = mid
+                }
+            }
+        }
+        self.awinMerchantIDs = initialAwinMap
+
         let config = URLSessionConfiguration.default
         // 60-second timeout to handle Render cold-start spins gracefully
         config.timeoutIntervalForRequest = 60
@@ -1966,6 +2030,14 @@ class APIService: ObservableObject {
                 }
             }
         }
+        Task {
+            let remoteMap = await SupabaseManager.shared.fetchAwinMerchantIDs()
+            if !remoteMap.isEmpty {
+                await MainActor.run {
+                    self.updateAwinMerchantIDs(remoteMap)
+                }
+            }
+        }
     }
 
     /// Returns memory-cached or disk-cached home showcases synchronously for zero-skeleton cold starts.
@@ -3037,33 +3109,130 @@ class APIService: ObservableObject {
 
     // MARK: - Outbound Affiliate Monetization
 
-    func outboundRedirectURL(
+    func updateAwinMerchantIDs(_ remoteMap: [String: String]) {
+        var merged = Self.defaultAwinMerchantIDs
+        for (rawKey, rawMid) in remoteMap {
+            let sid = Self.normalizeStoreId(rawKey) ?? rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let mid = rawMid.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !sid.isEmpty, !mid.isEmpty, mid.allSatisfy(\.isNumber) {
+                merged[sid] = mid
+            }
+        }
+        self.awinMerchantIDs = merged
+        UserDefaults.standard.set(merged, forKey: Self.awinMerchantIDsCacheKey)
+    }
+
+    private static func normalizeStoreId(_ storeId: String?) -> String? {
+        guard let raw = storeId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !raw.isEmpty else {
+            return nil
+        }
+        return storeIdAliases[raw] ?? raw
+    }
+
+    private static func resolveStoreId(fromUrl targetUrl: String) -> String? {
+        guard var host = URL(string: targetUrl)?.host?.lowercased(), !host.isEmpty else {
+            return nil
+        }
+        if host.hasPrefix("www.") {
+            host = String(host.dropFirst(4))
+        }
+        for (domain, sid) in storeDomainToId {
+            if host == domain || host.hasSuffix("." + domain) {
+                return sid
+            }
+        }
+        return nil
+    }
+
+    private func resolveAwinMerchantID(storeId: String?, targetUrl: String) -> String? {
+        guard !awinPublisherId.isEmpty else { return nil }
+        var candidates: [String] = []
+        if let sid = Self.normalizeStoreId(storeId) {
+            candidates.append(sid)
+        }
+        if let urlSid = Self.resolveStoreId(fromUrl: targetUrl), !candidates.contains(urlSid) {
+            candidates.append(urlSid)
+        }
+        for cand in candidates {
+            if let mid = awinMerchantIDs[cand], !mid.isEmpty {
+                return mid
+            }
+        }
+        return nil
+    }
+
+    private func buildMonetizedURL(
         targetUrl: String,
-        storeId: String? = nil,
-        offerId: String? = nil,
-        source: String = "app"
+        storeId: String?,
+        offerId: String?,
+        source: String
     ) -> URL {
         let clean = targetUrl.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else {
             return URL(string: "https://fitmatch.it")!
         }
 
-        let sovrnKey = "bc9e0db8eb869194e60dcb42219bf689"
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
+        let rfc3986Unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        let cleanStore = (storeId ?? "gen").lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        let cleanSource = source.lowercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        let randomHash = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(6).lowercased()
+        let rawCuid = "fm_\(cleanStore.prefix(8))_\(cleanSource.prefix(6))_\(randomHash)"
+        let cuid = String(rawCuid.prefix(32))
 
-        if !sovrnKey.isEmpty, let encodedTarget = clean.addingPercentEncoding(withAllowedCharacters: allowed) {
-            let cleanStore = (storeId ?? "gen").lowercased().filter { $0.isLetter || $0.isNumber }
-            let cleanSource = source.lowercased().filter { $0.isLetter || $0.isNumber }
-            let randomHash = UUID().uuidString.prefix(6).lowercased()
-            let cuid = "fm_\(cleanStore.prefix(8))_\(cleanSource.prefix(6))_\(randomHash)"
-            let viglinkString = "https://redirect.viglink.com?key=\(sovrnKey)&u=\(encodedTarget)&cuid=\(cuid)"
+        // 1a. Preserve already-wrapped Awin cread.php URLs (update/append clickref, never double-wrap in Sovrn)
+        if var comps = URLComponents(string: clean),
+           let host = comps.host?.lowercased(), host.contains("awin1.com"),
+           comps.path.lowercased().contains("cread.php") {
+            let encodedCuid = cuid.addingPercentEncoding(withAllowedCharacters: rfc3986Unreserved) ?? cuid
+            let existingParts = (comps.percentEncodedQuery ?? "")
+                .split(separator: "&", omittingEmptySubsequences: true)
+                .map(String.init)
+                .filter { !$0.lowercased().hasPrefix("clickref=") }
+            comps.percentEncodedQuery = (existingParts + ["clickref=\(encodedCuid)"]).joined(separator: "&")
+            if let updated = comps.url {
+                return updated
+            }
+            return URL(string: clean) ?? URL(string: "https://fitmatch.it")!
+        }
+
+        guard let encodedTarget = clean.addingPercentEncoding(withAllowedCharacters: rfc3986Unreserved),
+              let encodedCuid = cuid.addingPercentEncoding(withAllowedCharacters: rfc3986Unreserved) else {
+            return URL(string: clean) ?? URL(string: "https://fitmatch.it")!
+        }
+
+        // 1b. Priority: Awin Direct for joined Awin advertisers
+        if let awinMid = resolveAwinMerchantID(storeId: storeId, targetUrl: clean),
+           !awinPublisherId.isEmpty {
+            let awinString = "https://www.awin1.com/cread.php?awinmid=\(awinMid)&awinaffid=\(awinPublisherId)&clickref=\(encodedCuid)&ued=\(encodedTarget)"
+            if let awinUrl = URL(string: awinString) {
+                return awinUrl
+            }
+        }
+
+        // 2. Fallback: Sovrn //Commerce universal link wrapper
+        if !sovrnApiKey.isEmpty {
+            let viglinkString = "https://redirect.viglink.com?key=\(sovrnApiKey)&u=\(encodedTarget)&cuid=\(encodedCuid)"
             if let vigUrl = URL(string: viglinkString) {
                 return vigUrl
             }
         }
 
+        // 3. Direct merchant URL fallback
         return URL(string: clean) ?? URL(string: "https://fitmatch.it")!
+    }
+
+    func outboundRedirectURL(
+        targetUrl: String,
+        storeId: String? = nil,
+        offerId: String? = nil,
+        source: String = "app"
+    ) -> URL {
+        buildMonetizedURL(
+            targetUrl: targetUrl,
+            storeId: storeId,
+            offerId: offerId,
+            source: source
+        )
     }
 
     // MARK: - Affiliate Link Generator for Sharing
@@ -3073,33 +3242,11 @@ class APIService: ObservableObject {
         storeId: String? = nil,
         offerId: String? = nil
     ) -> URL {
-        let clean = targetUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else {
-            return URL(string: "https://fitmatch.it")!
-        }
-
-        // Sovrn //Commerce (VigLink) API Key configured in FitMatch
-        let sovrnKey = "bc9e0db8eb869194e60dcb42219bf689"
-
-        var allowed = CharacterSet.alphanumerics
-        allowed.insert(charactersIn: "-._~")
-
-        if !sovrnKey.isEmpty, let encodedTarget = clean.addingPercentEncoding(withAllowedCharacters: allowed) {
-            let cleanStore = (storeId ?? "gen").lowercased().filter { $0.isLetter || $0.isNumber }
-            let randomHash = UUID().uuidString.prefix(8).lowercased()
-            let cuid = "fm_\(cleanStore.prefix(10))_\(randomHash)"
-            let viglinkString = "https://redirect.viglink.com?key=\(sovrnKey)&u=\(encodedTarget)&cuid=\(cuid)"
-            if let vigUrl = URL(string: viglinkString) {
-                return vigUrl
-            }
-        }
-
-        // Fallback to FitMatch Outbound Redirect Gateway
-        return outboundRedirectURL(
-            targetUrl: clean,
+        buildMonetizedURL(
+            targetUrl: targetUrl,
             storeId: storeId,
             offerId: offerId,
-            source: "product_share"
+            source: "share"
         )
     }
 
@@ -3183,6 +3330,67 @@ class APIService: ObservableObject {
             userInfo: [NSLocalizedDescriptionKey: "Connessione al servizio di analisi visiva non riuscita. Riprova tra poco."]
         )
     }
+
+    // MARK: - Live On-Demand Offer Verification (Always-Warm Edge Function)
+
+    func verifyOfferLive(
+        productId: String?,
+        storeId: String?,
+        offerUrl: String?,
+        force: Bool = false,
+        maxAgeMinutes: Int = 15
+    ) async -> LiveOfferVerifyResponse? {
+        guard let url = URL(string: "\(edgeFunctionsBaseURL)/live-offer-verify") else {
+            return nil
+        }
+
+        var payload: [String: Any] = [
+            "force": force,
+            "max_age_minutes": maxAgeMinutes
+        ]
+        if let pid = productId?.trimmingCharacters(in: .whitespacesAndNewlines), !pid.isEmpty {
+            payload["product_id"] = pid
+        }
+        if let sid = storeId?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty {
+            payload["store_id"] = sid
+        }
+        if let ourl = offerUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !ourl.isEmpty {
+            payload["offer_url"] = ourl
+        }
+
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: payload) else {
+            return nil
+        }
+
+        var request = makeEdgeRequest(url: url, method: "POST", timeout: 9)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = bodyData
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                return nil
+            }
+            return try JSONDecoder().decode(LiveOfferVerifyResponse.self, from: data)
+        } catch {
+            return nil
+        }
+    }
+
+    func fetchStoreCoupons(storeId: String? = nil) async -> [StoreCoupon] {
+        await SupabaseManager.shared.fetchActiveStoreCoupons(storeId: storeId)
+    }
+}
+
+struct LiveOfferVerifyResponse: Codable {
+    let verified: Bool
+    let refreshed: Bool
+    let status: String
+    let source: String?
+    let checked_at: String?
+    let offer: Offer?
+    let sibling_offers: [Offer]?
+    let coupons: [StoreCoupon]?
 }
 
 struct VisualSearchResponse: Codable {

@@ -241,7 +241,7 @@ class MaxiSportScraper(BaseScraper):
                                 continue
                             raw_sizes.append(str(opt["label"]).strip().replace(",", "."))
                         sizes = self.normalize_sizes_for_product(raw_sizes, title=title, url=product_url, soup=soup)
-                        if total_opts >= 2:
+                        if total_opts >= 1:
                             in_stock = len(raw_sizes) > 0
                         break
                 if sizes or in_stock is not None:

@@ -215,6 +215,159 @@ def _parse_json_list(val: Any) -> List[str]:
     return []
 
 
+def _parse_solebox_pdp(html: str, title: str, url: str) -> Dict[str, Any]:
+    """Extract live sizes, price, RRP, stock, and gallery from Solebox Angular SSR HTML."""
+    soup = BeautifulSoup(html, "html.parser")
+    ld_ps = BaseScraper.extract_jsonld_price_and_stock(soup)
+    price = ld_ps.get("price")
+    orig_price: Optional[float] = None
+    for sel in (
+        "[class*='old-price']",
+        "[class*='strike']",
+        "[class*='regular-price']",
+        "del",
+        "s",
+    ):
+        el = soup.select_one(sel)
+        if not el:
+            continue
+        cand_orig = BaseScraper.parse_price(el.get_text(" ", strip=True))
+        if cand_orig and price and cand_orig > price:
+            orig_price = cand_orig
+            break
+
+    gallery = BaseScraper.extract_jsonld_images(soup, base_url="https://www.solebox.com", limit=8)
+
+    in_stock_raw: List[str] = []
+    total_size_buttons = 0
+    size_box = soup.find("sni-lib-product-sizes")
+    btn_candidates = size_box.find_all("button") if size_box else soup.select("button.size")
+    for btn in btn_candidates:
+        classes = [str(c).lower() for c in (btn.get("class") or [])]
+        if "size-system-name" in classes or "size" not in classes:
+            continue
+        total_size_buttons += 1
+        if "sold-out" in classes or btn.has_attr("disabled") or str(btn.get("aria-disabled") or "").lower() == "true":
+            continue
+        name_el = btn.select_one(".size-name")
+        tok = (name_el.get_text(" ", strip=True) if name_el else btn.get_text(" ", strip=True)).strip()
+        if tok:
+            in_stock_raw.append(tok)
+
+    sizes = normalize_sizes(in_stock_raw) if in_stock_raw else []
+    if total_size_buttons >= 1:
+        in_stock: Optional[bool] = len(in_stock_raw) > 0
+    else:
+        in_stock = ld_ps.get("in_stock")
+
+    return {
+        "verified": True,
+        "source": "pdp_solebox",
+        "price": price,
+        "original_price": orig_price,
+        "sizes": sizes,
+        "gallery_images": gallery,
+        "in_stock": in_stock,
+    }
+
+
+def _parse_bstn_pdp(html: str, title: str, url: str) -> Dict[str, Any]:
+    """Extract live sizes, price, RRP, stock, and gallery from BSTN Next.js __NEXT_DATA__."""
+    soup = BeautifulSoup(html, "html.parser")
+    ld_ps = BaseScraper.extract_jsonld_price_and_stock(soup)
+    gallery = BaseScraper.extract_jsonld_images(soup, base_url="https://www.bstn.com", limit=8)
+
+    price = ld_ps.get("price")
+    orig_price: Optional[float] = None
+    in_stock: Optional[bool] = ld_ps.get("in_stock")
+    in_stock_raw: List[str] = []
+    total_options = 0
+
+    nd_tag = soup.find("script", id="__NEXT_DATA__")
+    if nd_tag and nd_tag.string:
+        try:
+            nd = json.loads(nd_tag.string)
+            pd = (
+                nd.get("props", {})
+                .get("pageProps", {})
+                .get("productDetails", {})
+                .get("productDetails", {})
+            )
+            if isinstance(pd, dict) and pd:
+                pr = pd.get("price_range") or {}
+                tier = pr.get("maximum_price") or pr.get("minimum_price") or {}
+                fp = (tier.get("final_price") or {}).get("value")
+                rp = (tier.get("regular_price") or {}).get("value")
+                if fp is not None:
+                    price = round(float(fp), 2)
+                if rp is not None and price is not None and float(rp) > price:
+                    orig_price = round(float(rp), 2)
+
+                opts = [o for o in (pd.get("configurable_options") or []) if isinstance(o, dict)]
+                def _opt_lbl(o: Dict[str, Any]) -> str:
+                    return str(o.get("label") or "").strip().lower()
+                def _is_secondary_sys(lbl: str) -> bool:
+                    return bool(re.search(r"\b(?:uk|us|cm|jp|mondo)\b", lbl, re.I))
+                chosen_opt = (
+                    next((o for o in opts if re.search(r"\beu\b", _opt_lbl(o), re.I)), None)
+                    or next(
+                        (
+                            o for o in opts
+                            if ("taglia" in _opt_lbl(o) or "size" in _opt_lbl(o) or "misur" in _opt_lbl(o))
+                            and not _is_secondary_sys(_opt_lbl(o))
+                        ),
+                        None,
+                    )
+                    or next((o for o in opts if _opt_lbl(o) and not _is_secondary_sys(_opt_lbl(o))), None)
+                    or (opts[0] if opts else None)
+                )
+                if chosen_opt is not None:
+                    c_lbl = _opt_lbl(chosen_opt)
+                    prefix = "UK " if re.search(r"\buk\b", c_lbl) else ("US " if re.search(r"\bus\b", c_lbl) else "")
+                    for val in (chosen_opt.get("values") or []):
+                        if not isinstance(val, dict):
+                            continue
+                        label = str(val.get("label") or "").strip()
+                        if not label:
+                            continue
+                        total_options += 1
+                        stock_obj = val.get("stock") or {}
+                        qty = stock_obj.get("qty_in_stock")
+                        is_avail = (float(qty) > 0) if qty is not None else bool(val.get("in_stock", False))
+                        if is_avail:
+                            cleaned_lbl = label if "/" in label else label.replace(",", ".")
+                            in_stock_raw.append(f"{prefix}{cleaned_lbl}")
+
+                if total_options >= 1:
+                    in_stock = len(in_stock_raw) > 0
+                elif pd.get("qty_in_stock") is not None and in_stock is None:
+                    in_stock = float(pd["qty_in_stock"]) > 0
+
+                gal_raw = [
+                    str(g.get("url") or g.get("full") or g)
+                    for g in (pd.get("gallery_images") or [])
+                    if isinstance(g, (dict, str))
+                ]
+                if gal_raw:
+                    cleaned_gal = [clean_image_url(u) for u in gal_raw]
+                    merged_gal = [u for u in cleaned_gal if u]
+                    if merged_gal:
+                        gallery = merged_gal[:8]
+        except Exception as exc:
+            logger.debug(f"[LiveRefresher] BSTN __NEXT_DATA__ parse warning: {exc}")
+
+    sizes = normalize_sizes(in_stock_raw) if in_stock_raw else []
+    return {
+        "verified": True,
+        "source": "pdp_bstn",
+        "price": price,
+        "original_price": orig_price,
+        "sizes": sizes,
+        "gallery_images": gallery,
+        "in_stock": in_stock,
+    }
+
+
 class LiveOfferRefresher:
     """Refresh live price, stock, sizes, and gallery for specific FitMatch offers."""
 
@@ -491,19 +644,9 @@ class LiveOfferRefresher:
                 return {"verified": True, "source": "http_probe", "in_stock": False, "sizes": [], "dead_reason": f"http_{resp.status_code}"}
             if resp.status_code != 200:
                 return {"verified": False, "reason": f"http_{resp.status_code}"}
-            soup = BeautifulSoup(resp.text, "html.parser")
-            ld_ps = BaseScraper.extract_jsonld_price_and_stock(soup)
-            base_dom = "https://www.solebox.com" if store_id == "solebox" else "https://www.bstn.com"
-            gallery = BaseScraper.extract_jsonld_images(soup, base_url=base_dom, limit=8)
-            return {
-                "verified": True,
-                "source": "pdp_jsonld",
-                "price": ld_ps.get("price"),
-                "original_price": None,
-                "sizes": [],
-                "gallery_images": gallery,
-                "in_stock": ld_ps.get("in_stock"),
-            }
+            if store_id == "solebox":
+                return _parse_solebox_pdp(resp.text, raw_title, str(resp.url))
+            return _parse_bstn_pdp(resp.text, raw_title, str(resp.url))
         return {"verified": False, "reason": "no_scraper"}
 
     def refresh_single_offer(

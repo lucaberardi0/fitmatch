@@ -272,6 +272,33 @@ def _extract_merchant_url(row: Dict[str, Any]) -> str:
     return ""
 
 
+_TRAILING_TITLE_SIZE_RE = re.compile(
+    r"""(?ix)
+    (?:[\s,\-–—|•]+)
+    (?:size|taglia|gr\.?|größe)\s*[:\-]?\s*
+    (?P<sz>
+        (?:\d{1,2}(?:(?:\s*(?:1/3|2/3|1/2)|[.,/]\d+)|[⅓⅔½])?(?:\s*/\s*\d{1,2})?)
+        | (?:(?:[234]?X{1,3}[SML]|[SML])(?:\s*/\s*(?:X{1,2}[SML]|[SML]))?)
+        | (?:one\s*size|no\s*size|unica|os)
+    )
+    \s*$
+    """
+)
+
+
+def _strip_trailing_size_from_title(title: str) -> Tuple[str, str]:
+    """Strip trailing variant size tokens (e.g. 'Size 41 1/3', 'Taglia M') and return (clean_title, extracted_size)."""
+    raw = (title or "").strip()
+    if not raw:
+        return "", ""
+    m = _TRAILING_TITLE_SIZE_RE.search(raw)
+    if not m:
+        return raw, ""
+    cleaned = raw[: m.start()].strip(" \t\r\n,-–—|•")
+    extracted = (m.group("sz") or "").strip()
+    return (cleaned or raw), extracted
+
+
 def _resolve_canonical_offer_product_id(row: Dict[str, Any], store_id: str) -> str:
     """Resolve colorway-level merchant SKU matching existing FitMatch scrapers (zero duplicates)."""
     raw_mpid = _ci_get(row, "merchant_product_id", "id", "aw_product_id")
@@ -294,6 +321,14 @@ def _resolve_canonical_offer_product_id(row: Dict[str, Any], store_id: str) -> s
         m_fp = re.search(r"/products/([A-Za-z0-9_-]+)", raw_link)
         if m_fp:
             return m_fp.group(1)
+    if sid == "solebox":
+        parent = _ci_get(row, "parent_product_id", "item_group_id")
+        if parent:
+            return parent
+        raw_link = _ci_get(row, "merchant_deep_link", "link")
+        m_sb = re.search(r"/p/[^/?#]+-(\d{4,10})(?:$|[/?#])", raw_link)
+        if m_sb:
+            return m_sb.group(1)
     return _ci_get(row, "parent_product_id", "item_group_id", "merchant_product_id", "id", "aw_product_id")
 
 
@@ -490,7 +525,12 @@ class AwinFeedImporter:
             selected.append(feeds[0])
         return selected
 
-    def ensure_store_registered(self, store_id: str, advertiser_name: str = "") -> None:
+    def ensure_store_registered(
+        self,
+        store_id: str,
+        advertiser_name: str = "",
+        advertiser_id: Optional[str] = None,
+    ) -> None:
         """Upsert store metadata in DB `stores` table so newly added Awin stores appear automatically in iOS."""
         meta = AWIN_STORE_DISPLAY.get(store_id)
         if not meta:
@@ -505,20 +545,24 @@ class AwinFeedImporter:
                 "accent_color": "#111111",
             }
         ship = STORE_SHIPPING_RULES.get(store_id, {"standard": 5.99, "free_threshold": 99.0, "courier": "Corriere Espresso"})
+        payload: Dict[str, Any] = {
+            "id": store_id,
+            "name": meta["name"],
+            "base_url": meta["base_url"],
+            "rating": meta["rating"],
+            "review_count": meta["review_count"],
+            "formatted_review_count": meta["formatted_review_count"],
+            "card_theme": meta["card_theme"],
+            "accent_color": meta["accent_color"],
+            "free_shipping_threshold": ship.get("free_threshold"),
+            "standard_shipping_cost": ship.get("standard"),
+            "courier": ship.get("courier"),
+        }
+        mid = str(advertiser_id or "").strip()
+        if mid.isdigit():
+            payload["awin_merchant_id"] = mid
         try:
-            self.db.upsert_store({
-                "id": store_id,
-                "name": meta["name"],
-                "base_url": meta["base_url"],
-                "rating": meta["rating"],
-                "review_count": meta["review_count"],
-                "formatted_review_count": meta["formatted_review_count"],
-                "card_theme": meta["card_theme"],
-                "accent_color": meta["accent_color"],
-                "free_shipping_threshold": ship.get("free_threshold"),
-                "standard_shipping_cost": ship.get("standard"),
-                "courier": ship.get("courier"),
-            })
+            self.db.upsert_store(payload)
         except Exception as exc:
             logger.debug(f"[AwinFeed] Store metadata registration note for '{store_id}': {exc}")
 
@@ -549,7 +593,8 @@ class AwinFeedImporter:
                 skipped_oos += 1
                 continue
 
-            title = _ci_get(row, "product_name", "title")
+            raw_title = _ci_get(row, "product_name", "title")
+            title, extracted_title_size = _strip_trailing_size_from_title(raw_title)
             # Support both Awin (`search_price`, `product_price_old`, `rrp_price`, `store_price`)
             # and Google Product Feed (`sale_price`, `price`) columns.
             sale_p = _parse_float(_ci_get(row, "sale_price"))
@@ -586,6 +631,8 @@ class AwinFeedImporter:
             size_val = _ci_get(row, "Fashion:size", "size", "fashion_size", "dimensions")
             if size_val.lower() in {"undefined", "null", "n/a", "none", "-"}:
                 size_val = ""
+            if not size_val and extracted_title_size:
+                size_val = extracted_title_size
             category_hint = _ci_get(
                 row,
                 "merchant_category",
@@ -805,7 +852,7 @@ class AwinFeedImporter:
             cursor_filter = f"&id=gt.{urllib.parse.quote(last_id, safe='')}" if last_id else ""
             endpoint = (
                 f"store_offers?store_id=eq.{q_sid}&in_stock=is.true{cursor_filter}"
-                f"&select=id,current_price,original_price,discount_pct,product_url,available_sizes,gallery_images,last_checked_at"
+                f"&select=id,raw_title,current_price,original_price,discount_pct,product_url,available_sizes,gallery_images,last_checked_at"
                 f"&order=id.asc&limit={page_size}"
             )
             res = sb._request(endpoint)
@@ -880,6 +927,11 @@ class AwinFeedImporter:
                 if not old_sizes:
                     sizes_filled = True
 
+            cur_raw_title = str(row.get("raw_title") or "").strip()
+            _, cur_title_sz = _strip_trailing_size_from_title(cur_raw_title)
+            if cur_title_sz and prod.title and prod.title != cur_raw_title:
+                patch["raw_title"] = prod.title
+
             old_gallery_corrupted = any(
                 ("|" in str(u) or "productserve.com" in str(u).lower())
                 for u in old_gallery
@@ -937,9 +989,9 @@ class AwinFeedImporter:
                 oid = str(row.get("id") or "")
                 if not oid or oid in matched_ids:
                     continue
-                if offer_age_hours(row.get("last_checked_at"), now=now_dt) >= 168.0:
+                if offer_age_hours(row.get("last_checked_at"), now=now_dt) >= 48.0:
                     oos_candidates.append(oid)
-                    if len(oos_candidates) >= 500:
+                    if len(oos_candidates) >= 1500:
                         break
 
             if oos_candidates:
@@ -1058,7 +1110,11 @@ class AwinFeedImporter:
         display = AWIN_STORE_DISPLAY.get(sid, {})
         store_name = display.get("name") or re.sub(r"\s+IT\s*$", "", descriptor.advertiser_name, flags=re.IGNORECASE).strip()
 
-        self.ensure_store_registered(sid, advertiser_name=descriptor.advertiser_name)
+        self.ensure_store_registered(
+            sid,
+            advertiser_name=descriptor.advertiser_name,
+            advertiser_id=descriptor.advertiser_id,
+        )
         rows_iter = self._download_feed_rows(descriptor.feed_url)
         items, parse_stats = self.parse_feed_rows(rows_iter, store_id=sid, store_name=store_name, max_items=max_items)
         if sid == "footpatrol" and items:

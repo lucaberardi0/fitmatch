@@ -37,12 +37,14 @@ struct StoreDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var followedManager = FollowedStoresManager.shared
     @ObservedObject private var prefsManager = UserPreferencesManager.shared
+    @ObservedObject private var couponManager = CouponManager.shared
     @Namespace private var storeZoomNamespace
     @Namespace private var storeCategoryNamespace
 
     @State private var storeDetails: StoreDetailResponse?
     @State private var products: [StoreShowcaseProduct] = []
     @State private var totalMatching: Int = 0
+    @State private var copiedCouponId: String? = nil
 
     @State private var isLoading: Bool = true
     @State private var isFilteringCatalog: Bool = false
@@ -73,6 +75,18 @@ struct StoreDetailView: View {
         GridItem(.flexible(), spacing: 14),
         GridItem(.flexible(), spacing: 14)
     ]
+
+    init(
+        storeId: String,
+        initialStoreName: String,
+        initialBrand: String? = nil,
+        initialOnlyDiscounted: Bool = false
+    ) {
+        self.storeId = storeId
+        self.initialStoreName = initialStoreName
+        self._selectedBrand = State(initialValue: initialBrand)
+        self._onlyDiscounted = State(initialValue: initialOnlyDiscounted)
+    }
 
     private static let italianNumberFormatter: NumberFormatter = {
         let f = NumberFormatter()
@@ -180,6 +194,10 @@ struct StoreDetailView: View {
                         errorStateView(error: error)
                     } else {
                         VStack(spacing: 12) {
+                            if !activeStoreCoupons.isEmpty {
+                                storeCouponsStrip
+                            }
+
                             if dynamicCategories.count >= 2 {
                                 categoryPillsStrip
                             }
@@ -287,6 +305,7 @@ struct StoreDetailView: View {
             TabBarVisibilityManager.shared.show(for: "store_detail")
         }
         .task {
+            couponManager.ensureLoaded()
             if storeDetails == nil {
                 loadStoreData()
             }
@@ -478,6 +497,82 @@ struct StoreDetailView: View {
                 .buttonStyle(ShopCardPressStyle.pill)
             }
             .padding(.top, 4)
+        }
+    }
+
+    // MARK: - 2B. Store Coupons Strip
+
+    private var activeStoreCoupons: [StoreCoupon] {
+        couponManager.coupons(forStoreId: storeId)
+    }
+
+    private var storeCouponsStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(activeStoreCoupons) { coupon in
+                    let isCopied = copiedCouponId == coupon.id
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(coupon.formattedDiscountBadge)
+                                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+                                    .foregroundColor(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(Color.shopPurple)
+                                    .clipShape(Capsule())
+
+                                if let validity = coupon.formattedValidityLabel {
+                                    Text(validity)
+                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .foregroundColor(coupon.isExpiringSoon ? .shopRed : .shopTextMuted)
+                                }
+                            }
+
+                            Text(coupon.title)
+                                .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                                .foregroundColor(.shopDark)
+                                .lineLimit(1)
+                        }
+
+                        if let code = coupon.cleanCode {
+                            Button(action: {
+                                UIPasteboard.general.string = code
+                                ShopHaptics.success()
+                                withAnimation(ShopMotion.pillSlide) {
+                                    copiedCouponId = coupon.id
+                                    if coupon.only_sale_items { onlyDiscounted = true }
+                                    if let br = coupon.primaryBrandForStoreNavigation { selectedBrand = br }
+                                }
+                                showToast("Codice \(code) copiato")
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+                                    if copiedCouponId == coupon.id {
+                                        copiedCouponId = nil
+                                    }
+                                }
+                            }) {
+                                Text(isCopied ? "Copiato!" : code)
+                                    .font(.system(size: 11.5, weight: .heavy, design: .monospaced))
+                                    .foregroundColor(isCopied ? .shopGreen : .shopPurple)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 6)
+                                    .background(isCopied ? Color.shopGreenLight : Color.shopPurpleLight)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            }
+                            .buttonStyle(ShopCardPressStyle.pill)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(Color.shopPurple.opacity(0.22), lineWidth: 1)
+                    )
+                }
+            }
+            .padding(.horizontal, ShopLayout.screenPadding)
         }
     }
 
@@ -1146,8 +1241,13 @@ struct StoreInfoSheetView: View {
                         }
                         .buttonStyle(.plain)
 
-                        if let url = URL(string: details.base_url), !details.base_url.isEmpty {
-                            ShareLink(item: url) {
+                        if !details.base_url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            let shareUrl = APIService.shared.affiliateShareURL(
+                                targetUrl: details.base_url,
+                                storeId: storeId,
+                                offerId: nil
+                            )
+                            ShareLink(item: shareUrl) {
                                 Image(systemName: "square.and.arrow.up")
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundColor(.shopDark)
@@ -1606,9 +1706,15 @@ struct StoreInfoSheetView: View {
 
     private var actionButtonsSection: some View {
         VStack(spacing: 10) {
-            if let url = URL(string: details.base_url), !details.base_url.isEmpty {
+            if !details.base_url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Button(action: {
-                    UIApplication.shared.open(url)
+                    let outboundUrl = APIService.shared.outboundRedirectURL(
+                        targetUrl: details.base_url,
+                        storeId: storeId,
+                        offerId: nil,
+                        source: "store_detail_visit"
+                    )
+                    UIApplication.shared.open(outboundUrl)
                 }) {
                     HStack {
                         Text("Visita negozio online")

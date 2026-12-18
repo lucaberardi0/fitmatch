@@ -17,7 +17,11 @@
 		1A3A8165B9B73D192BFA6D8C /* AuthSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C105542B80D16A21564C9151 /* AuthSheetView.swift */; };
 		20454A90B6C0DA0AF033B9B9 /* SearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED2E6F1778A8633B5A0998D4 /* SearchView.swift */; };
 		28488A7D8984A4A12F7B8FCD /* PriceAlertSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B882B5715402BF7D2C542D8 /* PriceAlertSheet.swift */; };
+		2E1F4A89B3C74D1288E9F010 /* CouponModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CouponModels.swift; sourceTree = "<group>"; };
+		2E1F4A89B3C74D1288E9F020 /* CouponsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CouponsView.swift; sourceTree = "<group>"; };
 		2D856592C27F8F567DC57EED /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = EDF44CF36BE2354289F68ACF /* Assets.xcassets */; };
+		2E1F4A89B3C74D1288E9F011 /* CouponModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E1F4A89B3C74D1288E9F010 /* CouponModels.swift */; };
+		2E1F4A89B3C74D1288E9F021 /* CouponsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E1F4A89B3C74D1288E9F020 /* CouponsView.swift */; };
 		2EA0A93360E3C5C24C334F83 /* AccountLegalViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D055E2F01C44EC67C6058EF3 /* AccountLegalViews.swift */; };
 		2F1F77052D4E87E34CF2B919 /* ImageCacheManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 695E8F2945B61EBEE62F1AA1 /* ImageCacheManager.swift */; };
 		36FB1E76CA79F8495D334DD9 /* MainTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59465A97DD7CC5F1AEE3FD73 /* MainTabView.swift */; };
@@ -166,6 +170,7 @@
 		51707CB124947547B0747616 /* Deals */ = {
 			isa = PBXGroup;
 			children = (
+				2E1F4A89B3C74D1288E9F020 /* CouponsView.swift */,
 				D9E4DAE6823C5EDBCBAF1B23 /* DealsView.swift */,
 			);
 			path = Deals;
@@ -252,6 +257,7 @@
 		C8722DC3A56C2DA3A6257136 /* Models */ = {
 			isa = PBXGroup;
 			children = (
+				2E1F4A89B3C74D1288E9F010 /* CouponModels.swift */,
 				1B6861112EB4595486426397 /* NotificationModels.swift */,
 				255647D17367B34B0275293B /* ProductModels.swift */,
 				C56B622FB4B904772C6FB15B /* UserPreferences.swift */,
@@ -433,6 +439,8 @@
 				FCF51CB88BB1871CACBBEDFE /* AccountNotificationsAndPrivacyViews.swift in Sources */,
 				FDFBC20FAF7AAC0D88B8370E /* AccountPreferencesView.swift in Sources */,
 				BA5B8604593E6E7AD670D954 /* AccountView.swift in Sources */,
+				2E1F4A89B3C74D1288E9F011 /* CouponModels.swift in Sources */,
+				2E1F4A89B3C74D1288E9F021 /* CouponsView.swift in Sources */,
 				1A3A8165B9B73D192BFA6D8C /* AuthSheetView.swift in Sources */,
 				135B70A20A222A2514C8953D /* Badges.swift in Sources */,
 				C656EA536B39FE5D06D0AF11 /* DealsView.swift in Sources */,

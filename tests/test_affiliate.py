@@ -397,3 +397,58 @@ def test_awin_feed_backfill_existing_offers_fills_sizes_and_prices():
     assert patches[0][1]["original_price"] == 65.00
     assert patches[0][1]["available_sizes"] == ["42", "43.5"]
     mock_sb.record_price_history_batch.assert_called_once_with({"adidas:JP9217": 45.50})
+
+
+def test_awin_domain_fallback_and_already_wrapped_never_fall_back_to_sovrn():
+    mgr = AffiliateManager(
+        sovrn_api_key="sovrn_fallback_key",
+        awin_publisher_id="2519255",
+        awin_merchant_ids={
+            "cisalfa": "16259",
+            "nike": "16337",
+            "adidas": "77014",
+            "bstn": "104981",
+            "footpatrol": "18937",
+            "solebox": "20964",
+        },
+        awin_datafeed_api_key="",
+    )
+
+    # Display-name or unrecognized store_id must still resolve via destination domain to Awin, never Sovrn
+    domain_cases = [
+        ("Cisalfa Sport IT", "https://www.cisalfasport.it/it-it/p/123.html", "16259"),
+        ("Nike Italia", "https://www.nike.com/it/t/pegasus-41/1", "16337"),
+        ("Adidas Official", "https://www.adidas.it/scarpe/1.html", "77014"),
+        ("BSTN Store", "https://www.bstn.com/eu_it/p/item-1", "104981"),
+        ("Footpatrol IT", "https://www.footpatrol.it/products/abc", "18937"),
+        ("Solebox DE", "https://www.solebox.com/it_IT/p/xyz", "20964"),
+    ]
+    for raw_sid, url, expected_mid in domain_cases:
+        monetized = mgr.build_monetized_url(url, store_id=raw_sid, cuid="fm_test_123")
+        parsed = urllib.parse.urlparse(monetized)
+        qs = urllib.parse.parse_qs(parsed.query)
+        assert parsed.netloc == "www.awin1.com", f"Expected Awin for {raw_sid}, got {monetized}"
+        assert qs["awinmid"] == [expected_mid]
+        assert "viglink.com" not in monetized
+        assert mgr.get_active_network(store_id=raw_sid, target_url=url) == "awin"
+
+    # Already-wrapped Awin URL with store_id=None must stay on Awin and update clickref
+    wrapped_awin = "https://www.awin1.com/cread.php?awinmid=16259&awinaffid=2519255&ued=https%3A%2F%2Fwww.cisalfasport.it%2Fp%2F1"
+    re_wrapped = mgr.build_monetized_url(wrapped_awin, store_id=None, cuid="fm_none_abc123")
+    assert "viglink.com" not in re_wrapped
+    parsed_rewrapped = urllib.parse.urlparse(re_wrapped)
+    assert parsed_rewrapped.netloc == "www.awin1.com"
+    assert urllib.parse.parse_qs(parsed_rewrapped.query)["clickref"] == ["fm_none_abc123"]
+    assert mgr.get_active_network(store_id=None, target_url=wrapped_awin) == "awin"
+
+
+def test_awin_feed_importer_forwards_awin_merchant_id_on_store_registration():
+    mock_db = MagicMock()
+    importer = AwinFeedImporter(api_key="dummy", publisher_id="2519255", db=mock_db)
+
+    importer.ensure_store_registered("bstn", advertiser_name="BSTN IT", advertiser_id="104981")
+
+    mock_db.upsert_store.assert_called_once()
+    payload = mock_db.upsert_store.call_args[0][0]
+    assert payload["id"] == "bstn"
+    assert payload["awin_merchant_id"] == "104981"

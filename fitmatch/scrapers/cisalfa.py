@@ -170,7 +170,7 @@ class CisalfaScraper(BaseScraper):
             if val:
                 sizes.append(val.strip().replace(",", "."))
         norm_sizes = self.normalize_sizes_for_product(sizes, title=title, url=product_url, soup=soup)
-        in_stock = (len(sizes) > 0) if len(all_size_els) >= 2 else None
+        in_stock = (len(sizes) > 0) if len(all_size_els) >= 1 else None
 
         price = None
         orig_price = None

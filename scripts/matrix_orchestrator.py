@@ -210,6 +210,11 @@ def cmd_post_process(args: argparse.Namespace, db: Optional[Database] = None) ->
 
     health_after: Dict[str, Any] = {}
     if database.use_supabase and database.supabase:
+        try:
+            mv_res = database.supabase.refresh_catalog_mvs()
+            logger.info(f"[PostProcess] Materialized views refresh: {mv_res}")
+        except Exception as mv_err:
+            logger.warning(f"[PostProcess] Materialized views refresh warning: {mv_err}")
         health_after = database.supabase.get_pipeline_health_snapshot() or {}
 
     post_elapsed = round(time.time() - start_time, 2)
@@ -377,6 +382,23 @@ def cmd_price_refresh(args: argparse.Namespace, db: Optional[Database] = None) -
                 },
             )
 
+        if database.use_supabase and database.supabase:
+            try:
+                from fitmatch.coupons import AwinCouponSyncer
+
+                coupon_syncer = AwinCouponSyncer()
+                if coupon_syncer.is_configured:
+                    c_res = coupon_syncer.sync_all(database)
+                    logger.info(f"[PriceRefresh] Awin coupon sync: {c_res}")
+            except Exception as c_err:
+                logger.warning(f"[PriceRefresh] Coupon sync warning: {c_err}")
+
+            try:
+                mv_res = database.supabase.refresh_catalog_mvs()
+                logger.info(f"[PriceRefresh] Materialized views refresh: {mv_res}")
+            except Exception as mv_err:
+                logger.warning(f"[PriceRefresh] Materialized views refresh warning: {mv_err}")
+
         safe_watcher = {
             "wishlist_items_scanned": watcher_stats.get("wishlist_items_scanned", 0),
             "drops_detected": watcher_stats.get("drops_detected", 0),
@@ -420,6 +442,21 @@ def cmd_price_refresh(args: argparse.Namespace, db: Optional[Database] = None) -
         raise
 
 
+def cmd_sync_coupons(args: argparse.Namespace, db: Optional[Database] = None) -> Dict[str, Any]:
+    """Synchronize partner coupons/promotions from Awin Publisher API into Supabase."""
+    database = db or Database()
+    from fitmatch.coupons import AwinCouponSyncer
+
+    syncer = AwinCouponSyncer()
+    result = syncer.sync_all(database)
+    _append_step_summary(
+        "## FitMatch Partner Coupons Sync (Awin)\n\n"
+        f"- **Result:** `{json.dumps(result, ensure_ascii=False)}`\n"
+    )
+    print(json.dumps(result, ensure_ascii=False))
+    return result
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="FitMatch GitHub Actions Matrix Orchestrator")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -450,6 +487,8 @@ def main() -> int:
     p_ref.add_argument("--verify-limit", type=int, default=80)
     p_ref.add_argument("--trigger-source", default="github_actions_refresh")
 
+    sub.add_parser("sync-coupons", help="Sync active and upcoming Awin partner coupons")
+
     args = parser.parse_args()
     if args.command == "init":
         cmd_init(args)
@@ -457,6 +496,8 @@ def main() -> int:
         cmd_post_process(args)
     elif args.command == "price-refresh":
         cmd_price_refresh(args)
+    elif args.command == "sync-coupons":
+        cmd_sync_coupons(args)
     return 0
 
 

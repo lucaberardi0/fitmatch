@@ -55,7 +55,7 @@ struct AccountLegalDocumentContent: View {
                 ),
                 LegalClause(
                     heading: "4. Destinatari, infrastruttura e trasferimenti",
-                    body: "FitMatch non vende né cede dati personali a terzi per pubblicità profilata. Per erogare il servizio utilizza:\n• Supabase: autenticazione, Edge Functions e database cloud con isolamento per utente (RLS).\n• Render (regione UE - Francoforte): backend FastAPI per sincronizzazione cataloghi e monitoraggio prezzi.\n• Provider AI (OpenRouter): elaborazione delle sole query testuali sportive per l'Assistente AI, senza invio di email o dati identificativi dell'utente.\n• Apple APNs: recapito delle notifiche push.\n• Sovrn //Commerce: gestione tecnica opzionale dei redirect affiliati verso i negozi partner tramite CUID pseudonimo."
+                    body: "FitMatch non vende né cede dati personali a terzi per pubblicità profilata. Per erogare il servizio utilizza:\n• Supabase: autenticazione, Edge Functions e database cloud con isolamento per utente (RLS).\n• Render (regione UE - Francoforte): backend FastAPI per sincronizzazione cataloghi e monitoraggio prezzi.\n• Provider AI (OpenRouter): elaborazione delle sole query testuali sportive per l'Assistente AI, senza invio di email o dati identificativi dell'utente.\n• Apple APNs: recapito delle notifiche push.\n• Awin e Sovrn //Commerce: gestione tecnica opzionale dei redirect affiliati verso i negozi partner tramite CUID pseudonimo."
                 ),
                 LegalClause(
                     heading: "5. Conservazione e cancellazione dei dati",
@@ -109,7 +109,7 @@ struct AccountLegalDocumentContent: View {
                 ),
                 LegalClause(
                     heading: "3. Link affiliati e sostenibilità del servizio",
-                    body: "FitMatch è gratuito per gli utenti. Alcuni collegamenti in uscita verso i negozi partner possono utilizzare reti di affiliazione (tra cui Sovrn //Commerce) con un identificativo tecnico di click anonimo (CUID). Se completi un acquisto dopo il reindirizzamento, FitMatch può ricevere una commissione dal rivenditore senza alcun costo aggiuntivo né maggiorazione di prezzo per te."
+                    body: "FitMatch è gratuito per gli utenti. Alcuni collegamenti in uscita verso i negozi partner possono utilizzare reti di affiliazione (tra cui Awin e Sovrn //Commerce) con un identificativo tecnico di click anonimo (CUID). Se completi un acquisto dopo il reindirizzamento, FitMatch può ricevere una commissione dal rivenditore senza alcun costo aggiuntivo né maggiorazione di prezzo per te."
                 )
             ]
         case .licenses:

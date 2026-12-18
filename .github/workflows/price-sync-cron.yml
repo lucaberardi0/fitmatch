@@ -71,6 +71,9 @@ jobs:
           APNS_BUNDLE_ID: ${{ secrets.APNS_BUNDLE_ID }}
           APNS_USE_SANDBOX: ${{ secrets.APNS_USE_SANDBOX }}
           APNS_KEY_P8: ${{ secrets.APNS_KEY_P8 }}
+          AWIN_API_TOKEN: ${{ secrets.AWIN_API_TOKEN }}
+          AWIN_PUBLISHER_ID: ${{ secrets.AWIN_PUBLISHER_ID }}
+          AWIN_MERCHANT_IDS: ${{ secrets.AWIN_MERCHANT_IDS }}
           REFRESH_LIMIT: ${{ inputs.limit || '250' }}
           REFRESH_WORKERS: ${{ inputs.workers || '6' }}
           STALE_HOURS: ${{ inputs.stale_hours || '18' }}
@@ -89,3 +92,17 @@ jobs:
             --verify-limit "$VERIFY_LIMIT" \
             --watch-drops \
             --trigger-source github_actions_refresh
+
+      - name: Sync Partner Coupons (Awin)
+        if: always()
+        continue-on-error: true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PIPELINE_ADMIN_SECRET: ${{ secrets.PIPELINE_ADMIN_SECRET }}
+          AWIN_API_TOKEN: ${{ secrets.AWIN_API_TOKEN }}
+          AWIN_PUBLISHER_ID: ${{ secrets.AWIN_PUBLISHER_ID }}
+          AWIN_MERCHANT_IDS: ${{ secrets.AWIN_MERCHANT_IDS }}
+        run: |
+          python3 scripts/matrix_orchestrator.py sync-coupons

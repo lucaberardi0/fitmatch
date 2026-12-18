@@ -2581,6 +2581,74 @@ def get_affiliate_stats_endpoint(limit: int = Query(50, ge=1, le=500)):
     return stats
 
 
+# MARK: - Partner Coupons & Per-Product Eligibility
+
+@app.get("/api/coupons")
+def get_partner_coupons_endpoint(
+    store_id: Optional[str] = Query(None, description="Optional store_id filter"),
+    include_upcoming: bool = Query(True, description="Include upcoming partner promotions"),
+    only_with_code: bool = Query(False, description="Only return coupons with a promo code"),
+):
+    """Return active/upcoming partner coupons from Supabase."""
+    sb = getattr(db, "supabase", None)
+    if sb is None:
+        return {"coupons": [], "total": 0}
+    rows = sb.get_active_coupons(store_id=store_id, include_upcoming=include_upcoming)
+    if only_with_code:
+        rows = [r for r in rows if str(r.get("code") or "").strip()]
+    return {"coupons": rows, "total": len(rows)}
+
+
+@app.get("/api/coupons/for-offer")
+def get_coupons_for_offer_endpoint(
+    store_id: str = Query(..., description="Target partner store_id"),
+    price: float = Query(..., gt=0, description="Offer current price"),
+    original_price: Optional[float] = Query(None, description="Offer regular/RRP price"),
+    discount_pct: Optional[float] = Query(None, description="Offer discount percentage"),
+    brand: Optional[str] = Query(None, description="Product brand"),
+    category: Optional[str] = Query(None, description="Normalized category"),
+    title: Optional[str] = Query(None, description="Product title"),
+    product_url: Optional[str] = Query(None, description="Canonical merchant product URL"),
+):
+    """Evaluate and rank partner coupons eligible for a specific offer (DB + optional Sovrn live)."""
+    from fitmatch.coupons import SovrnCouponClient, rank_coupons_for_offer
+
+    sb = getattr(db, "supabase", None)
+    candidates: List[Dict[str, Any]] = []
+    if sb is not None:
+        candidates.extend(sb.get_active_coupons(store_id=store_id, include_upcoming=False))
+
+    sovrn = SovrnCouponClient()
+    if product_url and sovrn.is_configured and not affiliate_manager.get_awin_merchant_id(store_id=store_id, target_url=product_url):
+        live_sovrn = sovrn.fetch_product_coupons(
+            product_url=product_url,
+            store_id=store_id,
+            store_name=store_id.title(),
+        )
+        if live_sovrn:
+            if sb is not None:
+                try:
+                    sb.upsert_coupons("sovrn", live_sovrn, prune_missing=False)
+                except Exception:
+                    pass
+            existing_ids = {c.get("id") for c in candidates}
+            for sc in live_sovrn:
+                if sc.get("id") not in existing_ids:
+                    candidates.append(sc)
+
+    eligible = rank_coupons_for_offer(
+        candidates,
+        store_id=store_id,
+        price=price,
+        original_price=original_price,
+        discount_pct=discount_pct,
+        brand=brand,
+        category=category,
+        title=title,
+    )
+    return {"coupons": eligible, "total": len(eligible)}
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=True)

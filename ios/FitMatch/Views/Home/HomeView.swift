@@ -3,8 +3,9 @@ import SwiftUI
 enum HomeSubTab: Int, CaseIterable, Identifiable {
     case perTe = 0
     case offerte = 1
-    case seguiGia = 2
-    case salvati = 3
+    case coupon = 2
+    case seguiGia = 3
+    case salvati = 4
 
     var id: Int { rawValue }
 
@@ -12,6 +13,7 @@ enum HomeSubTab: Int, CaseIterable, Identifiable {
         switch self {
         case .perTe: return "Per te"
         case .offerte: return "Offerte"
+        case .coupon: return "Coupon"
         case .seguiGia: return "Segui già"
         case .salvati: return "Salvati"
         }
@@ -21,6 +23,7 @@ enum HomeSubTab: Int, CaseIterable, Identifiable {
         switch self {
         case .perTe: return "sparkles"
         case .offerte: return isSelected ? "tag.fill" : "tag"
+        case .coupon: return isSelected ? "ticket.fill" : "ticket"
         case .seguiGia: return isSelected ? "checkmark.seal.fill" : "checkmark.seal"
         case .salvati: return isSelected ? "heart.fill" : "heart"
         }
@@ -161,6 +164,18 @@ struct HomeView: View {
                                 .offset(x: activeSubTab == .offerte ? 0 : (activeSubTab.rawValue > HomeSubTab.offerte.rawValue ? -14 : 14))
                                 .allowsHitTesting(activeSubTab == .offerte)
                                 .accessibilityHidden(activeSubTab != .offerte)
+                            }
+
+                            if mountedSubTabs.contains(.coupon) {
+                                CouponsView(embedded: true, isActiveTab: selectedTab == 0 && activeSubTab == .coupon, onSelectPerTe: {
+                                    withAnimation(ShopMotion.pillSlide) {
+                                        activeSubTab = .perTe
+                                    }
+                                })
+                                .opacity(activeSubTab == .coupon ? 1 : 0)
+                                .offset(x: activeSubTab == .coupon ? 0 : (activeSubTab.rawValue > HomeSubTab.coupon.rawValue ? -14 : 14))
+                                .allowsHitTesting(activeSubTab == .coupon)
+                                .accessibilityHidden(activeSubTab != .coupon)
                             }
 
                             if mountedSubTabs.contains(.seguiGia) {
