@@ -286,12 +286,19 @@ class NotificationManager: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 
     func markAllAsRead() {
+        let unreadIds = notifications.filter { !$0.isRead }.map(\.id)
         withAnimation(.easeInOut(duration: 0.25)) {
             for i in 0..<notifications.count {
                 notifications[i].isRead = true
             }
         }
         saveNotifications()
+        guard !unreadIds.isEmpty else { return }
+        Task {
+            for id in unreadIds {
+                await SupabaseManager.shared.markRemoteNotificationReadDirect(id: id)
+            }
+        }
     }
 
     func deleteNotification(id: String) {

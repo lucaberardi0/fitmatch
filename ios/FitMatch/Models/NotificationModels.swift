@@ -16,10 +16,19 @@ enum NotificationType: String, Codable, CaseIterable {
         }
     }
 
+    var shortTitle: String {
+        switch self {
+        case .priceDrop: return "Calo prezzo"
+        case .backInStock: return "Taglia"
+        case .storeDrop: return "Novità"
+        case .promo: return "Promo"
+        }
+    }
+
     var iconName: String {
         switch self {
-        case .priceDrop: return "flame.fill"
-        case .backInStock: return "checkmark.seal.fill"
+        case .priceDrop: return "arrow.down.right"
+        case .backInStock: return "checkmark.circle.fill"
         case .storeDrop: return "sparkles"
         case .promo: return "tag.fill"
         }
@@ -27,10 +36,19 @@ enum NotificationType: String, Codable, CaseIterable {
 
     var badgeColor: Color {
         switch self {
-        case .priceDrop: return Color(red: 228/255, green: 42/255, blue: 38/255)
-        case .backInStock: return Color(red: 16/255, green: 185/255, blue: 129/255)
-        case .storeDrop: return Color(red: 99/255, green: 59/255, blue: 238/255)
-        case .promo: return Color(red: 245/255, green: 158/255, blue: 11/255)
+        case .priceDrop: return .shopGreen
+        case .backInStock: return .shopPurple
+        case .storeDrop: return .shopPurple
+        case .promo: return .shopOrange
+        }
+    }
+
+    var softBackgroundColor: Color {
+        switch self {
+        case .priceDrop: return .shopGreenLight
+        case .backInStock: return .shopPurpleLight
+        case .storeDrop: return .shopPurpleLight
+        case .promo: return Color.shopOrange.opacity(0.12)
         }
     }
 }
@@ -65,6 +83,60 @@ struct AppNotification: Identifiable, Codable, Hashable {
     var savingsAmount: Double? {
         guard let old = oldPrice, let current = newPrice, old > current else { return nil }
         return old - current
+    }
+
+    var displayTitle: String {
+        if let canonical = productCanonicalName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !canonical.isEmpty {
+            return canonical
+        }
+        let prefixes: [String] = ["🔥", "🏷️", "🏷", "✅", "✨"]
+        var cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        var stripped = true
+        while stripped {
+            stripped = false
+            for prefix in prefixes where cleaned.hasPrefix(prefix) {
+                cleaned = String(cleaned.dropFirst(prefix.count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                stripped = true
+            }
+        }
+        return cleaned.isEmpty ? title : cleaned
+    }
+
+    var displaySubtitle: String? {
+        if type == .priceDrop && newPrice != nil {
+            return nil
+        }
+        if let sub = subtitle?.trimmingCharacters(in: .whitespacesAndNewlines), !sub.isEmpty {
+            return sub
+        }
+        let trimmedBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedBody.isEmpty ? nil : trimmedBody
+    }
+
+    var formattedNewPrice: String? {
+        guard let curr = newPrice else { return nil }
+        return Self.formatItalianEuro(curr)
+    }
+
+    var formattedOldPrice: String? {
+        guard let old = oldPrice, old > (newPrice ?? 0) else { return nil }
+        return Self.formatItalianEuro(old)
+    }
+
+    var formattedSavingsBadge: String? {
+        if let savings = savingsAmount, savings >= 1 {
+            return "-\(Int(savings.rounded())) €"
+        }
+        if let pct = discountPct, pct >= 5 {
+            return "-\(Int(pct.rounded()))%"
+        }
+        return nil
+    }
+
+    private static func formatItalianEuro(_ value: Double) -> String {
+        String(format: "%.2f €", value).replacingOccurrences(of: ".", with: ",")
     }
 
     init(

@@ -136,16 +136,32 @@ struct FitMatchApp: App {
                             discountPct: 38.0
                         ),
                         AppNotification(
-                            type: .promo,
-                            title: "🏷️ Offerta Dedicata Cisalfa Sport",
-                            subtitle: "Extra 15% sulla categoria Running",
-                            body: "Promozione speciale per gli utenti con articoli salvati nella collezione Hyrox.",
+                            type: .backInStock,
+                            title: "✅ Taglia 42.5 tornata disponibile",
+                            subtitle: "Di nuovo disponibile nella tua taglia su Top4Running",
+                            body: "Asics Superblast 2 è di nuovo disponibile in EU 42.5.",
                             timestamp: Date().addingTimeInterval(-7200),
+                            isRead: false,
+                            productCanonicalName: "Asics Superblast 2",
+                            storeId: "top4running",
+                            storeName: "Top4Running",
+                            imageUrl: "https://i1.t4s.cz/products/1013a142-401/asics-superblast-2-954461-1013a142-405.png",
+                            oldPrice: 220.00,
+                            newPrice: 142.90,
+                            discountPct: 35.0
+                        ),
+                        AppNotification(
+                            type: .promo,
+                            title: "🏷️ Extra 15% categoria Running",
+                            subtitle: "Promozione dedicata sui negozi che segui",
+                            body: "Valido fino a domenica su una selezione di scarpe e abbigliamento.",
+                            timestamp: Date().addingTimeInterval(-3 * 86400),
                             isRead: true,
                             storeId: "cisalfa",
                             storeName: "Cisalfa Sport"
                         )
                     ]
+                    NotificationManager.shared.unreadCount = 2
                 }()
                 NotificationsView()
             } else if ProcessInfo.processInfo.arguments.contains("-testFollowing") {

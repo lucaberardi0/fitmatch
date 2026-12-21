@@ -10,17 +10,25 @@ enum NotificationFilter: String, CaseIterable, Identifiable {
 
     var icon: String {
         switch self {
-        case .all: return "bell.fill"
-        case .priceDrop: return "flame.fill"
-        case .backInStock: return "checkmark.seal.fill"
-        case .promo: return "tag.fill"
+        case .all: return "bell"
+        case .priceDrop: return "arrow.down.right.circle"
+        case .backInStock: return "checkmark.circle"
+        case .promo: return "tag"
         }
     }
 }
 
+private struct NotificationTimeGroup: Identifiable {
+    let id: String
+    let title: String
+    let items: [AppNotification]
+}
+
 struct NotificationsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var notifManager = NotificationManager.shared
+    @ObservedObject private var prefs = UserPreferencesManager.shared
 
     @State private var selectedFilter: NotificationFilter = .all
     @State private var selectedProduct: MatchedProduct? = nil
@@ -41,44 +49,71 @@ struct NotificationsView: View {
         }
     }
 
+    private var groupedNotifications: [NotificationTimeGroup] {
+        let calendar = Calendar.current
+        let sevenDaysAgo = calendar.date(byAdding: .day, value: -7, to: calendar.startOfDay(for: Date()))
+            ?? Date().addingTimeInterval(-7 * 86_400)
+
+        var today: [AppNotification] = []
+        var thisWeek: [AppNotification] = []
+        var earlier: [AppNotification] = []
+
+        for notif in filteredNotifications {
+            if calendar.isDateInToday(notif.timestamp) {
+                today.append(notif)
+            } else if notif.timestamp >= sevenDaysAgo {
+                thisWeek.append(notif)
+            } else {
+                earlier.append(notif)
+            }
+        }
+
+        var groups: [NotificationTimeGroup] = []
+        if !today.isEmpty {
+            groups.append(NotificationTimeGroup(id: "today", title: "Oggi", items: today))
+        }
+        if !thisWeek.isEmpty {
+            groups.append(NotificationTimeGroup(id: "this_week", title: "Questa settimana", items: thisWeek))
+        }
+        if !earlier.isEmpty {
+            groups.append(NotificationTimeGroup(id: "earlier", title: "Precedenti", items: earlier))
+        }
+        return groups
+    }
+
+    private var shouldShowPushBanner: Bool {
+        !notifManager.isAuthorized || !prefs.preferences.isPushNotificationEnabled
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // MARK: - 1. Pinned Top Header Bar
+                // MARK: - 1. Centered Modal Header Bar
                 headerBar
                     .shopHeaderBarPadding()
 
-                // MARK: - 2. Filter Pills Bar (Tutte | Cali prezzo | Nuovi drop | Promozioni)
-                filterPillsBar
-                    .padding(.bottom, 10)
+                // MARK: - 2. Contextual Filter Pills
+                if !notifManager.notifications.isEmpty {
+                    filterPillsBar
+                        .padding(.top, 2)
+                        .padding(.bottom, 10)
+                }
 
-                // MARK: - 3. Content Area
+                // MARK: - 3. Scrollable Content Area
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: ShopLayout.cardSpacing) {
-                        // Push Authorization Banner if disabled
-                        if !notifManager.isAuthorized {
+                    VStack(spacing: ShopLayout.sectionSpacing) {
+                        if shouldShowPushBanner {
                             pushPermissionCard
                                 .padding(.horizontal, ShopLayout.screenPadding)
                         }
 
-                        // Notification Cards Feed
                         if filteredNotifications.isEmpty {
                             emptyStateView
-                                .padding(.top, 24)
+                                .padding(.top, notifManager.notifications.isEmpty ? 32 : 16)
                         } else {
-                            LazyVStack(spacing: ShopLayout.compactSpacing) {
-                                ForEach(filteredNotifications) { notif in
-                                    NotificationCard(
-                                        notification: notif,
-                                        onTap: {
-                                            ShopHaptics.tap()
-                                            notifManager.markAsRead(id: notif.id)
-                                            handleNotificationAction(notif)
-                                        },
-                                        onDelete: {
-                                            notifManager.deleteNotification(id: notif.id)
-                                        }
-                                    )
+                            VStack(spacing: ShopLayout.sectionSpacing) {
+                                ForEach(groupedNotifications) { group in
+                                    notificationGroupSection(group)
                                 }
                             }
                             .padding(.horizontal, ShopLayout.screenPadding)
@@ -88,9 +123,20 @@ struct NotificationsView: View {
                     }
                     .padding(.top, 4)
                 }
+                .refreshable {
+                    await notifManager.checkIntelligentNotifications(force: true)
+                }
             }
             .background(Color.shopSurface.ignoresSafeArea())
             .navigationBarHidden(true)
+            .onAppear {
+                notifManager.checkAuthorization()
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    notifManager.checkAuthorization()
+                }
+            }
             .sheet(item: $selectedProduct) { prod in
                 ProductDetailView(product: prod)
                     .shopSheetStyle()
@@ -109,340 +155,422 @@ struct NotificationsView: View {
     // MARK: - Header Bar
 
     private var headerBar: some View {
-        HStack(spacing: 12) {
-            // Dismiss Button ("✕")
-            Button(action: {
-                ShopHaptics.tap()
-                dismiss()
-            }) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundColor(.shopDark)
-                    .shopNavCircle(size: 40)
-            }
-            .buttonStyle(ShopCardPressStyle.icon)
-
-            // Title
+        ZStack {
             Text("Notifiche")
-                .font(.system(size: 22, weight: .bold, design: .rounded))
-                .foregroundColor(Color.shopDark)
+                .font(.system(size: 17, weight: .bold, design: .rounded))
+                .foregroundColor(.shopDark)
 
-            Spacer()
-
-            // Mark All As Read
-            if notifManager.unreadCount > 0 {
+            HStack {
                 Button(action: {
                     ShopHaptics.tap()
-                    notifManager.markAllAsRead()
+                    dismiss()
                 }) {
-                    Text("Segna lette")
-                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                        .foregroundColor(.shopPurple)
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundColor(.shopDark)
+                        .shopNavCircle(size: 40)
                 }
-                .buttonStyle(ShopCardPressStyle.row)
+                .buttonStyle(ShopCardPressStyle(scale: 0.92, pressedOpacity: 0.85))
+                .accessibilityLabel("Chiudi Notifiche")
+
+                Spacer()
+
+                if notifManager.unreadCount > 0 {
+                    Button(action: {
+                        ShopHaptics.tap()
+                        notifManager.markAllAsRead()
+                    }) {
+                        Text("Segna lette")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundColor(.shopPurple)
+                            .padding(.vertical, 6)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(ShopCardPressStyle.row)
+                }
             }
         }
     }
 
-    // MARK: - Borderless Filter Bar
+    // MARK: - Filter Pills Bar
 
     private var filterPillsBar: some View {
-        VStack(spacing: 8) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(NotificationFilter.allCases) { filter in
-                        let isSelected = selectedFilter == filter
-                        let count: Int = {
-                            switch filter {
-                            case .all: return notifManager.notifications.count
-                            case .priceDrop: return notifManager.notifications.filter { $0.type == .priceDrop }.count
-                            case .backInStock: return notifManager.notifications.filter { $0.type == .backInStock }.count
-                            case .promo: return notifManager.notifications.filter { $0.type == .promo }.count
-                            }
-                        }()
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(NotificationFilter.allCases) { filter in
+                    let isSelected = selectedFilter == filter
+                    let count: Int = {
+                        switch filter {
+                        case .all: return notifManager.notifications.count
+                        case .priceDrop: return notifManager.notifications.filter { $0.type == .priceDrop }.count
+                        case .backInStock: return notifManager.notifications.filter { $0.type == .backInStock }.count
+                        case .promo: return notifManager.notifications.filter { $0.type == .promo }.count
+                        }
+                    }()
 
-                        ShopInlineFilterTab(
-                            title: filter.rawValue,
-                            count: count > 0 ? count : nil,
-                            isSelected: isSelected,
-                            namespace: notifFilterNamespace,
-                            matchedId: "notif_filter_tab"
-                        ) {
-                            ShopHaptics.tap()
-                            withAnimation(ShopMotion.pillSlide) {
-                                selectedFilter = filter
-                            }
+                    ShopInlineFilterTab(
+                        title: filter.rawValue,
+                        count: (filter != .all && count > 0) ? count : nil,
+                        isSelected: isSelected,
+                        accentColor: .shopPurple,
+                        namespace: notifFilterNamespace,
+                        matchedId: "notif_filter_tab"
+                    ) {
+                        ShopHaptics.tap()
+                        withAnimation(ShopMotion.pillSlide) {
+                            selectedFilter = filter
                         }
                     }
                 }
-                .padding(.horizontal, ShopLayout.screenPadding)
             }
-
-            Rectangle()
-                .fill(Color.shopBorder.opacity(0.6))
-                .frame(height: 1)
-                .padding(.horizontal, ShopLayout.screenPadding)
+            .padding(.horizontal, ShopLayout.screenPadding)
         }
     }
 
-    // MARK: - Push Permission Alert Card
+    // MARK: - Push Permission Card
 
     private var pushPermissionCard: some View {
-        HStack(spacing: 12) {
+        let isDenied = notifManager.authorizationStatus == .denied
+        let titleText: String = {
+            if isDenied {
+                return "Notifiche iOS disattivate"
+            } else if !notifManager.isAuthorized {
+                return "Attiva le notifiche push"
+            } else {
+                return "Avvisi push in pausa"
+            }
+        }()
+
+        return HStack(spacing: 12) {
             ZStack {
                 Circle()
-                    .fill(Color(red: 254/255, green: 243/255, blue: 199/255))
-                    .frame(width: 44, height: 44)
+                    .fill(Color.shopPurpleLight)
+                    .frame(width: 40, height: 40)
 
                 Image(systemName: "bell.badge.fill")
-                    .font(.system(size: 19))
-                    .foregroundColor(Color(red: 217/255, green: 119/255, blue: 6/255))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.shopPurple)
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Attiva le notifiche push")
-                    .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                    .foregroundColor(Color.shopDark)
+                Text(titleText)
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundColor(.shopDark)
 
-                Text("Ricevi notifiche istantanee in tempo reale sui cali di prezzo dei tuoi articoli salvati.")
-                    .font(.system(size: 11.5, weight: .regular))
+                Text("Ti avvisiamo subito quando scende il prezzo dei tuoi salvati.")
+                    .font(.system(size: 12, weight: .regular))
                     .foregroundColor(.shopTextMuted)
                     .lineLimit(2)
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
             Button(action: {
-                notifManager.requestAuthorization { _ in }
+                ShopHaptics.tap()
+                if isDenied {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                } else {
+                    prefs.preferences.isPushNotificationEnabled = true
+                    if !notifManager.isAuthorized {
+                        notifManager.requestAuthorization { _ in }
+                    }
+                }
             }) {
-                Text("Attiva")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                Text(isDenied ? "Apri" : "Attiva")
+                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
                     .foregroundColor(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color(red: 217/255, green: 119/255, blue: 6/255))
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 7)
+                    .background(Color.shopPurple)
                     .clipShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ShopCardPressStyle.pill)
         }
-        .padding(12)
-        .background(Color.white)
-        .cornerRadius(16)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .stroke(Color(red: 251/255, green: 191/255, blue: 36/255).opacity(0.3), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.03), radius: 4, x: 0, y: 1)
+        .shopCard(padding: 14, cornerRadius: ShopLayout.cardRadius)
+    }
+
+    // MARK: - Grouped Section Card
+
+    private func notificationGroupSection(_ group: NotificationTimeGroup) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(group.title)
+                .font(.system(size: 13.5, weight: .bold, design: .rounded))
+                .foregroundColor(.shopTextMuted)
+                .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                ForEach(Array(group.items.enumerated()), id: \.element.id) { index, notif in
+                    NotificationRow(
+                        notification: notif,
+                        onTap: {
+                            ShopHaptics.tap()
+                            notifManager.markAsRead(id: notif.id)
+                            handleNotificationAction(notif)
+                        },
+                        onMarkRead: {
+                            ShopHaptics.tap()
+                            notifManager.markAsRead(id: notif.id)
+                        },
+                        onDelete: {
+                            notifManager.deleteNotification(id: notif.id)
+                        }
+                    )
+
+                    if index < group.items.count - 1 {
+                        Divider()
+                            .background(Color.shopBorder.opacity(0.6))
+                            .padding(.leading, 76)
+                            .padding(.trailing, 14)
+                    }
+                }
+            }
+            .background(Color.white)
+            .clipShape(RoundedRectangle(cornerRadius: ShopLayout.cardRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: ShopLayout.cardRadius, style: .continuous)
+                    .stroke(Color.shopBorder.opacity(0.65), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.03), radius: 8, x: 0, y: 3)
+        }
     }
 
     // MARK: - Empty State View
 
     private var emptyStateView: some View {
+        let isFilteredEmpty = selectedFilter != .all && !notifManager.notifications.isEmpty
+
         let titleText: String
         let subtitleText: String
+        let primaryTitle: String
 
-        switch selectedFilter {
-        case .all:
-            titleText = "Nessun avviso"
-            subtitleText = "I cali di prezzo e gli aggiornamenti sui tuoi salvati appariranno qui."
-        case .priceDrop:
-            titleText = "Nessun calo di prezzo"
-            subtitleText = "Salva un prodotto per ricevere un avviso appena scende di prezzo."
-        case .backInStock:
-            titleText = "Nessun restock"
-            subtitleText = "Quando una taglia esaurita dei tuoi salvati torna disponibile, ti avvisiamo qui."
-        case .promo:
-            titleText = "Nessuna promo attiva"
-            subtitleText = "Segui i tuoi negozi preferiti per ricevere avvisi su sconti e saldi."
+        if isFilteredEmpty {
+            switch selectedFilter {
+            case .priceDrop:
+                titleText = "Nessun calo di prezzo"
+                subtitleText = "Quando un prodotto salvato scende di prezzo, lo vedrai qui."
+            case .backInStock:
+                titleText = "Nessun restock"
+                subtitleText = "Quando una taglia esaurita torna disponibile, ti avvisiamo qui."
+            case .promo:
+                titleText = "Nessuna promo attiva"
+                subtitleText = "Segui i tuoi negozi preferiti per ricevere avvisi su sconti e saldi."
+            case .all:
+                titleText = "Nessuna notifica"
+                subtitleText = "Qui troverai cali di prezzo, taglie tornate disponibili e promo dei negozi che segui."
+            }
+            primaryTitle = "Mostra tutte"
+        } else {
+            titleText = "Nessuna notifica"
+            subtitleText = "Qui troverai cali di prezzo, taglie tornate disponibili e promo dei negozi che segui."
+            primaryTitle = "Esplora offerte"
         }
 
         return FitMatchEmptyStateView(
             icon: selectedFilter.icon,
             title: titleText,
             subtitle: subtitleText,
-            primaryTitle: "Esplora offerte",
+            primaryTitle: primaryTitle,
             onPrimaryTap: {
-                dismiss()
-            }
+                if isFilteredEmpty {
+                    withAnimation(ShopMotion.pillSlide) {
+                        selectedFilter = .all
+                    }
+                } else {
+                    dismiss()
+                }
+            },
+            showsCardBackground: false
         )
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.horizontal, ShopLayout.screenPadding)
     }
 
     // MARK: - Action Handler
 
     private func handleNotificationAction(_ notif: AppNotification) {
-        // Priority 1: If notification is about a specific product (Price Drop / Product alert), open Product Detail directly!
         if let directProduct = notif.toMatchedProduct() {
             selectedProduct = directProduct
-            if let pTitle = notif.productCanonicalName {
-                Task {
-                    if let results = try? await APIService.shared.search(query: pTitle), let first = results.first {
-                        selectedProduct = first
-                    }
+            let pid = notif.productId?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let pTitle = notif.productCanonicalName
+            let targetUrl = notif.actionUrl
+            Task {
+                if let pid, !pid.isEmpty,
+                   let hydrated = await SupabaseManager.shared.fetchHydratedProductDirect(
+                    productId: pid,
+                    preferredOfferUrl: targetUrl
+                   ) {
+                    selectedProduct = hydrated
+                    return
+                }
+                if let pTitle,
+                   let results = try? await APIService.shared.search(query: pTitle),
+                   let first = results.first {
+                    selectedProduct = first
                 }
             }
             return
         }
 
-        // Priority 2: If notification is about a Store Drop (new arrivals in a store), open Store Detail
         if let sId = notif.storeId, !sId.isEmpty {
             navigatingStoreId = sId
             navigatingStoreName = notif.storeName ?? "Negozio Partner"
             return
         }
 
-        // Priority 3: External promotional link
         if let urlStr = notif.actionUrl, let url = URL(string: urlStr) {
             UIApplication.shared.open(url)
         }
     }
 }
 
-// MARK: - Notification Card Component
+// MARK: - Notification Row Component
 
-struct NotificationCard: View {
+struct NotificationRow: View {
     let notification: AppNotification
     let onTap: () -> Void
+    let onMarkRead: () -> Void
     let onDelete: () -> Void
 
     var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: 10) {
-                // Top Meta Row: Type Label + Store + Time Ago + Unread Indicator
-                HStack(alignment: .center, spacing: 6) {
-                    HStack(spacing: 4) {
-                        Image(systemName: notification.type.iconName)
-                            .font(.system(size: 10.5, weight: .bold))
-                        Text(notification.type.title)
+            HStack(alignment: .center, spacing: 12) {
+                leadingMedia
+
+                VStack(alignment: .leading, spacing: 4) {
+                    // Meta row: type · store ... time •
+                    HStack(alignment: .center, spacing: 4) {
+                        Text(notification.type.shortTitle)
                             .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                    }
-                    .foregroundColor(notification.type.badgeColor)
-
-                    if let store = notification.storeName {
-                        Text("· \(store)")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(Color.shopDark)
+                            .foregroundColor(notification.type.badgeColor)
                             .lineLimit(1)
-                    }
 
-                    Spacer()
-
-                    Text(notification.timeAgo)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.shopTextMuted)
-
-                    if !notification.isRead {
-                        Circle()
-                            .fill(Color.shopPurple)
-                            .frame(width: 8, height: 8)
-                    }
-                }
-
-                // Middle Content Row
-                HStack(alignment: .top, spacing: 12) {
-                    // Optional Thumbnail Image
-                    if let imgUrl = notification.imageUrl, let url = URL(string: imgUrl), !imgUrl.isEmpty {
-                        ShopCachedAsyncImage(url: url, maxPixelSize: 150) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(width: 52, height: 52)
-                                    .background(Color(red: 246/255, green: 247/255, blue: 250/255))
-                                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                            case .empty:
-                                ShopSkeletonBlock(cornerRadius: 12, width: 52, height: 52)
-                            default:
-                                RoundedRectangle(cornerRadius: 12)
-                                    .fill(Color(red: 245/255, green: 245/255, blue: 248/255))
-                                    .frame(width: 52, height: 52)
-                                    .overlay(
-                                        Image(systemName: "photo")
-                                            .font(.system(size: 18))
-                                            .foregroundColor(.shopTextMuted)
-                                    )
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(notification.title)
-                            .font(.system(size: 14.5, weight: .bold, design: .rounded))
-                            .foregroundColor(Color.shopDark)
-                            .lineLimit(2)
-
-                        if let sub = notification.subtitle {
-                            Text(sub)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundColor(Color(red: 50/255, green: 50/255, blue: 60/255))
+                        if let store = notification.storeName, !store.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("· \(store)")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundColor(.shopTextMuted)
                                 .lineLimit(1)
                         }
 
-                        Text(notification.body)
-                            .font(.system(size: 12, weight: .regular))
-                            .foregroundColor(Color(red: 100/255, green: 100/255, blue: 110/255))
-                            .lineLimit(3)
-                            .lineSpacing(1.5)
-                    }
-                }
+                        Spacer(minLength: 6)
 
-                // Bottom Price Difference Row (if Price Drop)
-                if let curr = notification.newPrice {
-                    HStack(spacing: 8) {
-                        HStack(spacing: 4) {
-                            Text("Nuovo:")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(.shopTextMuted)
-                            Text(String(format: "%.2f €", curr).replacingOccurrences(of: ".", with: ","))
-                                .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                                .foregroundColor(Color.shopDark)
+                        Text(notification.timeAgo)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(.shopTextMuted)
+                            .lineLimit(1)
+
+                        if !notification.isRead {
+                            Circle()
+                                .fill(Color.shopPurple)
+                                .frame(width: 7, height: 7)
                         }
+                    }
 
-                        if let old = notification.oldPrice, old > curr {
-                            HStack(spacing: 4) {
-                                Text("Era:")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundColor(.shopTextMuted)
-                                Text(String(format: "%.2f €", old).replacingOccurrences(of: ".", with: ","))
-                                    .font(.system(size: 11.5, weight: .regular))
+                    Text(notification.displayTitle)
+                        .font(.system(size: 14.5, weight: notification.isRead ? .semibold : .bold, design: .rounded))
+                        .foregroundColor(.shopDark)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+
+                    if let sub = notification.displaySubtitle {
+                        Text(sub)
+                            .font(.system(size: 12.5, weight: .regular))
+                            .foregroundColor(.shopTextMuted)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+
+                    if let newPrice = notification.formattedNewPrice {
+                        HStack(spacing: 6) {
+                            Text(newPrice)
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .foregroundColor(.shopDark)
+
+                            if let oldPrice = notification.formattedOldPrice {
+                                Text(oldPrice)
+                                    .font(.system(size: 12, weight: .regular))
                                     .foregroundColor(.shopTextMuted)
                                     .strikethrough()
                             }
+
+                            if let badge = notification.formattedSavingsBadge {
+                                Text(badge)
+                                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                                    .foregroundColor(.shopGreen)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .background(Color.shopGreenLight)
+                                    .clipShape(Capsule())
+                            }
                         }
-
-                        if let savings = notification.savingsAmount {
-                            Text("−\(Int(savings.rounded())) €")
-                                .font(.system(size: 11.5, weight: .bold, design: .rounded))
-                                .foregroundColor(.shopGreen)
-                        }
-
-                        Spacer()
-
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(Color(red: 170/255, green: 170/255, blue: 180/255))
+                        .padding(.top, 1)
                     }
-                    .padding(.top, 2)
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(.shopTextMuted.opacity(0.55))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+            .background(notification.isRead ? Color.white : Color.shopPurpleLight.opacity(0.32))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ShopCardPressStyle.row)
+        .contextMenu {
+            if !notification.isRead {
+                Button(action: onMarkRead) {
+                    Label("Segna come letta", systemImage: "checkmark.circle")
                 }
             }
-            .padding(14)
-            .background(Color.white)
-            .cornerRadius(18)
-            .overlay(
-                RoundedRectangle(cornerRadius: 18)
-                    .stroke(notification.isRead ? Color.black.opacity(0.04) : Color.shopPurple.opacity(0.2), lineWidth: notification.isRead ? 1 : 1.5)
-            )
-            .shadow(color: Color.black.opacity(0.03), radius: 5, x: 0, y: 2)
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
             Button(role: .destructive, action: onDelete) {
-                Label("Elimina notifica", systemImage: "trash")
+                Label("Elimina", systemImage: "trash")
             }
         }
+    }
+
+    @ViewBuilder
+    private var leadingMedia: some View {
+        if let imgUrl = notification.imageUrl,
+           !imgUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let url = URL(string: imgUrl) {
+            ShopCachedAsyncImage(url: url, maxPixelSize: 160) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFit()
+                        .padding(4)
+                case .empty:
+                    ShopSkeletonBlock(cornerRadius: 13, width: 52, height: 52)
+                default:
+                    iconFallbackMedia
+                }
+            }
+            .frame(width: 52, height: 52)
+            .background(Color.shopSurface)
+            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(Color.shopBorder.opacity(0.7), lineWidth: 0.6)
+            )
+        } else if let store = notification.storeName,
+                  !store.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            ShopStoreLogo(storeName: store, showVerified: false, showLabel: false, size: 44)
+                .frame(width: 52, height: 52)
+        } else {
+            iconFallbackMedia
+        }
+    }
+
+    private var iconFallbackMedia: some View {
+        RoundedRectangle(cornerRadius: 13, style: .continuous)
+            .fill(notification.type.softBackgroundColor)
+            .frame(width: 52, height: 52)
+            .overlay(
+                Image(systemName: notification.type.iconName)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundColor(notification.type.badgeColor)
+            )
     }
 }

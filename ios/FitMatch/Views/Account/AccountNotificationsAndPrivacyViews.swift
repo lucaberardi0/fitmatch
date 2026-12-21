@@ -183,6 +183,7 @@ struct AccountNotificationsSettingsView: View {
         }
         .sheet(isPresented: $showingNotificationsSheet) {
             NotificationsView()
+                .shopSheetStyle()
         }
         .alert("Notifiche disattivate su iOS", isPresented: $showingSystemSettingsAlert) {
             Button("Annulla", role: .cancel) {
