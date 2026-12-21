@@ -1652,6 +1652,97 @@ class ProductNormalizer:
         return partitions
 
     @classmethod
+    def compute_consensus_canonical_name(
+        cls,
+        cluster_offers: List[Offer],
+        brand: Optional[str] = None,
+    ) -> str:
+        """
+        Derives a clean, colorway-free canonical product name from a cluster of offers using
+        statistical token consensus (never picking the longest colorway-stuffed offer title!).
+        """
+        if not cluster_offers:
+            return ""
+
+        cleaned_candidates: List[str] = []
+        distinct_token_sets: List[set] = []
+        seen_title_sigs = set()
+
+        for o in cluster_offers:
+            cb, _ = cls.clean_title(o.title, brand)
+            if cb:
+                cleaned_candidates.append(cb)
+            norm_t = re.sub(r"[^a-z0-9àèéìòùáéíóúöüäçñ]+", " ", (o.title or "").lower()).strip()
+            if norm_t and norm_t not in seen_title_sigs:
+                seen_title_sigs.add(norm_t)
+                distinct_token_sets.append(set(norm_t.split()))
+
+        if not cleaned_candidates:
+            fallback = min(cluster_offers, key=lambda o: len(o.title or "")).title or ""
+            cleaned_base = re.sub(r"\s+", " ", fallback.strip())
+        elif len(distinct_token_sets) >= 3:
+            total_distinct = len(distinct_token_sets)
+
+            def token_ratio(tok: str) -> float:
+                tl = tok.lower()
+                return sum(1 for ts in distinct_token_sets if tl in ts) / total_distinct
+
+            garment_core_re = re.compile(
+                r"^(?:tshirt|shirt|shorts?|pantalon[ei]|pantaloncin[oi]|magli[ae]|magliett[ae]|giacc[ae]|jacket|felp[ae]|hoodie|scaldacollo|leggings?|tights?|calzamagli[ae]|calz[ae]|calzin[oi]|socks?|zain[oi]|backpack|borracc(?:ia|e)|racchett[ae]|occhial[ie]|occhialin[oi]|cappellin[oi]|cappell[oi]|reggisen[oi]|canott[ae]|singlet|guant[oi]|casco|ciabatt[ae]|sandal[oi]|gilet|vest|polo|fascia|cardio|hrm)$",
+                re.IGNORECASE,
+            )
+
+            # Pick the candidate with the richest consensus prefix (tie-breaking toward shorter clean names)
+            best_base = ""
+            best_key = (-1, 9999, 9999)
+            for cand in cleaned_candidates:
+                words = cand.split()
+                if not words:
+                    continue
+                cut = len(words)
+                while cut > 2 and token_ratio(words[cut - 1]) < 0.35 and not garment_core_re.match(words[cut - 1]):
+                    cut -= 1
+                trimmed_words = words[:max(cut, min(2, len(words)))]
+                core_hits = sum(1 for w in trimmed_words if token_ratio(w) >= 0.35)
+                score_key = (core_hits, -len(trimmed_words), -len(" ".join(trimmed_words)))
+                if score_key > best_key:
+                    best_key = score_key
+                    best_base = " ".join(trimmed_words)
+            cleaned_base = best_base or cleaned_candidates[0]
+        elif len(cleaned_candidates) >= 2:
+            # 2 distinct offers: prefer shorter strict prefix when extra suffix has no version digit
+            # (e.g. "superblast 3" beats "superblast 3 fosforescente", while "pegasus trail 4" beats "pegasus trail")
+            unique_cands = list(dict.fromkeys(cleaned_candidates))
+            unique_cands.sort(key=lambda s: (len(s.split()), len(s)))
+            chosen = unique_cands[0]
+            for other in unique_cands[1:]:
+                if other.startswith(chosen + " "):
+                    suffix = other[len(chosen) + 1:].strip()
+                    if re.fullmatch(r"\d+(?:\.\d+)?|v\d+", suffix):
+                        chosen = other
+                elif chosen.startswith(other + " "):
+                    continue
+                elif len(chosen.split()) < 2 and len(other.split()) >= 2:
+                    chosen = other
+            cleaned_base = chosen
+        else:
+            cleaned_base = cleaned_candidates[0]
+
+        canonical = (
+            f"{brand} {cleaned_base.title()}"
+            if brand and brand.lower() not in cleaned_base.lower()
+            else cleaned_base.title()
+        )
+        if brand:
+            canonical = re.sub(
+                r"^(" + re.escape(brand) + r"\s+)+",
+                f"{brand} ",
+                canonical,
+                flags=re.IGNORECASE,
+            ).strip()
+        return canonical
+
+    @classmethod
     def group_offers(cls, offers: List[Offer]) -> List[MatchedProductGroup]:
         """Group offers from different stores into consolidated, verified matched product cards."""
         clusters: Dict[str, List[Offer]] = defaultdict(list)
@@ -1670,8 +1761,13 @@ class ProductNormalizer:
                 if not cluster_offers:
                     continue
 
-                sample_offer = max(cluster_offers, key=lambda o: len(o.title))
-                brand = cls.extract_brand(sample_offer.title, sample_offer.brand)
+                brand_counts: Dict[str, int] = defaultdict(int)
+                for o in cluster_offers:
+                    b = cls.extract_brand(o.title, o.brand, url=o.url)
+                    if b:
+                        brand_counts[b] += 1
+                brand = max(brand_counts.items(), key=lambda kv: kv[1])[0] if brand_counts else None
+                sample_offer = min(cluster_offers, key=lambda o: len(o.title or ""))
                 offer_genders = {cls.extract_gender(o.title, o.url) for o in cluster_offers}
                 has_uomo = any(g in ("Uomo", "Uomo | Donna") for g in offer_genders)
                 has_donna = any(g in ("Donna", "Uomo | Donna") for g in offer_genders)
@@ -1685,13 +1781,10 @@ class ProductNormalizer:
                     gender = "Junior"
                 else:
                     gender = "Unisex"
-                art_type = cls.detect_article_type(sample_offer.title)
+                art_type = cls.detect_article_type(sample_offer.title, url=sample_offer.url)
 
-                # Canonical Name Generation
-                cleaned_base, _ = cls.clean_title(sample_offer.title, brand)
-                canonical = f"{brand} {cleaned_base.title()}" if brand and brand.lower() not in cleaned_base.lower() else cleaned_base.title()
-                if brand:
-                    canonical = re.sub(r"^(" + re.escape(brand) + r"\s+)+", f"{brand} ", canonical, flags=re.IGNORECASE).strip()
+                # Consensus Canonical Name Generation (colorway-free by cluster token consensus!)
+                canonical = cls.compute_consensus_canonical_name(cluster_offers, brand=brand)
 
                 if art_type == "case" and "custodia" not in canonical.lower() and "case" not in canonical.lower():
                     canonical += " (Custodia)"

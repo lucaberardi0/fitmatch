@@ -9,6 +9,7 @@ import {
   computeOfferStats,
   corsHeaders,
   createServiceClient,
+  detectExplicitProductType,
   detectUseCase,
   evaluateDeterministicFastPath,
   extractAllBrands,
@@ -58,7 +59,7 @@ import {
   resolveProceedToCatalogModels,
 } from "../_shared/followup.ts";
 
-const SMART_SEARCH_CACHE_VERSION = "v29_search_perfection";
+const SMART_SEARCH_CACHE_VERSION = "v30_general_invariant_search";
 const pluralIt = (n: number, singular: string, plural: string): string =>
   `${n} ${n === 1 ? singular : plural}`;
 const VALID_PARSED_SIZE_RE = /^(?:xxxs|xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl|xs\/s|s\/m|m\/l|l\/xl|(?:2[8-9]|3[0-9]|4[0-9]|5[0-2])(?:[.,]5)?)$/i;
@@ -3052,12 +3053,13 @@ Deno.serve(async (req: Request) => {
       const webAltRes = await callOpenRouterWebJSON({
         systemPrompt:
           "Sei l'assistente tecnico sportivo di FitMatch.\n" +
-          "L'utente ha cercato un prodotto che al momento non ha offerte attive nei negozi partner italiani di FitMatch.\n" +
+          "L'utente ha cercato un prodotto che non ha restituito risultati nella prima ricerca in catalogo (potrebbe avere un errore di scrittura, spazi diversi, un soprannome, oppure essere effettivamente fuori stock / inesistente).\n" +
           "Cerca online informazioni su questo modello/richiesta e rispondi in italiano indicando:\n" +
-          "1) 'model_exists': false SE il modello cercato è fittizio, inventato, gibberish o chiaramente inesistente (es. 'Adidas Xyzzy 9999'), true SE esiste realmente (es. appena uscito, fuori produzione o non in stock).\n" +
-          "2) 'explanation': 1-2 frasi chiare su cos'è il prodotto e perché può mancare (oppure che il modello non esiste) senza inventare prezzi falsi.\n" +
-          "3) 'alternative_models': SE 'model_exists' è false lascia array VUOTO []. SE 'model_exists' è true indica 2-3 nomi ESATTI di modelli sportivi tecnicamente equivalenti molto diffusi nei negozi sportivi italiani/europei (es. ['Asics Novablast 5', 'Saucony Endorphin Speed 4']).\n" +
-          'Rispondi SOLO con JSON valido: {"model_exists":true,"explanation":"...","alternative_models":["...","..."]}',
+          "1) 'model_exists': false SE il modello cercato è fittizio, inventato, gibberish o chiaramente inesistente (es. 'Adidas Xyzzy 9999'), true SE esiste realmente.\n" +
+          "2) 'canonical_model_name': SE 'model_exists' è true ed è un modello commerciale specifico, scrivi il nome ESATTO ufficiale Brand + Modello (es. 'Asics Superblast 3', 'Nike Zoom Fly 6', 'Garmin Forerunner 265') senza aggettivi extra; altrimenti null.\n" +
+          "3) 'explanation': 1-2 frasi chiare su cos'è il prodotto e perché può mancare (oppure che il modello non esiste) senza inventare prezzi falsi.\n" +
+          "4) 'alternative_models': SE 'model_exists' è false lascia array VUOTO []. SE 'model_exists' è true indica 2-3 nomi ESATTI di modelli sportivi tecnicamente equivalenti molto diffusi nei negozi sportivi italiani/europei (es. ['Asics Novablast 5', 'Saucony Endorphin Speed 4']).\n" +
+          'Rispondi SOLO con JSON valido: {"model_exists":true,"canonical_model_name":"...","explanation":"...","alternative_models":["...","..."]}',
         userPrompt: `Richiesta utente senza risultati in catalogo: "${q}" (soggetto normalizzato: "${effectiveSubjectQuery}")`,
         models: webAdvisorModels,
         temperature: 0.2,
@@ -3072,14 +3074,95 @@ Deno.serve(async (req: Request) => {
       const altExplanation = typeof altJson?.explanation === "string" ? altJson.explanation.trim() : "";
       const modelDeclaredMissing = altJson?.model_exists === false ||
         /\b(?:non\s+esiste\s+(?:un|alcun|nessun)\s+modello|modello\s+(?:inesistente|fittizi[oa]|inventat[oa]|non\s+esistente)|nome\s+(?:fittizi[oa]|inventat[oa]|inesistente))\b/i.test(altExplanation);
-      const rawAlts = modelDeclaredMissing
+      const canonicalResolvedName = !modelDeclaredMissing && typeof altJson?.canonical_model_name === "string"
+        ? altJson.canonical_model_name.trim()
+        : "";
+
+      // General Self-Healing Canonical Re-Check:
+      // Before EVER declaring a product unavailable and showing alternatives, re-query the FitMatch catalog
+      // using the official canonical_model_name returned by the web resolver (catches arbitrary typos,
+      // nicknames, spacing quirks, or translations in a 100% model-agnostic way!).
+      let canonicalRescuedDirect = false;
+      if (canonicalResolvedName.length >= 4) {
+        const cBrand = extractBrand(canonicalResolvedName, null) ?? brand;
+        const cEntities = extractSpecificEntityTokens(canonicalResolvedName, cBrand);
+        const cPType = detectExplicitProductType(canonicalResolvedName) ?? productType;
+        const cTerms = buildCatalogSearchTerms({
+          rawQuery: canonicalResolvedName,
+          keywords: [canonicalResolvedName],
+          brand: cBrand,
+          productType: cPType,
+          useCase,
+          entityTokens: cEntities,
+          isComparison: false,
+        });
+        const canonicalRes = await searchCatalogMultiQuery(supabase, {
+          rawQuery: canonicalResolvedName,
+          subQueries: [{
+            label: canonicalResolvedName,
+            terms: cTerms.length > 0 ? cTerms : [canonicalResolvedName],
+            role: "primary",
+            brand: cBrand,
+            productType: cPType,
+            entityTokens: cEntities,
+            allowSemantic: false,
+            limit: 28,
+          }],
+          brand: cBrand,
+          excludedBrands: excludedBrands.length > 0 ? excludedBrands : null,
+          category: mapProductTypeToCategory(cPType) ?? category,
+          productType: cPType,
+          useCase,
+          maxPrice: effectiveMaxPriceNum,
+          minPrice: effectiveMinPriceNum,
+          size,
+          sizes: sizes.length > 0 ? sizes : null,
+          preferredSize: effectivePreferredSize,
+          gender,
+          store: effectiveStore,
+          excludedStores: excludedStoreIds.length > 0 ? excludedStoreIds : null,
+          excludedFeatures: excludedFeatures.length > 0 ? excludedFeatures : null,
+          freeShipping,
+          onSale,
+          minDiscount,
+          colorTokens: colorConstraint?.sqlTokens ?? null,
+          requireColor: Boolean(colorConstraint),
+          sortBy,
+          excludeIds: excludeIds.length > 0 ? excludeIds : null,
+          isComparison: false,
+          diversifyModels: false,
+          relaxDiversity: true,
+          totalLimit: totalLimitRequested,
+          coupons: activeCoupons,
+        });
+        const guardedCanonical = applyStrictOfferFilters(canonicalRes.products);
+        if (guardedCanonical.length > 0) {
+          multiRes = canonicalRes;
+          finalResults = guardedCanonical;
+          for (const p of guardedCanonical) roleById[p.id] = "primary";
+          canonicalRescuedDirect = true;
+          effectiveSubjectQuery = canonicalResolvedName;
+          emitStep?.({
+            id: "web",
+            status: "done",
+            title: "Modello trovato in catalogo",
+            detail: canonicalResolvedName,
+            elapsed_ms: Date.now() - startedAt,
+          });
+        }
+      }
+
+      const rawAlts = (canonicalRescuedDirect || modelDeclaredMissing)
         ? []
         : Array.isArray(altJson?.alternative_models)
         ? altJson.alternative_models.map((m) => String(m ?? "").trim()).filter((m) => m.length >= 3).slice(0, 3)
         : [];
-      const altModels = rawAlts.filter((m) => m.toLowerCase() !== effectiveSubjectQuery.toLowerCase());
+      const altModels = rawAlts.filter((m) =>
+        m.toLowerCase() !== effectiveSubjectQuery.toLowerCase() &&
+        (!canonicalResolvedName || m.toLowerCase() !== canonicalResolvedName.toLowerCase())
+      );
 
-      if (altModels.length > 0) {
+      if (!canonicalRescuedDirect && altModels.length > 0) {
         const altSubQueries: SubQuerySpec[] = altModels.map((altName) => {
           const mBrand = extractBrand(altName, null);
           const mEntities = extractSpecificEntityTokens(altName, mBrand);
@@ -3153,21 +3236,23 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      if (!webFallbackAlternativesSection && altExplanation.length >= 25) {
+      if (!canonicalRescuedDirect && !webFallbackAlternativesSection && altExplanation.length >= 25) {
         webFallbackSummaryNote = altExplanation;
         webSources = webAltRes?.sources ?? [];
         usedWebSearch = Boolean(webAltRes?.usedWebSearch);
       }
 
-      emitStep?.({
-        id: "web",
-        status: "done",
-        title: webFallbackAlternativesSection ? "Alternative trovate online" : "Ricerca online completata",
-        detail: webFallbackAlternativesSection
-          ? altModels.slice(0, 3).join(" · ")
-          : (webSources.map((s) => s.domain).slice(0, 2).join(" · ") || effectiveSubjectQuery),
-        elapsed_ms: Date.now() - startedAt,
-      });
+      if (!canonicalRescuedDirect) {
+        emitStep?.({
+          id: "web",
+          status: "done",
+          title: webFallbackAlternativesSection ? "Alternative trovate online" : "Ricerca online completata",
+          detail: webFallbackAlternativesSection
+            ? altModels.slice(0, 3).join(" · ")
+            : (webSources.map((s) => s.domain).slice(0, 2).join(" · ") || effectiveSubjectQuery),
+          elapsed_ms: Date.now() - startedAt,
+        });
+      }
     }
 
     emitStep?.({

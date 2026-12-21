@@ -1002,6 +1002,20 @@ class SupabaseClient:
                     prod_map[ck]["gender"] = "Uomo | Donna"
                 elif new_g == "Uomo | Donna":
                     prod_map[ck]["gender"] = "Uomo | Donna"
+                # Prefer cleaner, colorway-free canonical prefix when multiple offers share the same cluster in one batch
+                cur_name = str(prod_map[ck].get("canonical_name") or "").strip()
+                new_name = str(it.get("canonical_name") or "").strip()
+                if new_name and len(new_name) >= 6 and len(new_name.split()) >= 2:
+                    cur_low = cur_name.lower()
+                    new_low = new_name.lower()
+                    cur_refurb = ("ricondizionat" in cur_low or "second hand" in cur_low)
+                    new_refurb = ("ricondizionat" in new_low or "second hand" in new_low)
+                    if (cur_refurb and not new_refurb) or (
+                        cur_low.startswith(new_low + " ")
+                        and not new_refurb
+                        and not cur_low[len(new_low) + 1:].strip().isdigit()
+                    ):
+                        prod_map[ck]["canonical_name"] = new_name
                 elif cur_g == "Unisex" and new_g in ("Uomo", "Donna"):
                     prod_map[ck]["gender"] = new_g
                 if clean_off_img and not prod_map[ck].get("image_url"):

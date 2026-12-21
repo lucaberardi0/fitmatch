@@ -680,6 +680,19 @@ def test_mixed_gender_clustering_and_padel_trail_shoes_classification(normalizer
     # Padel/trail/lifestyle footwear must NOT classify as 'racket' or 'gear'
     assert normalizer.detect_article_type("Adidas Sonicsmash Padel Scarpe Uomo") == "shoes"
     assert normalizer.detect_article_type("Joma Slam Padel 2501") == "shoes"
+
+
+def test_consensus_canonical_name_strips_unseen_colorways(normalizer):
+    """Consensus naming across cluster offers eliminates arbitrary colorway suffixes without static lists."""
+    offers = [
+        Offer(store_id="misterrunning", store_name="Mister Running", title="Asics Superblast 3 - Black", brand="Asics", price=154.9, url="http://1"),
+        Offer(store_id="deporvillage", store_name="Deporvillage", title="Asics Superblast 3 - Illuminate Yellow", brand="Asics", price=174.9, url="http://2"),
+        Offer(store_id="cisalfa", store_name="Cisalfa", title="Asics Superblast 3 Fosforescente", brand="Asics", price=189.0, url="http://3"),
+        Offer(store_id="maxisport", store_name="Maxi Sport", title="Asics Superblast 3 Bianco Verde", brand="Asics", price=195.0, url="http://4"),
+    ]
+    groups = normalizer.group_offers(offers)
+    assert len(groups) == 1
+    assert groups[0].canonical_name == "Asics Superblast 3", f"Unexpected canonical name: {groups[0].canonical_name!r}"
     assert normalizer.detect_article_type("Salomon Ultra Glide 3 Trail") == "shoes"
     assert normalizer.detect_article_type("On Cloud 6 Uomo") == "shoes"
 

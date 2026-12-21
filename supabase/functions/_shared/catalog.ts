@@ -1,4 +1,23 @@
 import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import {
+  compileHaystack,
+  extractCleanProductIdSlug,
+  foldSearchText,
+  generateCompoundTermVariants,
+  matchEntityTokensAgainstText,
+  matchSingleToken,
+  splitGluedAlphaDigitForEntities,
+} from "./text_matcher.ts";
+
+export {
+  compileHaystack,
+  extractCleanProductIdSlug,
+  foldSearchText,
+  generateCompoundTermVariants,
+  matchEntityTokensAgainstText,
+  matchSingleToken,
+  splitGluedAlphaDigitForEntities,
+} from "./text_matcher.ts";
 
 export const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -1355,72 +1374,51 @@ export function extractSpecificEntityTokens(
     }
   }
 
-  // Keep model-attached modifiers ("pro", "max", "more", "run", "carbon", "trail") when paired with a known model line!
+  // Keep model-attached modifiers ("pro", "max", "more", "run", "carbon", "trail") using general structural rules
+  // (e.g. "pro 5", "max 2", "open run", "fore runner") instead of brittle hardcoded model-only regexes!
   const modelContextSet = new Set<string>();
-  if (/\b(?:adios|endorphin|hrm|pacer|fenix|vapor|tempo|metcon)\s+pro\b/i.test(t)) modelContextSet.add("pro");
-  if (/\b(?:air|ghost|hyperion|glycerin|mag)\s+max\b/i.test(t)) modelContextSet.add("max");
+  if (/\b(?:adios|endorphin|hrm|pacer|fenix|vapor|tempo|metcon)\s+pro\b/i.test(t) || /\bpro\s+\d{1,2}\b/i.test(t)) {
+    modelContextSet.add("pro");
+  }
+  if (/\b(?:air|ghost|hyperion|glycerin|mag)\s+max\b/i.test(t) || /\bmax\s+\d{1,2}\b/i.test(t)) {
+    modelContextSet.add("max");
+  }
   if (/\b(?:fresh\s+foam|new\s+balance)\s+more\b/i.test(t) || /\bmore\s+v\d\b/i.test(t)) modelContextSet.add("more");
   if (/\bsuunto\s+run\b/i.test(t)) modelContextSet.add("run");
   if (/\bcarbon\s*x\b/i.test(t)) modelContextSet.add("carbon");
   if (/\b(?:pegasus|terrex|nimbus|hierro|gel)\s+trail\b/i.test(t)) modelContextSet.add("trail");
 
   const rawTokens = t.match(/\b[a-z0-9]{2,}\b|\b\d+\b/g) ?? [];
+  const expandedTokens: string[] = [];
+  for (const rawTok of rawTokens) {
+    expandedTokens.push(...splitGluedAlphaDigitForEntities(rawTok));
+  }
+  // General compound-split preservation: if a stopword compound root ("run", "fit", "air", "speed", "light", "lite")
+  // sits immediately adjacent to a non-stopword model token (e.g. "open run" -> "openrun", "aero fit" -> "aerofit"),
+  // preserve it so compound matching can reconstruct the full model name!
+  const COMPOUND_ROOT_STOPS = new Set(["run", "fit", "air", "speed", "light", "lite", "low", "mid", "high"]);
   const out: string[] = [];
-  for (const tok of rawTokens) {
+  for (let i = 0; i < expandedTokens.length; i++) {
+    const tok = expandedTokens[i];
     if (brandToks.has(tok)) continue;
-    if (GENERIC_ENTITY_STOPWORDS.has(tok) && !modelContextSet.has(tok)) continue;
+    if (GENERIC_ENTITY_STOPWORDS.has(tok) && !modelContextSet.has(tok)) {
+      const prev = i > 0 ? expandedTokens[i - 1] : null;
+      const isAttachedCompoundRoot =
+        COMPOUND_ROOT_STOPS.has(tok) &&
+        prev != null &&
+        prev.length >= 3 &&
+        !/\d/.test(prev) &&
+        !brandToks.has(prev) &&
+        !GENERIC_ENTITY_STOPWORDS.has(prev);
+      if (!isAttachedCompoundRoot) continue;
+    }
     if (!out.includes(tok)) out.push(tok);
   }
   return out;
 }
 
-function editDistanceAtMostOne(a: string, b: string): boolean {
-  if (a === b) return true;
-  const la = a.length;
-  const lb = b.length;
-  if (Math.abs(la - lb) > 1) return false;
-  let i = 0;
-  let j = 0;
-  let edits = 0;
-  while (i < la && j < lb) {
-    if (a[i] === b[j]) {
-      i++;
-      j++;
-    } else {
-      if (++edits > 1) return false;
-      if (la > lb) i++;
-      else if (lb > la) j++;
-      else {
-        // Check adjacent transposition (e.g. "deocn" vs "decon")
-        if (i + 1 < la && j + 1 < lb && a[i] === b[j + 1] && a[i + 1] === b[j]) {
-          i += 2;
-          j += 2;
-        } else {
-          i++;
-          j++;
-        }
-      }
-    }
-  }
-  if (i < la || j < lb) edits++;
-  return edits <= 1;
-}
-
 export function tokenMatchesText(token: string, haystack: string): "exact" | "fuzzy" | "none" {
-  const clean = foldAccents(token).toLowerCase().trim();
-  if (!clean) return "none";
-  const hay = foldAccents(haystack).toLowerCase();
-  if (new RegExp(`(?<![a-z0-9])${escapeRegExp(clean)}(?![a-z0-9])`, "i").test(hay)) {
-    return "exact";
-  }
-  // Allow 1-char edit/transposition ONLY on non-numeric model tokens >= 5 chars (e.g. "devon" -> "decon", "cliftton" -> "clifton")
-  if (clean.length >= 5 && !/^\d+$/.test(clean) && !/\d/.test(clean)) {
-    const words = hay.split(/[^a-z0-9]+/).filter((w) => w.length >= 4 && !/^\d+$/.test(w));
-    for (const w of words) {
-      if (editDistanceAtMostOne(clean, w)) return "fuzzy";
-    }
-  }
-  return "none";
+  return matchSingleToken(token, haystack);
 }
 
 /**
@@ -2216,6 +2214,7 @@ interface InternalProduct extends MatchedProductOut {
   relevance_score: number;
   matched_entity_count: number;
   matched_exact_count?: number;
+  matched_distinctive_alpha?: boolean;
   matched_digit_exact: boolean;
   freshest_checked_at_ms: number;
 }
@@ -3004,6 +3003,17 @@ export function buildCatalogSearchTerms(opts: {
         out.push(stripped);
       }
     }
+    // General compound / alpha-digit expansion (e.g. "Asics super blast 3" -> "Asics superblast 3",
+    // "On cloud monster 3" -> "On cloudmonster 3", "Salomon xt6" -> "Salomon xt 6", "Salomon xt 6" -> "Salomon xt6")
+    if (entityTokens.length > 0) {
+      for (const compVar of generateCompoundTermVariants(clean, brand)) {
+        const cLow = compVar.toLowerCase();
+        if (cLow !== brandLow && !KNOWN_BRANDS.some((b) => b.toLowerCase() === cLow) && !seen.has(cLow)) {
+          seen.add(cLow);
+          out.push(compVar);
+        }
+      }
+    }
   };
 
   // 1. When ONLY an ambiguous sub-brand (e.g. "acg") AND an apparel productType exist,
@@ -3026,10 +3036,9 @@ export function buildCatalogSearchTerms(opts: {
       .replace(/\s+/g, " ")
       .trim();
     if (!cleaned) continue;
-    // If exact model tokens exist (non-comparison), accept keywords sharing at least one exact OR 1-edit fuzzy entity token
+    // If exact model tokens exist (non-comparison), accept keywords sharing at least one exact, compound, or fuzzy entity token
     if (entityTokens.length > 0 && !isComparison) {
-      const cLow = cleaned.toLowerCase();
-      const sharesEntity = entityTokens.some((et) => tokenMatchesText(et, cLow) !== "none");
+      const sharesEntity = matchEntityTokensAgainstText(entityTokens, cleaned).matchedCount > 0;
       if (!sharesEntity) continue;
     }
     add(cleaned);
@@ -3353,6 +3362,46 @@ export function cleanDisplayProductName(
   clean = clean.replace(/\s+su\s+strada\b/i, "");
   clean = clean.replace(/\s+(?:cod|ref)\s+oo\d{4}\s*\d*\b/gi, "");
   clean = clean.replace(/\s+/g, " ").trim();
+  // General statistical consensus pruning for multi-offer clusters:
+  // If >= 3 distinct offer titles exist, trim trailing words from rawCanonicalName that appear in < 30% of
+  // distinct offer titles (eliminates ANY single-SKU colorway/condition suffix such as "Fosforescente",
+  // "Lemon Venom Antracite", "Galactic Stardust", "Ricondizionato" without relying on static colorway lists!).
+  if (offers.length >= 3) {
+    const distinctTitleTokenSets: Set<string>[] = [];
+    const seenTitleSigs = new Set<string>();
+    for (const o of offers) {
+      const normTitle = foldSearchText(o.title ?? "").replace(/[^a-z0-9]+/g, " ").trim();
+      if (!normTitle || seenTitleSigs.has(normTitle)) continue;
+      seenTitleSigs.add(normTitle);
+      distinctTitleTokenSets.push(new Set(normTitle.split(/\s+/).filter(Boolean)));
+    }
+    if (distinctTitleTokenSets.length >= 3) {
+      const words = clean.split(/\s+/).filter(Boolean);
+      if (words.length >= 3) {
+        const totalDistinct = distinctTitleTokenSets.length;
+        const tokenRatio = (w: string): number => {
+          const fw = foldSearchText(w).replace(/[^a-z0-9]/g, "");
+          if (!fw) return 1;
+          let hits = 0;
+          for (const ts of distinctTitleTokenSets) {
+            if (ts.has(fw)) hits++;
+          }
+          return hits / totalDistinct;
+        };
+        const GARMENT_CORE_RE = /^(?:tshirt|shirt|shorts?|pantalon[ei]|pantaloncin[oi]|magli[ae]|magliett[ae]|giacc[ae]|jacket|felp[ae]|hoodie|scaldacollo|leggings?|tights?|calzamagli[ae]|calz[ae]|calzin[oi]|socks?|zain[oi]|backpack|borracc(?:ia|e)|racchett[ae]|occhial[ie]|occhialin[oi]|cappellin[oi]|cappell[oi]|reggisen[oi]|canott[ae]|singlet|guant[oi]|casco|ciabatt[ae]|sandal[oi]|gilet|vest|polo|fascia|cardio|hrm)$/i;
+        let endIdx = words.length;
+        while (endIdx > 2 && tokenRatio(words[endIdx - 1]) < 0.30 && !GARMENT_CORE_RE.test(foldSearchText(words[endIdx - 1]).replace(/[^a-z0-9]/g, ""))) {
+          endIdx--;
+        }
+        if (endIdx < words.length && endIdx >= 2) {
+          const pruned = words.slice(0, endIdx).join(" ").trim();
+          if (pruned.length >= 6) {
+            clean = pruned;
+          }
+        }
+      }
+    }
+  }
   if (
     offers.length >= 2 ||
     /\b(grigiastro|verdastro|arancioni|marrone|crocus|daikanyama|splash\s+fire|hakone\s+red\s+blue|eliud\s+kipchoge\s+pink|sand\s+purple\s+gold|alabaster|glam|citron|elettrico|cosmic|limelight|sunny\s+sizzle|glm\s+|vintage\s+yellow|bone\s+raspberry|forest\s+night|firecracker|blue\s+grotto|verdeazzurro|medium\s+cielo|brightstride|feather\s+gold|turbo\s+blk|polvere|medium|large)\b/i.test(clean)
@@ -3783,7 +3832,7 @@ export type SortByMode = "price_asc" | "price_desc" | "discount_desc";
 
 const CARBON_PLATE_SHOE_RE = /\b(vaporfly|alphafly|adios\s*pro|prime\s*x\d*|takumi\s*sen|metaspeed|magic\s*speed|endorphin\s*(?:pro|elite)|supercomp\s*elite|sc\s*elite|cielo\s*x\d*|rocket\s*x\d*|carbon\s*x\d*|skyward\s*x\d*|tecton\s*x\d*|deviate\s*nitro\s*elite|fast[\s-]*r|cloudboom|wave\s*rebellion\s*pro|hyperion\s*elite|carbon|piastra)\b/i;
 
-function scoreAndGateProducts(
+export function scoreAndGateProducts(
   candidates: InternalProduct[],
   opts: {
     rawQuery: string;
@@ -3849,22 +3898,23 @@ function scoreAndGateProducts(
     if (excludedFeats.has("no_waterproof") && /\b(gtx|gore[\s-]*tex|waterproof|impermeabil)\b/i.test(combined)) continue;
     if (excludedFeats.has("no_hood") && /\b(hoodie|hooded|cappuccio)\b/i.test(combined)) continue;
 
-    // 3. Entity token matching (exact word boundary + 1-edit fuzzy on >=5-char non-numeric model tokens)
-    let matchedEntities = 0;
-    let matchedExact = 0;
-    for (const et of entityTokens) {
-      const hit = tokenMatchesText(et, combined);
-      if (hit === "exact") {
-        matchedEntities += 1;
-        matchedExact += 1;
-      } else if (hit === "fuzzy") {
-        matchedEntities += 1;
-      }
-    }
+    // 3. Space-, compound-, alpha-digit- & typo-invariant entity matching
+    // Uses canonical_name + clean product id slug + brand + offer titles as isolated segments
+    const idSlug = extractCleanProductIdSlug(prod.id);
+    const haystack = compileHaystack([
+      prod.canonical_name,
+      idSlug,
+      prod.brand ?? "",
+      ...prod.offers.slice(0, 6).map((o) => o.title),
+    ]);
+    const entMatch = matchEntityTokensAgainstText(entityTokens, haystack);
+    const matchedEntities = entMatch.matchedCount;
+    const matchedExact = entMatch.exactCount;
     prod.matched_entity_count = matchedEntities;
     prod.matched_exact_count = matchedExact;
+    prod.matched_distinctive_alpha = entMatch.matchedDistinctiveAlpha;
 
-    const pnameForDigits = `${pname} ${offTitles}`.replace(/\b(?:size|taglia|tg\.?|eu|us|uk)\s*\d+(?:[.,]\d+)?\b/gi, " ");
+    const pnameForDigits = `${pname} ${idSlug.toLowerCase()} ${offTitles}`.replace(/\b(?:size|taglia|tg\.?|eu|us|uk)\s*\d+(?:[.,]\d+)?\b/gi, " ");
     const pDigits = new Set<string>(
       Array.from(pnameForDigits.matchAll(/(?:(?<![a-z0-9])|(?<=[%v])|(?<=[a-z]{4}))(\d+)(?![a-z0-9])/gi)).map((m) => m[1]),
     );
@@ -3901,18 +3951,22 @@ function scoreAndGateProducts(
     }
 
     // Capped search-term phrase overlap (MAX single term + modest bonus for additional distinct terms so 10 terms never swamp RRF!)
+    // Compact (space/hyphen-stripped) comparison ensures "asics super blast 3" gets full phrase credit on "Asics Superblast 3"!
+    const compactPname = foldSearchText(pname).replace(/[^a-z0-9]+/g, "");
+    const compactCombined = foldSearchText(`${pname} ${idSlug} ${pbrand}`).replace(/[^a-z0-9]+/g, "");
     let bestTermBonus = 0;
     let extraMatchedTerms = 0;
     for (let i = 0; i < opts.searchTerms.length; i++) {
       const term = opts.searchTerms[i].toLowerCase().trim();
       if (!term) continue;
+      const compactTerm = foldSearchText(term).replace(/[^a-z0-9]+/g, "");
       const mult = entityTokens.length > 0
         ? (i === 0 ? 1.15 : (i < 4 ? 1.08 : 1.0))
         : 1.0;
       let tBonus = 0;
-      if (pname === term) tBonus = 160 * mult;
-      else if (pname.includes(term)) tBonus = 95 * mult;
-      else if (combined.includes(term)) tBonus = 55 * mult;
+      if (pname === term || (compactTerm.length >= 6 && compactPname === compactTerm)) tBonus = 160 * mult;
+      else if (pname.includes(term) || (compactTerm.length >= 6 && compactPname.includes(compactTerm))) tBonus = 95 * mult;
+      else if (combined.includes(term) || (compactTerm.length >= 6 && compactCombined.includes(compactTerm))) tBonus = 55 * mult;
       if (tBonus > 0) {
         if (tBonus > bestTermBonus) bestTermBonus = tBonus;
         else extraMatchedTerms += 1;
@@ -4191,16 +4245,10 @@ function scoreAndGateProducts(
 
   if (gated.length === 0) return [];
 
-  // 5. HARD ENTITY & MODEL-NUMBER CUTOFF (zero-pollution guarantee!)
-  // Require at least one distinctive alpha model token to match when alpha tokens are present
-  // (prevents "Adidas Adios Pro 4 uomo" from ever falling back to "Adidas Questar 4" or "Adidas Daily 4 0"!)
-  const GENERIC_TIER_MODIFIERS = new Set(["pro", "max", "lite", "light", "se", "og", "plus", "ultra", "mid", "low", "high", "wide", "v2", "v3", "v4", "v5"]);
-  const alphaEntityTokens = entityTokens.filter((t) => !/^\d+$/.test(t) && !GENERIC_TIER_MODIFIERS.has(t.toLowerCase()));
-  const matchesDistinctiveAlpha = (p: InternalProduct): boolean => {
-    if (alphaEntityTokens.length === 0) return true;
-    const pHay = `${p.canonical_name} ${p.brand ?? ""} ${p.offers.slice(0, 2).map((o) => o.title).join(" ")}`.toLowerCase();
-    return alphaEntityTokens.some((tok) => tokenMatchesText(tok, pHay) !== "none");
-  };
+  // 5. HARD ENTITY & MODEL-NUMBER CUTOFF (zero-pollution guarantee, compound- & fuzzy-aware!)
+  // Require at least one distinctive alpha token (or compound-merged span like "super"+"blast" -> "superblast")
+  // to match when distinctive alpha tokens are present (prevents "Adidas Adios Pro 4" matching "Adidas Daily 4").
+  const matchesDistinctiveAlpha = (p: InternalProduct): boolean => p.matched_distinctive_alpha !== false;
 
   let finalList = gated;
   if (entityTokens.length > 0) {
@@ -4486,6 +4534,7 @@ export interface SearchCatalogOptions {
   excludeIds?: string[] | null;
   semanticQuery?: string | null;
   allowSemantic?: boolean;
+  allowZeroResultSemanticRescue?: boolean;
   limit?: number;
   coupons?: StoreCouponRecord[] | null;
   onRpcError?: (error: { code?: string; message?: string }) => void;
@@ -4804,15 +4853,31 @@ export async function searchCatalogOffers(
     ingestRpcRows(rpcRows);
   }
 
-  // 3. Fallback Semantic pgvector Search when parallel hybrid didn't run (e.g. non-digit entity query with < 6 lexical hits)
-  if (!isParallelHybrid && opts.allowSemantic !== false && semanticQueryStr.length >= 3 && !opts.sortBy && !hasDigitEntity) {
+  // 3. Fallback Semantic pgvector Search when parallel hybrid didn't run:
+  //    - Non-digit entity queries with < 6 lexical hits & no strong entity match
+  //    - Zero-candidate rescue EVEN on exact/digit model queries when both lexical & pg_trgm returned 0;
+  //      scoreAndGateProducts still enforces distinctive alpha + exact digit verification so fake SKUs NEVER hallucinate!
+  const effectiveSemRescueQuery = semanticQueryStr || (entityTokens.length > 0 ? rawQuery.trim() : "");
+  const canRunNonDigitRescue = !isParallelHybrid && opts.allowSemantic !== false && effectiveSemRescueQuery.length >= 3 && !opts.sortBy && !hasDigitEntity;
+  const canRunZeroCandidateRescue = !isParallelHybrid &&
+    (opts.allowSemantic !== false || Boolean(opts.allowZeroResultSemanticRescue)) &&
+    !opts.browseOnly &&
+    !opts.sortBy &&
+    candidateMap.size === 0 &&
+    entityTokens.length > 0 &&
+    effectiveSemRescueQuery.length >= 4;
+  if (canRunZeroCandidateRescue || canRunNonDigitRescue) {
     const lexicalValues = Array.from(candidateMap.values());
-    const hasStrongEntityLexical = entityTokens.length > 0 && lexicalValues.some((p) => {
-      const probe = `${p.canonical_name} ${p.brand ?? ""}`.toLowerCase();
-      return entityTokens.every((et) => tokenMatchesText(et, probe) !== "none");
-    });
-    if (!hasStrongEntityLexical && candidateMap.size < 6) {
-      const fallbackSemRows = await runFilteredSemantic(semanticQueryStr, entityTokens.length > 0 ? 0.48 : 0.38, 35);
+    const hasStrongEntityLexical = entityTokens.length > 0 && lexicalValues.some((p) =>
+      matchEntityTokensAgainstText(entityTokens, [
+        p.canonical_name,
+        extractCleanProductIdSlug(p.id),
+        p.brand ?? "",
+      ]).matchedCount === entityTokens.length
+    );
+    if (canRunZeroCandidateRescue || (!hasStrongEntityLexical && candidateMap.size < 6)) {
+      const semThreshold = entityTokens.length > 0 ? (canRunZeroCandidateRescue ? 0.50 : 0.48) : 0.38;
+      const fallbackSemRows = await runFilteredSemantic(effectiveSemRescueQuery, semThreshold, canRunZeroCandidateRescue ? 25 : 35);
       ingestSemanticRows(fallbackSemRows);
     }
   }
@@ -5030,6 +5095,7 @@ export async function searchCatalogMultiQuery(
         excludeIds,
         semanticQuery: shouldUseSemantic ? (opts.rawQuery || sq.terms.slice(0, 2).join(" ")) : null,
         allowSemantic: shouldUseSemantic,
+        allowZeroResultSemanticRescue: sq.role === "primary" && !opts.sortBy && !opts.isComparison && !sq.browseOnly,
         limit: sq.limit ?? (sq.role === "primary" ? 28 : 18),
         coupons: opts.coupons ?? null,
         onRpcError,
@@ -5985,27 +6051,23 @@ export function matchesResolvedModel(
     return { matched: false, score: 0, modelName: null };
   }
 
-  const canonLow = (product.canonical_name ?? "")
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
+  const canonLow = foldSearchText(product.canonical_name ?? "");
+  const idSlugLow = foldSearchText(extractCleanProductIdSlug(product.id));
   const offersLow = (product.offers ?? [])
-    .map((o) => `${o.title ?? ""} ${o.url ?? ""}`.toLowerCase())
-    .join(" ")
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-  const fullLow = `${canonLow} ${offersLow}`;
+    .map((o) => foldSearchText(`${o.title ?? ""} ${o.url ?? ""}`))
+    .join(" ");
+  const fullLow = `${canonLow} ${idSlugLow} ${offersLow}`;
+  const fullHaystack = compileHaystack([
+    product.canonical_name ?? "",
+    idSlugLow,
+    product.brand ?? "",
+    ...(product.offers ?? []).slice(0, 6).map((o) => `${o.title ?? ""} ${o.url ?? ""}`),
+  ]);
+  const canonHaystack = compileHaystack([product.canonical_name ?? "", idSlugLow]);
   const prodBrandLow = (product.brand ?? "").trim().toLowerCase();
 
   let bestScore = 0;
   let bestName: string | null = null;
-
-  const hasTokenIn = (haystack: string, tok: string): boolean => {
-    const clean = tok.toLowerCase().trim();
-    if (!clean) return false;
-    const escaped = escapeRegExp(clean);
-    return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i").test(haystack);
-  };
 
   for (let candIdx = 0; candIdx < models.length; candIdx++) {
     const cand = models[candIdx];
@@ -6020,26 +6082,32 @@ export function matchesResolvedModel(
     const distinctive = filteredDistinctive.length > 0 ? filteredDistinctive : cand.core_tokens;
     if (distinctive.length === 0) continue;
 
-    let matchedCount = 0;
-    let canonMatchedCount = 0;
-    for (const tok of distinctive) {
-      if (hasTokenIn(fullLow, tok)) {
-        matchedCount++;
-        if (hasTokenIn(canonLow, tok)) canonMatchedCount++;
-      }
-    }
+    const fullEnt = matchEntityTokensAgainstText(distinctive, fullHaystack);
+    const canonEnt = matchEntityTokensAgainstText(distinctive, canonHaystack);
+    const matchedCount = fullEnt.matchedCount;
+    const canonMatchedCount = canonEnt.matchedCount;
 
     const modelNameNoBrand = candBrandLow
-      ? cand.model_name.toLowerCase().replace(brandWordRegex(candBrandLow, "gi"), "").replace(/\s+/g, " ").trim()
-      : cand.model_name.toLowerCase();
+      ? foldSearchText(cand.model_name).replace(brandWordRegex(candBrandLow, "gi"), "").replace(/\s+/g, " ").trim()
+      : foldSearchText(cand.model_name);
+    const compactModel = modelNameNoBrand.replace(/[^a-z0-9]+/g, "");
+    const compactFull = fullLow.replace(/[^a-z0-9]+/g, "");
+    const compactCanon = canonLow.replace(/[^a-z0-9]+/g, "");
 
     let candScore = 0;
-    if (modelNameNoBrand.length >= 4 && fullLow.includes(modelNameNoBrand)) {
-      candScore = 120 + (canonLow.includes(modelNameNoBrand) ? 15 : 0);
+    if (
+      (modelNameNoBrand.length >= 4 && fullLow.includes(modelNameNoBrand)) ||
+      (compactModel.length >= 6 && compactFull.includes(compactModel))
+    ) {
+      const inCanon = canonLow.includes(modelNameNoBrand) || (compactModel.length >= 6 && compactCanon.includes(compactModel));
+      candScore = 120 + (inCanon ? 15 : 0);
     } else if (matchedCount === distinctive.length) {
       candScore = 100 + distinctive.length * 10 + (canonMatchedCount === distinctive.length ? 10 : 0);
     } else if (distinctive.length >= 2) {
-      const longMatched = distinctive.filter((t) => t.length >= 5 && hasTokenIn(fullLow, t)).length;
+      let longMatched = 0;
+      for (let i = 0; i < distinctive.length; i++) {
+        if (distinctive[i].length >= 5 && fullEnt.perTokenStatus[i] !== "none") longMatched++;
+      }
       if (longMatched >= 2) {
         candScore = 80 + matchedCount * 8 + canonMatchedCount * 2;
       }
