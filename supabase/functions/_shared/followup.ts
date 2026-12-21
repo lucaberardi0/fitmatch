@@ -31,7 +31,7 @@ export const VALID_PRODUCT_TYPES = new Set<ProductType>([
   "bike_computer", "gps_watch", "eyewear", "hydration", "swim", "padel_racket", "padel_shoes",
   "tennis_racket", "football_boots", "basketball_shoes", "tennis_shoes",
   "volleyball_shoes", "trail_shoes", "shoes", "winter_sports", "nutrition",
-  "smart_trainer",
+  "smart_trainer", "headphones", "recovery", "sports_bra", "bags", "slides",
 ]);
 
 export interface ColorConstraint {
@@ -57,8 +57,8 @@ export const COLOR_MAP: Array<{ key: string; label: string; regex: RegExp; match
 
 export function detectColorConstraint(q: string): ColorConstraint | null {
   let low = q.toLowerCase();
-  // Strip brands containing color words (e.g. "Black Diamond", "Black Crown") so they never trigger color filters!
-  low = low.replace(/\b(?:black\s+diamond|black\s+crown|blue\s+grass)\b/gi, " ");
+  // Strip brands & sport surface idioms containing color words (e.g. "Black Diamond", "terra rossa")
+  low = low.replace(/\b(?:black\s+diamond|black\s+crown|blue\s+grass|terra\s+rossa|rossa\s+terra|erba\s+verde)\b/gi, " ");
   // Strip negated color mentions (e.g. "non nere", "senza bianco", "tranne rosso")
   low = low.replace(/\b(?:non|senza|tranne|esclus[oaie]?|no|not)\s+(?:il\s+|la\s+|di\s+colore\s+)?(?:ner[oaie]|black|bianc[oa]|bianch[ei]|white|blu|azzurr[oaie]|navy|blue|ross[oaie]|red|verd[ei]|green|grigi[oaie]|grey|gray|rosa|pink|arancion[ei]|orange|giall[oaie]|yellow|marron[ei]|brown|beige|viola|purple)\b/gi, " ");
   for (const c of COLOR_MAP) {
@@ -170,7 +170,7 @@ export function parseLocalConstraints(
   const low = norm.toLowerCase();
 
   // Non-currency unit guard so "sotto i 250g", "sopra 85 kg", "drop sotto 8 mm", "almeno 30%" are NEVER parsed as prices!
-  const NON_PRICE_UNIT_RE = /^\s*(?:kg|chili|chilo|g\b|gr\b|grammi|km|m\b|metri|mm|cm|ore|ora|minuti|min\b|sec|giorni|mesi|anni|%|settiman|watt|bpm|volte|stelle|drop)/i;
+  const NON_PRICE_UNIT_RE = /^\s*(?:kg|chili|chilo|g\b|gr\b|grammi|km|chilometr\w*|l\b|lt\b|litr[oi]\b|ml\b|m\b|metri|mm|cm|ore|ora|minuti|min\b|sec|giorni|mesi|anni|%|°|grad[oi]\b|settiman|watt|bpm|volte|stelle|drop)/i;
   const CURRENCY_HINT_RE = /(?:€|euro|eur|prezzo|budget|spesa|spendere|cost[aio])/i;
 
   // 1. Price range: "tra 100 e 180 euro", "da €100 a €150", "100-150€"
@@ -552,6 +552,7 @@ export function reconstructPriorContext(opts: {
   contextQuery: string | null;
   recentTurns: Array<{ query: string }>;
   preferredSize: string | null;
+  extraStores?: Array<{ id: string; label: string }>;
 }): ReplayedContext {
   const res = emptyReplayedContext();
 
@@ -564,7 +565,7 @@ export function reconstructPriorContext(opts: {
   const orderedTurns = dbTurns.length >= ctxParts.length ? dbTurns : ctxParts;
 
   for (const turnText of orderedTurns) {
-    const parsed = parseLocalConstraints(turnText);
+    const parsed = parseLocalConstraints(turnText, opts.extraStores);
     const norm = parsed.normalizedQuery;
     const explicitPt = detectExplicitProductType(norm);
     const singlePt = detectSingleProductType(norm);
@@ -1225,11 +1226,6 @@ export function isStandaloneConversationalAdviceQuery(
   const low = q.trim().toLowerCase();
   if (!low) return false;
 
-  // Price-fairness checks stay in clean ChatGPT advisor mode while optionally checking catalog stats
-  if (isPriceFairnessQuestion(low)) {
-    return true;
-  }
-
   // Explicit purchase / catalog display commands or filter mutations ALWAYS want products
   if (/\b(mostram[ei]|mostran|cerca(?:mi|li|le)?|trovam[ei]|fammi\s+vedere|dove\s+(?:le\s+|li\s+|lo\s+|la\s+)?compr|offerte\b|filtra|ordina|rimuovi|togli|azzera|includi|solo\s+(?:su|da|in|uomo|donna|ner|bianc|blu|ross|verd)|alternative\b|altri\s+modelli)\b/i.test(low)) {
     return false;
@@ -1242,6 +1238,7 @@ export function isStandaloneConversationalAdviceQuery(
     local.size != null ||
     local.sizes.length > 0 ||
     local.asksMySize ||
+    local.gender != null ||
     local.color != null ||
     local.store != null ||
     local.free_shipping ||
@@ -1253,6 +1250,11 @@ export function isStandaloneConversationalAdviceQuery(
     isAnyFilterReset(local)
   ) {
     return false;
+  }
+
+  // Price-fairness checks (only when NO explicit catalog filters are present)
+  if (isPriceFairnessQuestion(low)) {
+    return true;
   }
 
   // Fit, durability, technical specs, conceptual comparisons ("Meglio X o Y") & pros/cons questions
@@ -1377,6 +1379,34 @@ export function resolveProceedToCatalogModels(
   return { shouldSearchRecommended: true, selectedModels: cleanModels.slice(0, 4) };
 }
 
+export interface ReferenceModelAlternative {
+  isAlternative: boolean;
+  referenceText: string | null;
+  referenceBrand: string | null;
+  wantsCheaper: boolean;
+}
+
+export function detectReferenceModelAlternative(q: string): ReferenceModelAlternative {
+  const low = (q ?? "").trim().toLowerCase();
+  if (!low) return { isAlternative: false, referenceText: null, referenceBrand: null, wantsCheaper: false };
+  const m = low.match(
+    /\b(?:tipo|simil[ei]\s+a(?:ll[ae]|i|gli)?|alternativ[ae]\s+a(?:ll[ae]|i|gli)?|al\s+posto\s+d(?:i|ell[ae]|egli)|come\s+(?:le|il|la|i|gli)?)\s+([^,;.?!]+?)(?=\s+(?:ma|per[oò]|invece|che|sotto|pi[uù]\s+economic|meno\s+car)|$)/i,
+  );
+  if (!m) return { isAlternative: false, referenceText: null, referenceBrand: null, wantsCheaper: false };
+  const refText = m[1].trim();
+  const refBrand = extractBrand(refText, null);
+  const wantsCheaper = /\b(meno\s+car\w*|pi[uù]\s+economic\w*|cost[ai]\w*\s+(?:di\s+)?meno|prezz[oi]\s+(?:pi[uù]\s+)?bass|budget|sotto)\b/i.test(low);
+  const hasExplicitAltCue = /\b(tipo|simil[ei]\s+a|alternativ[ae]\s+a|al\s+posto\s+d)\b/i.test(m[0]) || wantsCheaper;
+  if (!hasExplicitAltCue || refText.length < 3) {
+    return { isAlternative: false, referenceText: null, referenceBrand: null, wantsCheaper: false };
+  }
+  // Avoid false positive on "come calza" / "come sono"
+  if (/^(?:calz|vest|vanno|sono|funzion|corsa|running|trail)\b/i.test(refText)) {
+    return { isAlternative: false, referenceText: null, referenceBrand: null, wantsCheaper: false };
+  }
+  return { isAlternative: true, referenceText: refText, referenceBrand: refBrand, wantsCheaper };
+}
+
 export function classifyAutoSearchRoute(opts: {
   normalizedQ: string;
   mode: string | null;
@@ -1393,7 +1423,7 @@ export function classifyAutoSearchRoute(opts: {
 
   if (opts.isFollowUp) {
     const proceed = resolveProceedToCatalogModels(opts.normalizedQ, opts.prior.recommendedModels);
-    if (proceed.shouldSearchRecommended) {
+    if (proceed.shouldSearchRecommended && opts.prior.lastResponseKind === "agent_chat") {
       return "agent_shopping";
     }
     if (opts.transition.pureQuestion || standaloneAdvice) {
@@ -1412,9 +1442,13 @@ export function classifyAutoSearchRoute(opts: {
   }
 
   const low = opts.normalizedQ.trim().toLowerCase();
+  const refAlt = detectReferenceModelAlternative(opts.normalizedQ);
+  const words = low.split(/\s+/).filter((w) => w.length >= 2);
   const hasExplicitShoppingAdvisoryOrComparison =
+    refAlt.isAlternative ||
     opts.transition.allQueryBrands.length >= 2 ||
-    /\b(?:confronta|confronto|\bvs\b|versus|differenz[ae]|miglior[ie]|consigli[ao]|consigliami|trovami|rotazione|per\s+(?:gara|maratona|mezza|trail|palestra|hyrox|triathlon|inverno|pioggia|principiant|appoggio|ginocchi|schiena))\b/i.test(low);
+    /\b(?:confronta|confronto|\bvs\b|versus|differenz[ae]|miglior[ie]|consigli[ao]|consigliami|trovami|rotazione|tipo\b|simil[ei]\b|alternativ[ae]\b|meno\s+car\w*|pi[uù]\s+economic\w*|per\s+(?:camminar\w*|stare\s+in\s+piedi|fare|gara|maratona|mezza|trail|palestra|squat|hyrox|triathlon|inverno|pioggia|principiant\w*|appoggio|ginocchi\w*|schiena|pronat\w*|supinat\w*|pesant\w*)|con\s+(?:mappe|tasch\w*|batteria|piastra|caviglia|conduzione)|mappe\s+offline|batteria\s+lunga|caviglia\s+alta|conduzione\s+ossea|tutto\s+il\s+giorno|erba\s+sintetica|fotocromatic\w*|antiappannamento)\b/i.test(low) ||
+    (words.length >= 5 && !(opts.transition.currentBrand != null && opts.transition.currentEntities.length >= 1 && words.length <= 6));
 
   if (hasExplicitShoppingAdvisoryOrComparison) {
     return "agent_shopping";

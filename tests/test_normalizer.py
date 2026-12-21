@@ -653,6 +653,37 @@ def test_clean_image_url_and_comma_transform_splitting():
     assert re.split(split_re, f"{adidas_full}|{depor_full}") == [adidas_full, depor_full]
 
 
+def test_mixed_gender_clustering_and_padel_trail_shoes_classification(normalizer):
+    # Mixed Uomo + Donna offers in same cluster must promote gender to 'Uomo | Donna'
+    o_m = Offer(
+        store_id="alltricks",
+        store_name="Alltricks",
+        title="Nike Alphafly 3 Uomo",
+        brand="Nike",
+        price=199.99,
+        url="https://www.alltricks.it/alphafly-3-uomo",
+    )
+    o_w = Offer(
+        store_id="misterrunning",
+        store_name="Mister Running",
+        title="Nike Alphafly 3 Donna",
+        brand="Nike",
+        price=189.99,
+        url="https://www.misterrunning.com/alphafly-3-donna",
+    )
+    groups = normalizer.group_offers([o_m, o_w])
+    assert len(groups) == 1
+    assert "(donna)" not in groups[0].canonical_name.lower(), (
+        f"Mixed-gender cluster must NOT be labeled '(Donna)': {groups[0].canonical_name!r}"
+    )
+
+    # Padel/trail/lifestyle footwear must NOT classify as 'racket' or 'gear'
+    assert normalizer.detect_article_type("Adidas Sonicsmash Padel Scarpe Uomo") == "shoes"
+    assert normalizer.detect_article_type("Joma Slam Padel 2501") == "shoes"
+    assert normalizer.detect_article_type("Salomon Ultra Glide 3 Trail") == "shoes"
+    assert normalizer.detect_article_type("On Cloud 6 Uomo") == "shoes"
+
+
 
 
 

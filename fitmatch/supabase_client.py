@@ -996,6 +996,14 @@ class SupabaseClient:
                 }
                 prod_map[ck] = p_entry
             else:
+                cur_g = str(prod_map[ck].get("gender") or "Unisex")
+                new_g = str(it.get("gender") or "Unisex")
+                if cur_g != "Uomo | Donna" and {cur_g, new_g} == {"Uomo", "Donna"}:
+                    prod_map[ck]["gender"] = "Uomo | Donna"
+                elif new_g == "Uomo | Donna":
+                    prod_map[ck]["gender"] = "Uomo | Donna"
+                elif cur_g == "Unisex" and new_g in ("Uomo", "Donna"):
+                    prod_map[ck]["gender"] = new_g
                 if clean_off_img and not prod_map[ck].get("image_url"):
                     prod_map[ck]["image_url"] = clean_off_img
                 for g_img in prod_seed_gallery:
@@ -1791,7 +1799,9 @@ class SupabaseClient:
                     prod_gallery.append(u)
 
             from fitmatch.models import is_female_context, CLOTHING_ORDER
-            off_gender = "women" if is_female_context(gender=p.get("gender"), title=o.get("raw_title") or c_name) else p.get("gender")
+            p_g_raw = str(p.get("gender") or "")
+            p_g_for_offer = "Unisex" if ("uomo" in p_g_raw.lower() and "donna" in p_g_raw.lower()) else p_g_raw
+            off_gender = "women" if is_female_context(gender=p_g_for_offer, title=o.get("raw_title") or c_name) else p_g_for_offer
             off_sizes = normalize_sizes(o.get("available_sizes"), gender=off_gender, category=p_cat or p.get("category"))
             offers.append({
                 "store_id": o.get("store_id"),
@@ -2239,7 +2249,11 @@ class SupabaseClient:
                 if req_g == "donna" and has_male_marker and not has_female_marker:
                     continue
 
-            prod_female = req_female or is_female_context(gender=p.get("gender"), title=p.get("canonical_name"))
+            p_g_raw = str(p.get("gender") or "")
+            is_req_uomo = bool(gender and gender.lower().strip() == "uomo")
+            prod_female = (False if is_req_uomo else (req_female or (
+                is_female_context(gender="Unisex" if ("uomo" in p_g_raw.lower() and "donna" in p_g_raw.lower()) else p_g_raw, title=p.get("canonical_name"))
+            )))
             prod_size_cands = _build_size_candidates(norm_size, prod_female) if norm_size else set()
 
             matching_offers = []
@@ -2271,10 +2285,25 @@ class SupabaseClient:
                     category=p.get("category"),
                 ) or recomputed_sizes
                 prices = [o["price"] for o in matching_offers]
-                p["best_price"] = min(prices)
-                p["max_price"] = max(prices)
-                p["highest_price"] = max(prices)
-                p["cross_store_savings"] = round(p["max_price"] - p["best_price"], 2) if len(prices) > 1 else 0.0
+                best_p = min(prices)
+                max_p = max(prices)
+                store_best: Dict[str, float] = {}
+                for mo in matching_offers:
+                    sid = str(mo.get("store_id") or "")
+                    pr = float(mo["price"])
+                    if sid and (sid not in store_best or pr < store_best[sid]):
+                        store_best[sid] = pr
+                if len(store_best) >= 2:
+                    sb_sorted = sorted(store_best.values())
+                    med_p = sb_sorted[len(sb_sorted) // 2]
+                    sane_sb = [x for x in sb_sorted if x <= max(med_p * 1.85, best_p * 2.15)]
+                    safe_max = sane_sb[-1] if len(sane_sb) >= 2 else best_p
+                    p["cross_store_savings"] = round(safe_max - best_p, 2) if safe_max > best_p + 0.99 else 0.0
+                else:
+                    p["cross_store_savings"] = 0.0
+                p["best_price"] = best_p
+                p["max_price"] = max_p
+                p["highest_price"] = max_p
                 filtered.append(p)
 
         # Relevance scoring to ensure exact model matches top the results

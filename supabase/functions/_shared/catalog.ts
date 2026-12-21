@@ -415,7 +415,12 @@ export type ProductType =
   | "shoes"
   | "winter_sports"
   | "nutrition"
-  | "smart_trainer";
+  | "smart_trainer"
+  | "headphones"
+  | "recovery"
+  | "sports_bra"
+  | "bags"
+  | "slides";
 
 export const KNOWN_BRANDS: string[] = [
   "The North Face", "New Balance", "Under Armour", "La Sportiva", "Rudy Project",
@@ -769,8 +774,28 @@ function matchesBrandInText(bLow: string, text: string): boolean {
   if (bLow === "361") {
     return /\b361\s*(?:°|degrees)\b/i.test(text) || /\b(?:brand|marca)\s+361\b/i.test(text);
   }
+  if (bLow === "peak") {
+    if (/\b(?:lone\s+peak|9\s+peak|5\s+peak|peak\s+pro|peak\s+performance)\b/i.test(text) && !/\b(?:marca|brand)\s+peak\b/i.test(text)) {
+      return false;
+    }
+    return /\b(?:marca|brand)\s+peak\b|\bpeak\s+(?:taichi|flash|lou\s*williams|aw|monster|basket)\b/i.test(text);
+  }
+  if (bLow === "arena") {
+    return /\b(?:marca|brand)\s+arena\b|\barena\s+(?:nuoto|swim|cobra|tracks|air|costume|occhialin|cuffia|piscina|fast|powerskin|team|python|swipe)\b|\b(?:occhialin[oi]|costum[ei]|cuffi[ae]|nuoto|piscina)\b.*\barena\b/i.test(text);
+  }
+  if (bLow === "instinct trail") {
+    return /\binstinct\s+trail\b/i.test(text) && !/\bgarmin\b/i.test(text);
+  }
+  if (bLow === "cube" || bLow === "giant" || bLow === "craft" || bLow === "buff") {
+    if (bLow === "giant" && !/\b(?:bici|bike|mtb|ciclismo|strada|gravel|tcr|defy|propel|anthem|trance|reign)\b/i.test(text)) {
+      return /\b(?:marca|brand)\s+giant\b/i.test(text);
+    }
+    if (bLow === "cube" && !/\b(?:bici|bike|mtb|ciclismo|strada|gravel|agree|litening|attain|stereo|reaction|aim)\b/i.test(text)) {
+      return /\b(?:marca|brand)\s+cube\b/i.test(text);
+    }
+  }
   if (bLow === "polar") {
-    if (/\b(?:polar\s+skate|fleece|pile|polar\s+(?:blue|white|grey|green|black))\b/i.test(text) && !/\b(?:orologi|smartwatch|watch|cardio|h10|h9|vantage|pacer|grit|ignite|unite)\b/i.test(text)) {
+    if (/\b(?:polar\s+skate|fleece|pile|polar[\s/-]+(?:blue|white|grey|gray|green|black|red|pink))\b/i.test(text) && !/\b(?:orologi|smartwatch|watch|cardio|h10|h9|vantage|pacer|grit|ignite|unite)\b/i.test(text)) {
       return false;
     }
   }
@@ -1034,6 +1059,13 @@ export const GENERIC_ENTITY_STOPWORDS = new Set([
   "spesso", "sempre", "molto", "parecchio", "tanto", "abbastanza", "davvero", "veramente",
   "soffro", "accuso", "avverto", "fastidio", "fastidi",
   "smart", "interattivo", "interattivi", "magnetico", "pieghevole", "packable", "regalo", "idea", "rapporto", "qualita",
+  // Descriptive feature / anatomy / usage modifiers (never SKU/model names!)
+  "caviglia", "telefono", "smartphone", "cellulare", "tasca", "tasche", "offline", "mappe", "mappa",
+  "batteria", "autonomia", "durata", "lunga", "squat", "fare", "palestra", "gym", "camminare", "giorno",
+  "tutto", "tutta", "conduzione", "ossea", "ciabatte", "reggiseno", "sostegno", "borraccia", "termica",
+  "litri", "litro", "meno", "care", "caro", "cari", "cara", "tipo", "simili", "simile",
+  "alternativa", "alternative", "posto", "crossfit", "allenamento", "lavoro", "sportivo", "sportiva",
+  "corsa", "rossa", "terra", "post", "recupero", "ciclismo",
 ]);
 
 export function sanitizeEntityTokens(tokens: string[], brand?: string | null): string[] {
@@ -1402,8 +1434,23 @@ export function detectExplicitProductType(rawText: string): ProductType | null {
   const t = normalizeQueryTypos(rawText).toLowerCase();
   if (!t) return null;
 
-  // 1. Explicit apparel & accessories (most specific first!)
-  if (/\b(long[\s-]*sleeve|longsleeve|manic(?:a|he)\s*lung(?:a|he)+|magli[ae]\s*(?:a\s*)?manic(?:a|he)\s*lung(?:a|he)+|magli[ae]\s*termic(?:a|he)|intimo\s*termico|1\/2\s*zip|1\/4\s*zip|half[\s-]*zip|quarter[\s-]*zip|mezza\s*zip|base[\s-]*layer|strato\s*base)\b/.test(t)) {
+  // 1. Explicit apparel, audio, recovery & accessories (most specific first!)
+  if (/\b(cuffi[ae]|auricolar[ei]|conduzione\s+ossea|bone\s+conduction|shokz|openrun|openswim|openfit|opendots|openmove|opencomm|suunto\s+(?:wing|sonic))\b/.test(t)) {
+    return "headphones";
+  }
+  if (/\b(theragun|pistola\s+(?:per\s+)?massagg|elettrostimolator[ei]?|compex|foam\s*roller|normatec|reboots|jetboots|recoveryair)\b/.test(t)) {
+    return "recovery";
+  }
+  if (/\b(reggisen[oi]|sports?\s*bra)\b/.test(t)) {
+    return "sports_bra";
+  }
+  if (/\b(ciabatt[ae]|infradito|sandal[oi]|adilette|ora\s+recovery|reelax\s+slide|slides?\b)\b/.test(t)) {
+    return "slides";
+  }
+  if (/\b(borson[ei]|borsa\s+(?:sport|palestra|tennis|padel|viaggio|calcio)|paletero|duffel\s*bag|gym\s*bag)\b/.test(t)) {
+    return "bags";
+  }
+  if (/\b(long[\s-]*sleeve|longsleeve|manic(?:a|he)\s*lung(?:a|he)+|magli[ae]\s*(?:a\s*)?manic(?:a|he)\s*lung(?:a|he)+|(?:magli[ae]|abbigliamento|intimo)\s*termic(?:a|he|o)|intimo\s*termico|1\/2\s*zip|1\/4\s*zip|half[\s-]*zip|quarter[\s-]*zip|mezza\s*zip|base[\s-]*layer|strato\s*base)\b/.test(t)) {
     return "long_sleeve_top";
   }
   if (/\b(canott[ae]|canottier[ae]|singlet|tank\s*top|sleeveless|smanicat[aoe])\b/.test(t)) {
@@ -1432,7 +1479,10 @@ export function detectExplicitProductType(rawText: string): ProductType | null {
   if (/\b(pantalon[ie]|pants|joggers?|track\s*pants?)\b/.test(t)) {
     return "pants";
   }
-  if (/\b(calz[ae]|calzin[oi]|calzetton[ei]|socks?)\b/.test(t)) {
+  // Guard Italian verb "calza" ("come calza", "calza stretto", "calza bene", "calza grande", "calza la")
+  const tForSocks = t.replace(/\b(?:come\s+)?calz[ao]\s+(?:ben[ei]|mal[ei]|strett[oaie]|largh[ei]|larg[oa]|grand[ei]|piccol[oaie]|giust[oaie]|un\s+po|mez+a|la\b|il\b|lo\b|le\b|i\b|gli\b|di\s+pi[uù]|meno)\b/gi, " ")
+    .replace(/\bcon\s+calza\s+(?:integrata|alta|elastica)\b/gi, " ");
+  if (/\b(calz[ae]|calzin[oi]|calzetton[ei]|socks?)\b/.test(tForSocks) && !/\b(?:come\s+calza|quanto\s+calza)\b/.test(t)) {
     return "socks";
   }
   if (/\b(cappellin[oi]|cappell[oi]|berrett[oi]|visier[ae]|fascia\s*testa|scaldacollo|scaldacolli|guant[oi]|beanie|visor|headband|gloves|neck\s*gaiter|running\s*cap|running\s*hat)\b/.test(t)) {
@@ -1485,11 +1535,11 @@ export function detectExplicitProductType(rawText: string): ProductType | null {
       !/\b(racchett[ae]|racket|racquet|pala\b|pallin[ae]|overgrip|bors[ae]|borson[ei]|zain[oi]|paletero|magli[ae]|pantaloncin[oi]|shorts?)\b/.test(t)) {
     return "padel_shoes";
   }
-  if (/\b(scarp[ae]\s*(?:da\s*)?basket|lebron|kobe|giannis|luka|caitlin|sabrina|kd\s*\d+|harden|dame)\b/.test(t) &&
+  if (/\b(scarp[ae](?:\s+\w+){0,3}\s+basket|lebron|kobe|giannis|luka|caitlin|sabrina|kd\s*\d+|harden|dame)\b/.test(t) &&
       !/\b(magli[ae]|jersey|canott[ae]|pantaloncin[oi]|shorts?|calz[ae]|pallon[ei]|canestro)\b/.test(t)) {
     return "basketball_shoes";
   }
-  if (/\b(scarp[ae]\s*(?:da\s*)?tennis|gel[\s-]*resolution|court\s*ff|dedicate|nikecourt|barricade)\b/.test(t) &&
+  if (/\b(scarp[ae](?:\s+\w+){0,3}\s+(?:tennis|terra\s*rossa|terra\s*battuta)|gel[\s-]*resolution|court\s*ff|dedicate|nikecourt|barricade)\b/.test(t) &&
       !/\b(racchett[ae]|racket|racquet|pallin[ae]|abbigliamento|pantaloncin[oi]|shorts?|magli[ae])\b/.test(t)) {
     return "tennis_shoes";
   }
@@ -1499,11 +1549,11 @@ export function detectExplicitProductType(rawText: string): ProductType | null {
   }
 
   // 4. Explicit Trail, Trekking or Road Shoe nouns / iconic shoe models
-  if (/\b(scarp[ae]\s*(?:da\s*)?trail|scarpon[ei]\s*(?:da\s*)?(?:trekking|montagna|escursionismo|hiking)|scarp[ae]\s*(?:da\s*)?(?:trekking|hiking|escursionismo)|trail\s*shoes?|hiking\s*(?:boots?|shoes?)|speedgoat|cascadia|trabuco|speedcross|ultra\s*raptor|peregrine|bushido|aequilibrium|trango|tx[245]\b|hierro|mafate|tecton|zegama|wildhorse|terrex\s*agravic)\b/.test(t) &&
+  if (/\b(scarp[ae]\s*(?:da\s*)?trail|scarpon[ei]\s*(?:da\s*)?(?:trekking|montagna|escursionismo|hiking)|scarp[ae]\s*(?:da\s*)?(?:trekking|hiking|escursionismo)|trail\s*shoes?|hiking\s*(?:boots?|shoes?)|speedgoat|cascadia|trabuco|speedcross|ultra\s*raptor|ultra\s*glide|prodigio|peregrine|bushido|aequilibrium|trango|tx[245]\b|hierro|mafate|tecton|zegama|wildhorse|terrex\s*agravic|lone\s*peak)\b/.test(t) &&
       !/\b(zain[oi]|gilet|vest|backpack|pack|flask|bottle|giacc[ae]|jacket|pantalon|pants|shorts?|tights?|magli|shirt|tee|orologi|watch|poles|bastoncini|gel|belt|marsupio|hat|cap|gloves|socks)\b/.test(t)) {
     return "trail_shoes";
   }
-  if (/\b(scarp[ae]|shoes?|sneakers?|calzatur[ae]|zoom\s*fly|pegasus|vomero|alphafly|vaporfly|streakfly|invincible|structure|nimbus|kayano|cumulus|novablast|superblast|metaspeed|clifton|bondi|mach|cielo|rincon|glycerin|ghost|hyperion|adrenaline|endorphin|triumph|ride|tempus|deviate|velocity|magmax|adizero\s*(?:adios|boston|takumi|sl|evo|prime|dropset)|dropset|metcon|nano|ultraboost|supernova|cloudmonster|cloudsurfer|cloudboom|cloudrunner|cloudstratus|wave\s*rider|wave\s*rebellion|wave\s*sky|fresh\s*foam|fuelcell|1080|rebel|infinite\s*(?:elite|pro))\b/.test(t)) {
+  if (/\b(scarp[ae]|shoes?|sneakers?|calzatur[ae]|zoom\s*fly|pegasus|vomero|alphafly|vaporfly|streakfly|invincible|winflo|infinity(?:\s+run)?|structure|nimbus|kayano|cumulus|novablast|superblast|metaspeed|magic\s*speed|gt[\s-]*2000|noosa\s*tri|clifton|bondi|mach|cielo|rocket\s*x|rincon|arahi|gaviota|glycerin|ghost|hyperion|adrenaline|endorphin|triumph|ride|tempus|guide|deviate|velocity|fast[\s-]*r|magmax|foreverrun|adizero\s*(?:adios|boston|takumi|sl|evo|prime|dropset)|adios\s*pro|boston\s*1[123]|evo\s*sl|takumi\s*sen|dropset|metcon|nano|ultraboost|supernova|cloudmonster|cloudsurfer|cloudboom|cloudrunner|cloudstratus|cloud\s*[56]|wave\s*rider|wave\s*rebellion|wave\s*sky|wave\s*inspire|neo\s*vista|fresh\s*foam|fuelcell|1080|880|860|1906|990|550|sc\s*elite|rebel|xt[\s-]*6|infinite\s*(?:elite|pro)|air\s*max\s*(?:1|90|95|97|270|dn)|air\s*force\s*1|dunk\s*(?:low|high)|samba|gazelle|spezial|stan\s*smith|bw\s*army)\b/.test(t)) {
     return "shoes";
   }
   return null;
@@ -1531,11 +1581,11 @@ export function detectSingleProductType(rawText: string): ProductType | null {
     return "volleyball_shoes";
   }
   if (/\b(trail|sterrato|montagna|sentier[oi])\b/.test(t) &&
-      !/\b(zain[oi]|gilet|vest|backpack|pack|flask|bottle|giacc[ae]|jacket|pantalon|pants|shorts?|tights?|magli|shirt|tee|orologi|watch|poles|bastoncini|gel|belt|marsupio|hat|cap|gloves|socks)\b/.test(t)) {
+      !/\b(zain[oi]|gilet|vest|backpack|pack|flask|bottle|borracc|giacc[ae]|jacket|pantalon|pants|shorts?|tights?|magli|shirt|tee|orologi|watch|smartwatch|poles|bastoncini|gel|belt|marsupio|hat|cap|gloves|socks|calz[ae]|calzin|cuffi|auricolar|lampad|frontale|reggisen|solett|plantar|lacci|borsa|abbigliamento|intimo|tuta|fascia)\b/.test(t)) {
     return "trail_shoes";
   }
   if (/\b(running|corsa|correre|maratona|mezza\s*maratona|ammortizzat[ae]|pronazione|supinazione|hyrox)\b/.test(t) &&
-      !/\b(abbigliamento|completo|kit|accessori|orologi[o]?|smartwatch|watch|ciclocomputer|vest|backpack|pack|jacket|shirt|shorts|tights|gel|belt|marsupio|flask|bottle|poles)\b/.test(t)) {
+      !/\b(abbigliamento|completo|kit|accessori|orologi[o]?|smartwatch|watch|ciclocomputer|vest|backpack|pack|jacket|shirt|shorts|tights|gel|belt|marsupio|flask|bottle|borracc|poles|cuffi|auricolar|conduzione\s+ossea|reggisen|solett|plantar|lacci|borsa|fascia|lampad|frontale|calz[ae]|calzin|intimo|tuta|ciabatt|slide)\b/.test(t)) {
     return "shoes";
   }
 
@@ -1653,6 +1703,14 @@ export function mapProductTypeToCategory(pt: ProductType | null): string | null 
       return "winter_sports";
     case "nutrition":
       return "nutrition";
+    case "headphones":
+    case "recovery":
+    case "slides":
+      return "gear";
+    case "sports_bra":
+      return "top";
+    case "bags":
+      return "pack";
     default:
       return null;
   }
@@ -1718,6 +1776,15 @@ export function getAllowedCategoriesForProductType(pt: ProductType | null): stri
       return ["winter_sports", "jacket", "pants"];
     case "nutrition":
       return ["nutrition"];
+    case "headphones":
+    case "recovery":
+      return ["gear"];
+    case "slides":
+      return ["gear", "shoes"];
+    case "sports_bra":
+      return ["top", "apparel"];
+    case "bags":
+      return ["pack", "hydration", "gear"];
     default:
       return null;
   }
@@ -2030,7 +2097,7 @@ export interface StoreCouponRecord {
 }
 
 export function computeBestCouponForOffer(
-  offer: { store_id: string; price: number; original_price: number | null; discount_pct: number | null; is_free_shipping: boolean; shipping_cost: number },
+  offer: { store_id: string; price: number; original_price: number | null; discount_pct: number | null; is_free_shipping: boolean; shipping_cost: number | null },
   product: { brand: string | null; category: string | null; canonical_name: string },
   coupons: StoreCouponRecord[] | null | undefined,
 ): { code: string | null; title: string; discount_pct: number | null; estimated_price: number | null } | null {
@@ -2056,10 +2123,10 @@ export function computeBestCouponForOffer(
     if (c.only_sale_items && !isSale) continue;
     if (c.only_full_price && isSale) continue;
     if (Array.isArray(c.excluded_brands) && c.excluded_brands.length > 0 && pBrandLow) {
-      if (c.excluded_brands.some((eb) => pBrandLow === eb.toLowerCase())) continue;
+      if (c.excluded_brands.some((eb) => brandMatchesFamily(product.brand, product.canonical_name, eb))) continue;
     }
     if (Array.isArray(c.applies_to_brands) && c.applies_to_brands.length > 0) {
-      if (!c.applies_to_brands.some((ab) => pBrandLow === ab.toLowerCase() || pNameLow.includes(ab.toLowerCase()))) continue;
+      if (!c.applies_to_brands.some((ab) => brandMatchesFamily(product.brand, product.canonical_name, ab))) continue;
     }
     if (Array.isArray(c.applies_to_categories) && c.applies_to_categories.length > 0 && pCatLow) {
       if (!c.applies_to_categories.some((ac) => pCatLow === ac.toLowerCase())) continue;
@@ -2081,8 +2148,8 @@ export function computeBestCouponForOffer(
       saving = Math.round(c.discount_value * 100) / 100;
       estPrice = Math.round((offer.price - saving) * 100) / 100;
       pct = Math.round((saving / offer.price) * 100);
-    } else if (c.discount_type === "free_shipping" && !offer.is_free_shipping && offer.shipping_cost > 0) {
-      saving = offer.shipping_cost;
+    } else if (c.discount_type === "free_shipping" && !offer.is_free_shipping && (offer.shipping_cost ?? 0) > 0) {
+      saving = offer.shipping_cost ?? 0;
       estPrice = offer.price;
     } else {
       continue;
@@ -2112,7 +2179,7 @@ export interface OfferOut {
   available_sizes: string[];
   variant_name: string | null;
   in_stock: boolean;
-  shipping_cost: number;
+  shipping_cost: number | null;
   total_price: number;
   is_free_shipping: boolean;
   shipping_label: string;
@@ -2311,8 +2378,8 @@ export function isProductCompatible(
   const brand = (prod.brand ?? "").toLowerCase().trim();
   const cname = (prod.canonical_name ?? "").toLowerCase();
   const pGender = (prod.gender ?? "").toLowerCase().trim();
-  const offerTitleText = prod.offers.slice(0, 4).map((o) => o.title ?? "").join(" ").toLowerCase();
-  // Separate title text from raw URL slugs so accessory/color words in URLs don't cause false rejections
+  const offerTitleText = prod.offers.slice(0, 1).map((o) => o.title ?? "").join(" ").toLowerCase();
+  // Use canonical name + primary offer only so a single noisy secondary offer cannot poison an entire multi-store cluster!
   const titleText = `${cname} ${brand} ${offerTitleText}`;
   const fullText = titleText;
   const qLow = normalizeQueryTypos(rawQuery).toLowerCase();
@@ -2363,9 +2430,9 @@ export function isProductCompatible(
       // Block apparel/tech/accessories/mats/insoles/bike racks & tires/headsets/non-shoe gear/slides/kids suffixes/football stud codes/backpacks
       // Guard colorway "Polar Blue"/"Polar White" and mid-cut footwear from false rejection!
       const titleForShoeBlock = titleText
-        .replace(/\bpolar\s+(?:blue|white|grey|gray|green|black|red|pink|mist|night|ice|teal|navy|silver|beige)\b/gi, " ")
+        .replace(/\bpolar[\s/-]+(?:blue|white|grey|gray|green|black|red|pink|mist|night|ice|teal|navy|silver|beige)\b/gi, " ")
         .replace(/\bmid[\s-]*cut\b/gi, " ");
-      if (/\b(t[\s-]*rex|smartwatch|orologi[o]?|garmin|amazfit|polar|suunto|coros|igpsport|bsc\d+|ciclocomputer|bike\s*computer|portabici|biciclett[ae]|antifurto|tappetino|yogamat|yoga\s*mat|solett[ae]|insole|plantar[ei]|lacci\b|stringhe\b|deodorant|impermeabilizzant|asciugascarpe|telo\s*microfibra|asciugaman[oi]|towel|borracc(?:ia|e)|bottigli[ae]|soft\s*flask|zain[oi]|backpack|\d{1,2}l\b|calz[ae]|calzin[oi]|socks?|socquette|light\s*crew|t[\s-]*shirt|magli[ae]|magliett[ae]|long\s*sleeve|manic(?:a|he)|canott[ae]|singlet|snglt|tank\b|crop\b|cropped|tee\b|jsy\b|jersey\b|top\s*ss\b|crew\s*top\b|trk\s*jkt\b|pant\s*kp\b|dry\s*park\d*|park\s*20\b|woven\b|felp[ae]|hoodie|hooded|polare|fleece|giacc(?:a|he)|jacket|jkt\b|piumin[oi]|tuta\b|completo\b|pantaloncin[oi]|shorts?|leggings?|tights?|calzamagli[ae]|fuseaux|pantalon[ie]|pants\b|coscial[ei]|gonn[ae]|skirt|2in1|2\s*in\s*1|cappellin[oi]|cappell[oi]|\bcap\b|snapback|pro\s+crown|mitchell\s*(?:&|and)\s*ness|boston\s*celtics|chicago\s*bulls|los\s*angeles\s*lakers|new\s*era|berr+ett[oi]|beanie|besanie|visier[ae]|headband|scaldacollo|scaldamuscoli|balaclava|neck\s*gaiter|gaiter\b|bandana|manicott[oi]|marsupi[oi]|run\s*belt|armband|porta\s*smartphone|borson[ei]|bors[ae]|sacca\b|tote\b|duffel|guant[oi]|gloves|occhial[ie]|adattatore\s*ottico|gel\s*energetico|barrett[ae]|isonam|rull[oi]|casc(?:o|hi)|helmet|racchett[ae]|pala\s*padel|reggisen[oi]|\bbra\b|slip\b(?!\s*[\-]?ins)|boxer\b|bikini|maillot|crankbrothers|cuffi[ae]|scarpin[oi]|calcio|calcetto|futsal|mercurial|predator|\bfg\b|\bag\b|\bsg\b|\btf\b|copertone|pneumatic|24x1|rig\s*24|pallon[ei]|playground\s*8p|panno\s*pulizia|cintura\s*porta|\bps\b|\btd\b|\bgs\b|infant|toddler|neonat[io]|marvel|spider[\s-]*man|disney|minnie|paw\s*patrol)\b/.test(titleForShoeBlock)) {
+      if (/\b(attacch[oi]|attacco\s+m\d+|gw\s+l\d+|\bsci\b|t[\s-]*rex|smartwatch|orologi[o]?|garmin|amazfit|polar|suunto|coros|igpsport|bsc\d+|ciclocomputer|bike\s*computer|portabici|biciclett[ae]|antifurto|tappetino|yogamat|yoga\s*mat|solett[ae]|insole|plantar[ei]|lacci\b|stringhe\b|deodorant|impermeabilizzant|asciugascarpe|telo\s*microfibra|asciugaman[oi]|towel|borracc(?:ia|e)|bottigli[ae]|soft\s*flask|zain[oi]|backpack|\d{1,2}l\b|calz[ae]|calzin[oi]|socks?|socquette|light\s*crew|t[\s-]*shirt|magli[ae]|magliett[ae]|long\s*sleeve|manic(?:a|he)|canott[ae]|singlet|snglt|tank\b|crop\b|cropped|tee\b|jsy\b|jersey\b|top\s*ss\b|crew\s*top\b|trk\s*jkt\b|pant\s*kp\b|dry\s*park\d*|park\s*20\b|woven\b|felp[ae]|hoodie|hooded|polare|fleece|giacc(?:a|he)|jacket|jkt\b|piumin[oi]|tuta\b|completo\b|pantaloncin[oi]|shorts?|leggings?|tights?|calzamagli[ae]|fuseaux|pantalon[ie]|pants\b|coscial[ei]|gonn[ae]|skirt|2in1|2\s*in\s*1|cappellin[oi]|cappell[oi]|\bcap\b|snapback|pro\s+crown|mitchell\s*(?:&|and)\s*ness|boston\s*celtics|chicago\s*bulls|los\s*angeles\s*lakers|new\s*era|berr+ett[oi]|beanie|besanie|visier[ae]|headband|scaldacollo|scaldamuscoli|balaclava|neck\s*gaiter|gaiter\b|bandana|manicott[oi]|marsupi[oi]|run\s*belt|armband|porta\s*smartphone|borson[ei]|bors[ae]|sacca\b|tote\b|duffel|guant[oi]|gloves|occhial[ie]|adattatore\s*ottico|gel\s*energetico|barrett[ae]|isonam|rull[oi]|casc(?:o|hi)|helmet|racchett[ae]|pala\s*padel|reggisen[oi]|\bbra\b|slip\b(?!\s*[\-]?ins)|boxer\b|bikini|maillot|crankbrothers|cuffi[ae]|scarpin[oi]|calcio|calcetto|futsal|mercurial|predator|\bfg\b|\bag\b|\bsg\b|\btf\b|copertone|pneumatic|24x1|rig\s*24|pallon[ei]|playground\s*8p|panno\s*pulizia|cintura\s*porta|\bps\b|\btd\b|\bgs\b|infant|toddler|neonat[io]|marvel|spider[\s-]*man|disney|minnie|paw\s*patrol)\b/.test(titleForShoeBlock)) {
         return false;
       }
       if (!/\bpadel\b/.test(qLow) && /\b(padel|bullpadel|siux|starvie)\b/.test(fullText)) {
@@ -2411,6 +2478,17 @@ export function isProductCompatible(
           return false;
         }
       }
+      // Vice versa: pure road running shoes must NOT pollute explicit gym/squat/CrossFit queries!
+      if (
+        productType === "shoes" &&
+        (useCase === "gym_hyrox" || /\b(squat|sollevamento\s+pesi|crossfit|stacco|pesistica)\b/.test(qLow))
+      ) {
+        const isGymModel = /\b(dropset|metcon|nano|tribase|romaleos|savaleos|tyr\s*cxt|fuse|free\s*metcon|reign|cloud\s*x|rapidmove|amplimove|gym|training|crossfit|hyrox|squat|lift|fitness)\b/.test(fullText);
+        const isPureRoadRun = /\b(novablast|nimbus|bondi|clifton|ghost|glycerin|pegasus|vomero|vaporfly|alphafly|adios\s*pro|metaspeed|cumulus|supernova|triumph|1080|kayano|adrenaline)\b/.test(cname);
+        if (isPureRoadRun && !isGymModel) {
+          return false;
+        }
+      }
       // For road/marathon/half-marathon running queries without trail/hiking cues, reject dedicated trail-only lines & hiking boots
       if (
         productType === "shoes" &&
@@ -2430,6 +2508,17 @@ export function isProductCompatible(
           return Number.isFinite(n) && n >= 35 && n <= 49;
         });
         if (!hasPositiveShoeCue && !hasEuShoeSizes) return false;
+      }
+      // Block casual/kids court sneakers on running/alternative queries
+      if (
+        productType === "shoes" &&
+        (useCase === "max_cushion" || useCase === "stability" || useCase === "daily_trainer" || useCase === "road_racing" || useCase === "tempo_speed" || /\b(corsa|running|maraton|bondi|clifton|nimbus|pegasus|ghost)\b/.test(qLow)) &&
+        !/\b(casual|lifestyle|streetwear|sneaker|bambin|junior|kids)\b/.test(qLow)
+      ) {
+        if (/\b(tensaur|grand\s*court|breaknet|stan\s*smith|hoops|vl\s*court|advantage\s*\d*|court\s*vision|court\s*borough|velociti\s*low|gazelle|samba|campus|superstar|forum\s*low|dedicate|terra\s*battuta|tutte\s*superfici|all[\s-]*court|clay\b|sportstyle|tennis\b|padel\b)\b/.test(cname)) {
+          return false;
+        }
+        if (bestPrice > 0 && bestPrice < 35) return false;
       }
       if (bestPrice > 0 && bestPrice < 22) return false;
       return true;
@@ -2497,7 +2586,7 @@ export function isProductCompatible(
     }
 
     case "socks": {
-      if (/\b(scarp[ae]|shoe|sneaker|ghost|pegasus|nimbus|clifton|bondi|magli[ae]|t[\s-]*shirt|pantaloncin[oi]|giacc(?:a|he)|orologi[o]?)\b/.test(fullText)) return false;
+      if (/\b(scarp[ae]|shoe|sneaker|magli[ae]|t[\s-]*shirt|pantaloncin[oi]|giacc(?:a|he)|orologi[o]?)\b/.test(fullText) && !/\b(calz[ae]|calzin[oi]|calzetton[ei]|socks?)\b/.test(cname)) return false;
       return /\b(calz[ae]|calzin[oi]|calzetton[ei]|socks?|quarter\s*sock|crew\s*sock|ankle\s*sock|no\s*show)\b/.test(fullText);
     }
 
@@ -2532,7 +2621,7 @@ export function isProductCompatible(
     case "gps_watch": {
       const isExplicitWatch = /\b(forerunner|f[eē]nix\s*(?:[56789e]\b|solar|sapphire|pro|amoled)|instinct\s*(?:[23e]\b|solar|crossover|tactical)|epix|venu\s*\d|v[ií]voactive|enduro|marq|tactix|coros\s+(?:pace|apex|vertix)|polar\s+(?:vantage|pacer|grit|ignite)|suunto\s+(?:race|vertical|run|ocean)|amazfit\s+(?:t[\s-]*rex|cheetah|balance))\b/.test(cname);
       const watchCheckText = isExplicitWatch
-        ? fullText.replace(/\b(?:con|includ[ea]|bundle|\+)\s+(?:cinturin[oi]|strap|fascia\s*cardio|hrm(?:\s*\w+)?|silicone)\b/gi, " ")
+        ? fullText.replace(/\b(?:con|includ[ea]|bundle|\+|e)\s+(?:vetro\s+\w+\s+e\s+)?(?:cinturin[oi]|strap|fascia\s*cardio|hrm(?:\s*\w+)?|silicone)(?:\s+in\s+\w+)?\b/gi, " ")
         : fullText;
       if (/\b(ciclocomputer|bike\s*computer|contachilometri|contatore|igpsport|bsc\d+|igs\d+|garmin\s*edge|\bedge\s*(?:130|530|540|830|840|1030|1040|1050|explore|mtb)\b|bryton|wahoo\s*elemnt|varia\s+radar|etrex|gpsmap|map\s+h1|cinturin[oi]|cinghia|strap|bracelet|bracciale|quickfit|pellicol[ae]|cover|custodi[ae]|cav[oi]|caricatore|caricabatteri[ae]|ricarica|usb|adattatore|accessorio\s+orologio|staff[ae]|supporto|support\b|mount|protezion[ei]|idrogel|hydrogel|vetro\s*temp[ea]rato|screen\s*protector|sportenzia|\b(?:18|20|22|24|26)\s*mm\b.*\b(?:tessuto|silicone|serie|nylon|pelle|cinturin|cinghia)\b|gilet|zaino|backpack|borracc|felp[ae]|pile\b|polo\b|t[\s-]*shirt|magli[ae]|giacc(?:a|he)|pantalon[ie]|scarp[ae]|chaussures?|shoes?|sneakers?|ciabatt[ae]|slides?|tacchett[aei]|fascia\s*cardio|hr\s*belt|shrm|coros\s+beat|\bhrm\b|\bh10\b|\bh9\b|\breel\b|fishing|mulinello|pesca|anello|helio\s*ring|smart\s*ring|oura|ultrahuman|casio|g[\s-]*shock|gma[\s-]|baby[\s-]*g|edifice|nixon|komono|swatch|fossil|sector|citizen|seiko|12k|3k|18k|racchett[ae]|padel|siux|telaio|mips|casc[oh]|helmet|smith\s+vantage|rollerblade|ruote|coperta\s+(?:di\s+)?sicurezza|big3|racer\s+pacer|ignite\s+(?:pro|select)|charged\s+vantage|jordan\s+\d+|second\s*hand|ricondizionat)\b/.test(watchCheckText)) {
         return false;
@@ -2566,13 +2655,16 @@ export function isProductCompatible(
         : fullText;
       if (/\b(lenti\s*occhiali|lent[ei]\s*(?:di\s*)?ricambio|replacement\s*lens|lente\s+visor|mascher[ae]\s*(?:da\s*)?(?:sci|snow|four|revent|redster|floz|spark|accuri)|custodi[ae]|astuccio|scarp[ae]|magli[ae]|cappellin[oi]|casco|helmet)\b/.test(ewCheckText)) return false;
       if (cname.startsWith("oakley lenti ") || cname.startsWith("rudy project lenti ") || /\bmaschera\b/.test(cname)) return false;
-      return /\b(occhial[ie]|oakley|sutro|radar|jawbreaker|holbrook|encoder|bisphaera|sphaera|bliz|rudy\s*project|smith|sunglasses|100%)\b/.test(fullText);
+      return cat === "eyewear" || /\b(occhial[ie]|oakley|sutro|radar|jawbreaker|holbrook|encoder|bisphaera|sphaera|bliz|rudy\s*project|smith|sunglasses|100%|julbo|bolle|boll[eé]|uvex|salice|poc|koo|goodr|alba\s*optics)\b/.test(fullText);
     }
 
     case "hydration": {
       if (/\b(scarp[ae]|shoe|sneaker|magli[ae]|t[\s-]*shirt|pantaloncin[oi]|giacc(?:a|he)|calz[ae]|orologi[o]?|cappellin[oi])\b/.test(fullText)) return false;
       if (!/\b(valanga|airbag|scialpinismo|freeride|skialp|avabag)\b/.test(qLow)) {
         if (/\b(avabag|airbag|litric|jetforce|alpride|abs\s*airbag)\b/.test(fullText)) return false;
+      }
+      if (/\b(trail|running|corsa|idratazion|gilet|vest|maraton|ultra)\b/.test(qLow)) {
+        if (/\b(commute|computer|laptop|notebook|ufficio|scuola|lavoro|trolley|valigia|viaggio|\bpc\b)\b/.test(fullText)) return false;
       }
       if (/\b(zain[oi]|backpack)\b/.test(qLow) && !/\b(borracc|flask|bottigli|gilet|vest)\b/.test(qLow)) {
         return /\b(zain[oi]|backpack|pack)\b/.test(fullText) && !/\b(borracc(?:ia|e)|soft\s*flask)\b/.test(cname);
@@ -2603,15 +2695,15 @@ export function isProductCompatible(
     }
 
     case "basketball_shoes": {
-      if (/\b(nimbus|bondi|clifton|novablast|cumulus|kayano|ghost|glycerin|speedgoat|magli[ae]|canott[ae]|pantaloncin[oi]|calz[ae]|pallon[ei])\b/.test(fullText)) return false;
-      return /\b(basket|pallacanestro|lebron|kobe|giannis|luka|caitlin|sabrina|kd\s*\d+|harden|dame|jordan|curry|kyrie)\b/.test(fullText);
+      if (/\b(nimbus|bondi|clifton|novablast|cumulus|kayano|ghost|glycerin|speedgoat|magli[ae]|canott[ae]|pantaloncin[oi]|calz[ae]|pallon[ei]|padel|premura|juan\s*lebron|sonicsmash|pala\b|racchett)\b/.test(fullText)) return false;
+      return cat === "basketball" || /\b(basket|pallacanestro|lebron|kobe|giannis|luka|caitlin|sabrina|kd\s*\d+|book\s*\d+|ja\s*\d+|gt\s*cut|ae\s*\d+|mb\.?0?\d+|two\s*wxy|way\s+of\s+wade|harden|dame|jordan|curry|kyrie)\b/.test(fullText);
     }
 
     case "padel_shoes": {
       if (isApparelOnlySizes(prod.available_sizes ?? [])) return false;
       if (bestPrice > 0 && bestPrice < 25) return false;
       if (/\b(nimbus|bondi|clifton|novablast|cumulus|kayano|ghost|glycerin|pegasus|vomero|vaporfly|alphafly|speedgoat|magli[ae]|pantaloncin[oi]|shorts?|calz[ae]|racchett[ae]|pala\b|pallin[ae]|overgrip|\bgrip\b|bors[ae]|borson[ei]|zain[oi]|paletero|marsupi[oi]|cube\b|telo\b)\b/.test(fullText)) return false;
-      return /\b(padel|premura|sonicsmash|jet\s*viva|premier\s*major|hack\s*vibram|vertex\s*vibram|challenger\s*\d+|slam\b|clay|omni|herringbone)\b/.test(fullText);
+      return /\b(padel|premura|sonicsmash|jet\s*viva|jet\s*mach|crazyquick|solution\s*speed|gel[\s-]*resolution|motion\s*pro|bela\s*pro|at10\s*lux|premier\s*major|hack\s*vibram|vertex\s*vibram|challenger\s*\d+|slam\b|clay|omni|herringbone)\b/.test(fullText);
     }
 
     case "tennis_shoes": {
@@ -2639,6 +2731,30 @@ export function isProductCompatible(
       if (/\b(tappetino|\bmat\b|massaggi|schiuma|foam|corpetto|cassette|ruota\s+libera|yoke\s+n\s+roll|adattatore|desk|copertone|scarp[ae]|magli[ae])\b/.test(fullText)) return false;
       if (bestPrice > 0 && bestPrice < 120) return false;
       return /\b(rull[oi]|trainer|kickr|tacx|elite|direto|suito|justo|zwift)\b/.test(fullText);
+    }
+
+    case "headphones": {
+      if (/\b(scarp[ae]|shoe|sneaker|magli[ae]|pantalon|cappellin|nuoto\s+cuffia\s+silicone|cuffia\s+da\s+nuoto|custodi[ae]|cavo)\b/.test(fullText)) return false;
+      return /\b(shokz|aftershokz|openrun|openswim|openfit|opendots|openmove|opencomm|suunto\s+(?:wing|sonic)|conduzione\s+ossea|bone\s+conduction|auricolar[ei]|cuffi[ae]|headphone|earphone|earbud)\b/.test(fullText);
+    }
+
+    case "recovery": {
+      if (/\b(scarp[ae]|shoe|magli[ae]|pantalon)\b/.test(fullText)) return false;
+      return /\b(theragun|therabody|hyperice|compex|normatec|reboots|jetboots|recoveryair|elettrostimolator|massagg|foam\s*roller|rull[oi]\s+massagg)\b/.test(fullText);
+    }
+
+    case "sports_bra": {
+      if (/\b(scarp[ae]|shoe|pantalon|shorts?|leggings?)\b/.test(fullText)) return false;
+      return /\b(reggisen[oi]|\bbra\b|brassier)\b/.test(fullText);
+    }
+
+    case "bags": {
+      if (/\b(scarp[ae]|shoe|magli[ae]|pantalon)\b/.test(fullText)) return false;
+      return /\b(borson[ei]|bors[ae]|duffel|paletero|gym\s*bag|tote|sacca)\b/.test(fullText);
+    }
+
+    case "slides": {
+      return /\b(ciabatt[ae]|adilette|slides?|infradito|sandal[oi]|ora\s+recovery|reelax|flip[\s-]*flop|zoccol[oi])\b/.test(fullText);
     }
 
     default:
@@ -2675,6 +2791,7 @@ const GENERIC_CATEGORY_SYNONYMS: Partial<Record<ProductType, string[]>> = {
   basketball_shoes: ["scarpe basket", "basket"],
   tennis_shoes: ["scarpe tennis", "tennis"],
   volleyball_shoes: ["scarpe pallavolo", "volley", "pallavolo"],
+  slides: ["ciabatte", "sandali", "adilette", "slides"],
 };
 
 // Brand-specific flagship seeds used ONLY when no brand filter is active (prevents cross-brand pollution like "Garmin polar h10"!)
@@ -2694,6 +2811,7 @@ const BRANDLESS_CATEGORY_FLAGSHIPS: Partial<Record<ProductType, string[]>> = {
   basketball_shoes: ["lebron", "luka", "kobe", "giannis", "jordan"],
   tennis_shoes: ["resolution", "court ff", "nikecourt", "barricade"],
   volleyball_shoes: ["sky elite", "wave lightning"],
+  slides: ["adilette", "ora recovery", "oofos", "reelax", "ciabatte"],
 };
 
 // Iconic road running models by brand (used when user asks e.g. "New Balance da corsa" / "Hoka da donna"
@@ -2731,6 +2849,7 @@ export type UseCase =
   | "max_cushion"
   | "stability"
   | "daily_trainer"
+  | "walking_comfort"
   | "trail_technical"
   | "trail_waterproof"
   | "gym_hyrox"
@@ -2740,6 +2859,10 @@ export type UseCase =
   | "football_fg"
   | "running_watch"
   | "outdoor_multisport"
+  | "trail_watch_maps"
+  | "compression_socks"
+  | "cycling_bottle"
+  | "ski_thermal"
   | "winter_thermal";
 
 export function detectUseCase(query: string, productType: ProductType | null): UseCase | null {
@@ -2749,7 +2872,14 @@ export function detectUseCase(query: string, productType: ProductType | null): U
     return /\b(gtx|gore[\s-]*tex|impermeabil|pioggia|waterproof)\b/.test(q) ? "trail_waterproof" : "trail_technical";
   }
   if (productType === "shoes") {
-    if (/\b(hyrox|crossfit|palestra|gym|pesi|forza|funzional|dropset|metcon|nano|tribase)\b/.test(q)) return "gym_hyrox";
+    if (/\b(hyrox|crossfit|palestra|gym|squat|sollevamento\s+pesi|pesi|forza|funzional|dropset|metcon|nano|tribase)\b/.test(q)) return "gym_hyrox";
+    // Stability MUST beat max_cushion when BOTH pronatore and pesante/85kg appear!
+    if (/\b(stabil[ei]|pronat\w*|iperpronat\w*|antipronazione|piede\s+piatt\w*|piedi\s+piatt\w*|arco\s+basso|supporto\s+arco)\b/.test(q)) {
+      return "stability";
+    }
+    if (/\b(camminare|camminata|stare\s+in\s+piedi|tutto\s+il\s+giorno|passeggi\w*|lavoro\s+in\s+piedi)\b/.test(q)) {
+      return "walking_comfort";
+    }
     const hasHeavyOrBeginnerComfortCue = /\b(?:(?:8\d|9\d|1\d{2})\s*kg|prima\s+mezza(?:\s+maratona)?|principiant|tallon|ginocch|schiena|fascite|sovrappeso)\b/.test(q);
     const hasExplicitSpeedRaceCue = /\b(gara|gare|racing|competitiv|piastra\s+in\s+carbonio|super[\s-]*scarp|record|pb|vaporfly|alphafly|adios\s*pro|metaspeed|endorphin\s*(?:pro|elite))\b/.test(q);
     if (hasHeavyOrBeginnerComfortCue && !hasExplicitSpeedRaceCue) {
@@ -2761,15 +2891,21 @@ export function detectUseCase(query: string, productType: ProductType | null): U
     if (/\b(tempo\s*run|ripetute|veloce|veloci|reattiv[aeoi]|lavori\s+veloci|fartlek|10k|5k)\b/.test(q)) {
       return "tempo_speed";
     }
-    if (/\b(stabil[ei]|pronat|iperpronat|antipronazione|piatt[aeoi]|supporto\s+arco)\b/.test(q)) {
-      return "stability";
-    }
     if (/\b(ammortizzat|max\s*cushion|morbide?|lungh[ei]|ginocch|schiena|tallonite|fascite|recupero|pesant[ei]|8[05]\s*kg|9\d\s*kg|1\d{2}\s*kg)\b/.test(q)) {
       return "max_cushion";
     }
     if (/\b(corsa|running|allenamento|quotidian|daily|principiant|iniziare)\b/.test(q)) {
       return "daily_trainer";
     }
+  }
+  if (productType === "socks" && /\bcompression\w*\b/.test(q)) {
+    return "compression_socks";
+  }
+  if (productType === "hydration" && /\bborracc\w*\b/.test(q) && /\b(ciclismo|bici|bike|termic\w*)\b/.test(q)) {
+    return "cycling_bottle";
+  }
+  if ((!productType || productType === "long_sleeve_top" || productType === "top" || productType === "winter_sports") && /\b(sci|neve|snow|montagna|scialpinismo)\b/.test(q) && /\btermic\w*\b/.test(q)) {
+    return "ski_thermal";
   }
   if (productType === "padel_racket") {
     if (/\b(controllo|rotond|maneggevol|difesa|principiant|precis|sweet\s*spot)\b/.test(q)) return "padel_control";
@@ -2780,6 +2916,7 @@ export function detectUseCase(query: string, productType: ProductType | null): U
     if (/\b(erba\s+naturale|terreno\s+compatto|fg\b|sg\b)\b/.test(q)) return "football_fg";
   }
   if (productType === "gps_watch") {
+    if (/\b(mappe\s+offline|mappe\s+topograf|batteria\s+lunga|lunga\s+durata|autonomia)\b/.test(q)) return "trail_watch_maps";
     if (/\b(trail|montagna|outdoor|multisport|mappe|ultra|triathlon|fenix|vertical|apex|vertix)\b/.test(q)) return "outdoor_multisport";
     if (/\b(corsa|running|maratona|10k|allenamento|forerunner|coros\s+pace|polar\s+pacer|suunto\s+run)\b/.test(q)) return "running_watch";
   }
@@ -2818,7 +2955,13 @@ export function buildCatalogSearchTerms(opts: {
   const hasConflictingBrand = (text: string): boolean => {
     if (!brandLow || isComparison) return false;
     const foundBrands = extractAllBrands(text);
-    return foundBrands.some((b) => b.toLowerCase() !== brandLow);
+    return foundBrands.some((b) => {
+      const bL = b.toLowerCase();
+      if (bL === brandLow) return false;
+      // Allow Nike + Jordan family together
+      if ((brandLow === "nike" && bL === "jordan") || (brandLow === "jordan" && bL === "nike")) return false;
+      return true;
+    });
   };
 
   const add = (term: string) => {
@@ -2905,22 +3048,32 @@ export function buildCatalogSearchTerms(opts: {
 
   // 4. For category + brand (or pure category) queries without specific model tokens, expand brand-safe bilingual synonyms & flagship seeds!
   const rawLow = (opts.rawQuery ?? "").toLowerCase();
-  // Backpack / trekking pack queries (e.g. "Zaino trekking 30 litri"): expand clean catalog search terms without volume unit lock
-  if (pt === "hydration" && /\b(zain[oi]|backpack|trekking|escursion|30\s*l(?:itr[oi])?|20\s*l(?:itr[oi])?|40\s*l(?:itr[oi])?)\b/i.test(rawLow)) {
-    const volMatch = rawLow.match(/\b(\d{2})\s*(?:l|lt|litr[oi])\b/i);
+  // Backpack / trail vest queries (e.g. "Zaino trekking 30 litri", "zaino trail 12 litri"): expand clean catalog search terms without volume unit lock
+  if (pt === "hydration" && /\b(zain[oi]|backpack|gilet|vest|trekking|escursion|trail|30\s*l(?:itr[oi])?|20\s*l(?:itr[oi])?|12\s*l(?:itr[oi])?|40\s*l(?:itr[oi])?)\b/i.test(rawLow)) {
+    const volMatch = rawLow.match(/\b(\d{1,2})\s*(?:l|lt|litr[oi])\b/i);
     const vol = volMatch ? volMatch[1] : null;
-    if (vol) {
-      add(brand ? `${brand} zaino ${vol}` : `zaino ${vol}l`);
-      add(brand ? `${brand} zaino ${vol} l` : `zaino ${vol}`);
-    }
-    for (const bs of [
-      brand ? `${brand} zaino trekking` : "zaino trekking",
-      brand ? `${brand} zaino` : "zaino montagna",
-      brand ? `${brand} backpack` : "zaino 30 l",
-      "deuter zaino",
-      "osprey zaino",
-    ]) {
-      add(bs);
+    if (/\b(trail|running|corsa|ultra|gilet|vest|idratazion)\b/i.test(rawLow)) {
+      if (vol) {
+        add(brand ? `${brand} trail ${vol}` : `adv skin ${vol}`);
+        add(brand ? `${brand} active skin ${vol}` : `active skin ${vol}`);
+      }
+      for (const ts of ["salomon active skin", "salomon adv skin", "zaino trail", "gilet idratazione", "camelbak"]) {
+        add(ts);
+      }
+    } else {
+      if (vol) {
+        add(brand ? `${brand} zaino ${vol}` : `zaino ${vol}l`);
+        add(brand ? `${brand} zaino ${vol} l` : `zaino ${vol}`);
+      }
+      for (const bs of [
+        brand ? `${brand} zaino trekking` : "zaino trekking",
+        brand ? `${brand} zaino` : "zaino montagna",
+        brand ? `${brand} backpack` : "zaino 30 l",
+        "deuter zaino",
+        "osprey zaino",
+      ]) {
+        add(bs);
+      }
     }
   }
   // Trekking / hiking footwear queries (e.g. "Scarponi trekking La Sportiva")
@@ -2962,6 +3115,38 @@ export function buildCatalogSearchTerms(opts: {
       "nike vomero", "new balance 1080", "on cloudmonster", "saucony hurricane", "asics superblast",
     ]) {
       add(mc);
+    }
+  }
+  if (entityTokens.length === 0 && pt === "shoes" && !brand && opts.useCase === "stability") {
+    for (const stSeed of [
+      "asics kayano", "brooks adrenaline", "hoka arahi", "saucony tempus",
+      "mizuno wave inspire", "new balance 860", "asics gt 2000", "hoka gaviota",
+    ]) {
+      add(stSeed);
+    }
+  }
+  if (entityTokens.length === 0 && pt === "shoes" && !brand && opts.useCase === "gym_hyrox") {
+    for (const gymSeed of [
+      "nike metcon", "reebok nano", "adidas dropset", "under armour tribase",
+      "puma fuse", "tyr cxt",
+    ]) {
+      add(gymSeed);
+    }
+  }
+  if (entityTokens.length === 0 && pt === "shoes" && !brand && opts.useCase === "walking_comfort") {
+    for (const wkSeed of [
+      "hoka bondi", "hoka clifton", "brooks ghost", "asics nimbus",
+      "new balance 1080", "on cloud 6", "on cloudtilt",
+    ]) {
+      add(wkSeed);
+    }
+  }
+  if (entityTokens.length === 0 && pt === "gps_watch" && !brand && opts.useCase === "trail_watch_maps") {
+    for (const wmSeed of [
+      "garmin fenix", "garmin epix", "garmin enduro", "garmin forerunner 965",
+      "coros apex", "coros vertix", "suunto vertical", "suunto race", "polar grit x",
+    ]) {
+      add(wmSeed);
     }
   }
   if (entityTokens.length === 0 && pt === "shoes" && brandLow && !/\b(trail|sterrato|montagna|sentier)\b/.test(rawLow)) {
@@ -3013,28 +3198,125 @@ export function buildCatalogSearchTerms(opts: {
 // Offer Grouping, Filtering, Relevance Scoring & Deduplication
 // ============================================================================
 
+export function computeOfferStats(
+  offers: OfferOut[],
+  opts: { hasExplicitSize: boolean; isFootwear: boolean },
+): {
+  offers: OfferOut[];
+  best_price: number;
+  highest_price: number;
+  cross_store_savings: number | null;
+  distinct_store_count: number;
+  best_offer_size_count: number | null;
+  broad_stock_best_price: number | null;
+} {
+  const sorted = sortOffersForUsableBestPrice(offers, opts);
+  const bestPrice = sorted[0]?.price ?? 0;
+  const highestPrice = sorted.length > 0 ? Math.max(...sorted.map((o) => o.price)) : 0;
+
+  // Outlier-safe cross-store savings: compare per-store lowest prices, exclude extreme outliers
+  const storeBest = new Map<string, number>();
+  for (const o of sorted) {
+    const sid = (o.store_id ?? "").trim().toLowerCase();
+    if (!sid || !Number.isFinite(o.price) || o.price <= 0) continue;
+    const prev = storeBest.get(sid);
+    if (prev == null || o.price < prev) storeBest.set(sid, o.price);
+  }
+  const distinctStores = storeBest.size;
+  let crossStoreSavings: number | null = null;
+  if (distinctStores >= 2 && bestPrice > 0) {
+    const sbSorted = Array.from(storeBest.values()).sort((a, b) => a - b);
+    const medianStorePrice = sbSorted[Math.floor(sbSorted.length / 2)];
+    const minStorePrice = sbSorted[0];
+    const upperCap = Math.max(medianStorePrice * 1.85, minStorePrice * 2.15);
+    const saneStorePrices = sbSorted.filter((p) => p <= upperCap);
+    const safeMax = saneStorePrices.length >= 2 ? saneStorePrices[saneStorePrices.length - 1] : minStorePrice;
+    const diff = safeMax - bestPrice;
+    if (diff > 0.99 && diff <= bestPrice * 1.5) {
+      crossStoreSavings = Math.round(diff * 100) / 100;
+    }
+  }
+
+  const broadStockOffers = sorted.filter((o) => (o.available_sizes?.length ?? 0) >= 3);
+  return {
+    offers: sorted,
+    best_price: bestPrice,
+    highest_price: highestPrice,
+    cross_store_savings: crossStoreSavings,
+    distinct_store_count: Math.max(distinctStores, sorted.length > 0 ? 1 : 0),
+    best_offer_size_count: sorted[0]?.available_sizes ? sorted[0].available_sizes.length : null,
+    broad_stock_best_price: broadStockOffers.length > 0 ? broadStockOffers[0].price : null,
+  };
+}
+
+function detectOfferGenderFlags(rawTitle: string, productUrl: string | null | undefined): { hasM: boolean; hasF: boolean; hasUnisex: boolean } {
+  const titleLow = (rawTitle ?? "").toLowerCase();
+  const urlLow = (productUrl ?? "").toLowerCase();
+  const probe = `${titleLow} ${urlLow}`;
+  const hasUnisex = /\bunisex\b/.test(probe);
+  const urlHasFCode = /(?:\/|-|_)w(?:\/|-|_|\.)/.test(urlLow) && !/(?:[0-9])-w(?:\/|-|_|\.)/.test(urlLow);
+  const urlHasMCode = /(?:\/|-|_)m(?:\/|-|_|\.)/.test(urlLow) && !/(?:[0-9]|s|xs)-m(?:\/|-|_|\.)/.test(urlLow) && !/(?:\/|-|_)m-(?:l|xl|xxl)(?:\/|-|_|\.)/.test(urlLow);
+  const titleHasFCode = /\s+w(?:\s|$)/.test(titleLow) && !/\b(?:watt|led|luce|faro|torcia|lampad)\b/.test(titleLow);
+  const titleHasMCode = /\s+m(?:\s|$)/.test(titleLow) && !/\b(?:s-m|xs-m|m-l|vasca|piscina|nuoto|lunghezza|distanza|atletica|altezza|profondit)\b/.test(titleLow);
+  const hasF = /\b(?:donna|donne|wmns|woman|women|womens|female|femme|lady|ladies|damen|mujer)\b|\/(?:donna|woman|women|womens|wmns|femme|damen)\//.test(probe) || titleHasFCode || urlHasFCode;
+  const hasM = /\b(?:uomo|uomini|men|mens|male|homme|herren|hombre)\b|\/(?:uomo|men|mens|homme|herren)\//.test(probe) || titleHasMCode || urlHasMCode;
+  return { hasM, hasF, hasUnisex };
+}
+
+export function inferGenderFromOffers(
+  offers: Array<{ title: string; url?: string | null }>,
+  fallbackGender: string | null | undefined,
+  reqGender?: string | null,
+): string {
+  const reqLow = (reqGender ?? "").trim().toLowerCase();
+  if (reqLow === "uomo") return "Uomo";
+  if (reqLow === "donna") return "Donna";
+  let anyM = false;
+  let anyF = false;
+  for (const o of offers) {
+    const f = detectOfferGenderFlags(o.title, o.url);
+    if (f.hasM) anyM = true;
+    if (f.hasF) anyF = true;
+    if (anyM && anyF) return "Uomo | Donna";
+  }
+  const fb = (fallbackGender ?? "").trim();
+  if (fb === "Uomo | Donna") return fb;
+  if (anyM && !anyF) return "Uomo";
+  if (anyF && !anyM) return "Donna";
+  return fb || "Unisex";
+}
+
 function checkGenderMatch(
   prodGender: string | null,
   canonicalName: string,
   offerMeta: string,
   reqGender: string | null,
+  validOffers?: Array<{ title: string; url?: string | null }>,
 ): boolean {
   if (!reqGender) return true;
   const gReq = reqGender.trim().toLowerCase();
   if (!gReq || gReq === "unisex" || gReq === "all" || gReq === "tutti") return true;
 
+  // Authoritative offer-level check: if surviving offers explicitly contain the requested gender,
+  // NEVER discard the product due to stale prodGender or canonicalName!
+  if (validOffers && validOffers.length > 0) {
+    const anyExplicitReq = validOffers.some((o) => {
+      const f = detectOfferGenderFlags(o.title, o.url);
+      return (gReq === "uomo" && f.hasM) || (gReq === "donna" && f.hasF);
+    });
+    if (anyExplicitReq) return true;
+  }
+
   const pg = (prodGender ?? "unisex").toLowerCase();
   const isDual = pg.includes("uomo") && pg.includes("donna");
   if (pg !== "unisex" && pg !== "" && !isDual) {
-    if (gReq === "donna" && !pg.includes("donna")) return false;
-    if (gReq === "uomo" && !pg.includes("uomo")) return false;
+    if (gReq === "donna" && !/(donna|women|woman|wmns|female|femme|damen)/.test(pg)) return false;
+    if (gReq === "uomo" && !/(uomo|\bmen\b|male|homme|herren)/.test(pg)) return false;
   }
 
-  const probe = `${canonicalName} ${offerMeta}`.toLowerCase();
-  const hasF = /(?:\b(?:donna|donne|wmns|woman|women|womens|female|femme|lady|ladies|damen|mujer)\b|\/(?:donna|woman|women|womens|wmns|femme)\/)/.test(probe);
-  const hasM = /(?:\b(?:uomo|uomini|men|mens|male|homme|herren|hombre)\b|\/(?:uomo|men|mens|homme)\/)/.test(probe);
-  if (gReq === "uomo" && hasF && !hasM) return false;
-  if (gReq === "donna" && hasM && !hasF) return false;
+  const flags = detectOfferGenderFlags(`${canonicalName} ${offerMeta}`, null);
+  if (gReq === "uomo" && flags.hasF && !flags.hasM && !flags.hasUnisex) return false;
+  if (gReq === "donna" && flags.hasM && !flags.hasF && !flags.hasUnisex) return false;
   return true;
 }
 
@@ -3046,11 +3328,9 @@ export function offerMatchesGender(
   if (!reqGender) return true;
   const gReq = reqGender.trim().toLowerCase();
   if (!gReq || gReq === "unisex" || gReq === "all" || gReq === "tutti") return true;
-  const probe = `${rawTitle ?? ""} ${productUrl ?? ""}`.toLowerCase();
-  const hasF = /\b(?:donna|donne|wmns|woman|women|womens|female|femme|lady|ladies|damen|mujer)\b|\/(?:donna|woman|women|womens|wmns|femme)\//.test(probe);
-  const hasM = /\b(?:uomo|uomini|men|mens|male|homme|herren|hombre)\b|\/(?:uomo|men|mens|homme)\//.test(probe);
-  if (gReq === "uomo" && hasF && !hasM) return false;
-  if (gReq === "donna" && hasM && !hasF) return false;
+  const { hasM, hasF, hasUnisex } = detectOfferGenderFlags(rawTitle, productUrl);
+  if (gReq === "uomo" && hasF && !hasM && !hasUnisex) return false;
+  if (gReq === "donna" && hasM && !hasF && !hasUnisex) return false;
   return true;
 }
 
@@ -3067,7 +3347,7 @@ export function cleanDisplayProductName(
   clean = clean.replace(/^(\S+)\s+montre\s+connect[eé]e\s+/i, "$1 ");
   clean = clean.replace(/^montre\s+connect[eé]e\s+/i, "");
   clean = clean.replace(/\b(hoka\s+one(?:\s+one)?)\b/gi, "Hoka");
-  clean = clean.replace(/\b(\d+)([a-z]{3,})\b/gi, "$1 $2");
+  clean = clean.replace(/\b(\d+)(?!in1\b|dfwd\b)([a-z]{3,})\b/gi, "$1 $2");
   clean = clean.replace(/\bmonitor\s+frecuencia\s+cardiaca\b/gi, "");
   clean = clean.replace(/\bconnesso\s+(forerunner|fenix)\b/gi, "$1");
   clean = clean.replace(/\s+su\s+strada\b/i, "");
@@ -3137,8 +3417,9 @@ function buildInternalProductFromOffers(
 ): InternalProduct | null {
   const storeFilter = opts.store?.trim().toLowerCase() || null;
   const excludedStoresLow = new Set((opts.excludedStores ?? []).map((s) => s.trim().toLowerCase()).filter(Boolean));
-  const reqFemale = (opts.gender ?? "").toLowerCase().includes("donna") ||
-    (prodMeta.gender ?? "").toLowerCase().includes("donna");
+  const reqFemale = opts.gender
+    ? opts.gender.toLowerCase().includes("donna")
+    : (prodMeta.gender ?? "").trim().toLowerCase() === "donna";
 
   const validOffers: OfferOut[] = [];
   const seenOfferKeys = new Set<string>();
@@ -3172,13 +3453,17 @@ function buildInternalProductFromOffers(
       continue;
     }
     if (effectiveReqCount > 0 && !sizeMatches(r.available_sizes, effectiveRequiredSizes, reqFemale)) continue;
-    const rawShip = Number(r.shipping_cost ?? 0);
+    const hasShipRaw = r.shipping_cost != null && Number.isFinite(Number(r.shipping_cost));
+    const rawShip = hasShipRaw ? Number(r.shipping_cost) : null;
     const fsThreshold = r.free_shipping_threshold != null ? Number(r.free_shipping_threshold) : null;
-    const ship = (rawShip > 0 && fsThreshold != null && fsThreshold > 0 && price >= fsThreshold) ? 0 : rawShip;
-    if (opts.freeShipping && ship > 0) continue;
+    const qualifiesFreeByThreshold = fsThreshold != null && fsThreshold > 0 && price >= fsThreshold;
+    const ship: number | null = qualifiesFreeByThreshold ? 0 : rawShip;
+    const isFree = ship === 0;
+    if (opts.freeShipping && !isFree) continue;
     const orig = r.original_price != null ? Number(r.original_price) : null;
-    const computedDisc = r.discount_pct != null
-      ? Number(r.discount_pct)
+    const rawDiscNum = r.discount_pct != null ? Number(r.discount_pct) : null;
+    const computedDisc = (rawDiscNum != null && rawDiscNum > 0)
+      ? rawDiscNum
       : (orig && orig > price ? Math.round(((orig - price) / orig) * 1000) / 10 : 0);
     if (opts.minDiscount != null && opts.minDiscount > 0) {
       if (computedDisc < opts.minDiscount) continue;
@@ -3190,8 +3475,7 @@ function buildInternalProductFromOffers(
     if (seenOfferKeys.has(dedupKey)) continue;
     seenOfferKeys.add(dedupKey);
 
-    const total = Math.round((price + ship) * 100) / 100;
-    const isFree = ship === 0;
+    const total = Math.round((price + (ship ?? 0)) * 100) / 100;
     const offerImg = isValidImageUrl(r.image_url)
       ? r.image_url!
       : (isValidImageUrl(prodMeta.image_url) ? prodMeta.image_url! : null);
@@ -3229,7 +3513,7 @@ function buildInternalProductFromOffers(
         store_id: r.store_id,
         price,
         original_price: orig,
-        discount_pct: r.discount_pct != null ? Number(r.discount_pct) : null,
+        discount_pct: computedDisc > 0 ? computedDisc : null,
         is_free_shipping: isFree,
         shipping_cost: ship,
       },
@@ -3245,7 +3529,7 @@ function buildInternalProductFromOffers(
       brand: offerBrand,
       price,
       original_price: orig,
-      discount_pct: r.discount_pct != null ? Number(r.discount_pct) : null,
+      discount_pct: computedDisc > 0 ? computedDisc : null,
       savings: orig && orig > price ? Math.round((orig - price) * 100) / 100 : null,
       url: r.product_url,
       image_url: offerImg,
@@ -3256,7 +3540,7 @@ function buildInternalProductFromOffers(
       shipping_cost: ship,
       total_price: total,
       is_free_shipping: isFree,
-      shipping_label: isFree ? "Spedizione Gratuita" : `+${ship.toFixed(2)} € sped.`,
+      shipping_label: isFree ? "Spedizione Gratuita" : (ship != null ? `+${ship.toFixed(2)} € sped.` : "Spedizione da verificare"),
       free_shipping_threshold: fsThreshold,
       courier: r.courier ?? null,
       ...(bestCoupon ? {
@@ -3277,18 +3561,17 @@ function buildInternalProductFromOffers(
   const isFootwearProd = FOOTWEAR_PRODUCT_TYPES.has(prodCatLow as ProductType) ||
     ["shoes", "running_shoes", "trail_running", "football_boots", "basketball", "tennis"].includes(prodCatLow);
   const hasExplicitSizeReq = effectiveReqCount > 0;
-  const sortedOffers = sortOffersForUsableBestPrice(validOffers, {
+  const offerStats = computeOfferStats(validOffers, {
     hasExplicitSize: hasExplicitSizeReq,
     isFootwear: isFootwearProd,
   });
   validOffers.length = 0;
-  validOffers.push(...sortedOffers);
+  validOffers.push(...offerStats.offers);
 
-  const prices = validOffers.map((o) => o.price);
-  const best = validOffers[0].price;
-  const high = Math.max(...prices);
-  const distinctStores = new Set(validOffers.map((o) => o.store_id)).size;
-  const savings = distinctStores > 1 && high > best ? Math.round((high - best) * 100) / 100 : null;
+  const best = offerStats.best_price;
+  const high = offerStats.highest_price;
+  const distinctStores = offerStats.distinct_store_count;
+  const savings = offerStats.cross_store_savings;
 
   // Pick the best valid image (prefer cheapest offer's valid image, then any offer's valid image, then product image)
   const bestImage = validOffers.find((o) => isValidImageUrl(o.image_url))?.image_url ??
@@ -3304,14 +3587,14 @@ function buildInternalProductFromOffers(
   }
 
   const offerMeta = validOffers.slice(0, 4).map((o) => `${o.title} ${o.url}`).join(" ");
-  if (!checkGenderMatch(prodMeta.gender, prodMeta.canonical_name, offerMeta, opts.gender ?? null)) {
+  if (!checkGenderMatch(prodMeta.gender, prodMeta.canonical_name, offerMeta, opts.gender ?? null, validOffers)) {
     return null;
   }
 
   const resolvedBrand = prodMeta.brand ?? extractBrand(prodMeta.canonical_name, validOffers[0]?.brand ?? null);
-  const bestOfferSizeCount = validOffers[0]?.available_sizes ? validOffers[0].available_sizes.length : null;
-  const broadStockOffers = validOffers.filter((o) => o.available_sizes.length >= 3);
-  const broadStockBestPrice = broadStockOffers.length > 0 ? broadStockOffers[0].price : null;
+  const bestOfferSizeCount = offerStats.best_offer_size_count;
+  const broadStockBestPrice = offerStats.broad_stock_best_price;
+  const resolvedGender = inferGenderFromOffers(validOffers, prodMeta.gender, opts.gender ?? null);
 
   let displayCanonical = prodMeta.canonical_name;
   if (prodCatLow === "gps_watch" && validOffers[0]?.title) {
@@ -3329,7 +3612,7 @@ function buildInternalProductFromOffers(
     category: prodMeta.category,
     image_url: bestImage,
     gallery_images: gallery.length > 0 ? gallery : null,
-    gender: prodMeta.gender,
+    gender: resolvedGender,
     offers: validOffers,
     best_price: best,
     highest_price: high,
@@ -3581,8 +3864,10 @@ function scoreAndGateProducts(
     prod.matched_entity_count = matchedEntities;
     prod.matched_exact_count = matchedExact;
 
-    const pnameForDigits = pname.replace(/\b(?:size|taglia|tg\.?|eu|us|uk)\s*\d+(?:[.,]\d+)?\b/gi, " ");
-    const pDigits = new Set<string>(pnameForDigits.match(/\b\d+\b/g) ?? []);
+    const pnameForDigits = `${pname} ${offTitles}`.replace(/\b(?:size|taglia|tg\.?|eu|us|uk)\s*\d+(?:[.,]\d+)?\b/gi, " ");
+    const pDigits = new Set<string>(
+      Array.from(pnameForDigits.matchAll(/(?:(?<![a-z0-9])|(?<=[%v])|(?<=[a-z]{4}))(\d+)(?![a-z0-9])/gi)).map((m) => m[1]),
+    );
     const digitMatches = queryModelDigits.size > 0
       ? (isComparison
         ? Array.from(queryModelDigits).some((d) => pDigits.has(d))
@@ -3671,6 +3956,13 @@ function scoreAndGateProducts(
       } else if (/\b(forerunner|coros\s*(?:pace|apex)|polar\s*(?:pacer|vantage|ignite|grit)|suunto\s*(?:run|race|vertical)|garmin\s*(?:fenix|epix|instinct|vivoactive|venu)|amazfit\s*(?:cheetah|t[\s-]*rex|trex|balance|active))\b/.test(pname)) {
         score += 70;
       }
+      if (opts.useCase === "trail_watch_maps") {
+        if (/\b(fenix\s*[789]|epix|enduro|forerunner\s*(?:955|965|970)|suunto\s*(?:vertical|race)|coros\s*(?:apex|vertix)|polar\s*grit\s*x)\b/.test(pname)) {
+          score += 170;
+        } else if (/\b(forerunner\s*(?:55|165)|amazfit\s+bip|polar\s+unite)\b/.test(pname)) {
+          score -= 130;
+        }
+      }
       if (!/\b(entry[\s-]*level|economic|principiant|base|forerunner\s*55)\b/.test(qLow) && /\bforerunner\s*55\b/.test(pname)) {
         score -= 25;
       }
@@ -3709,9 +4001,17 @@ function scoreAndGateProducts(
         }
       }
       if (opts.useCase === "gym_hyrox") {
-        if (/\b(dropset|metcon|nano|tribase|deviate\s*nitro.*hyrox|velocity\s*nitro.*hyrox|hyrox)\b/.test(combined)) score += 160;
+        if (/\b(dropset|metcon|nano|tribase|romaleos|savaleos|fuse|cxt|free\s*metcon|reign|cloud\s*x|rapidmove|amplimove|deviate\s*nitro.*hyrox|velocity\s*nitro.*hyrox|hyrox)\b/.test(combined)) score += 220;
+        else if (/\b(novablast|nimbus|bondi|clifton|ghost|glycerin|pegasus|vomero|vaporfly|alphafly|cumulus|supernova|triumph|1080)\b/.test(pname)) score -= 260;
       } else if (/\b(dropset|metcon|nano|tribase|romaleos|savaleos)\b/.test(combined)) {
         score -= 300;
+      }
+      if (opts.useCase === "walking_comfort") {
+        if (/\b(bondi|nimbus|glycerin|1080|more\s*v|clifton|ghost|cumulus|vomero|invincible|triumph|cloud\s*[56]|cloudtilt|cloudrunner|ultra\s*boost|ultraboost|go\s*walk|skechers)\b/.test(pname)) {
+          score += 155;
+        } else if (/\b(alphafly|vaporfly|adios\s*pro|metaspeed|takumi\s*sen|chiodat|spike|calcio)\b/.test(pname)) {
+          score -= 150;
+        }
       }
       if (opts.useCase === "road_racing" || /\b(maraton[ae]|marathon|gara|racing|competitiv[ae]|record|pb)\b/.test(qLow)) {
         if (/\b(vaporfly|alphafly|adios\s*pro|metaspeed|endorphin\s*(?:pro|elite)|deviate\s*nitro\s*elite|fast[\s-]*r|cielo\s*x|rocket\s*x|sc\s*elite|supercomp\s*elite|cloudboom|hyperion\s*elite|wave\s*rebellion\s*pro)\b/.test(pname)) {
@@ -3726,8 +4026,10 @@ function scoreAndGateProducts(
           score += 130;
         }
       } else if (opts.useCase === "stability") {
-        if (/\b(kayano|gt[\s-]*2000|adrenaline|arahi|gaviota|structure|guide|tempus|wave\s*inspire|860|vongo|foreverrun)\b/.test(pname)) {
-          score += 155;
+        if (/\b(kayano|gt[\s-]*2000|adrenaline|arahi|gaviota|structure|guide|tempus|wave\s*inspire|860|vongo|foreverrun|horizon|glycerin\s*gts)\b/.test(pname)) {
+          score += 260;
+        } else if (/\b(nimbus|bondi|glycerin(?!\s*gts)|1080|novablast|clifton|ghost|cumulus|pegasus|vomero|triumph|ride|vaporfly|alphafly|adios\s*pro)\b/.test(pname) && !/\b(gts|support|guide|stability)\b/.test(pname)) {
+          score -= 140;
         }
       } else if (wantsCushion || opts.useCase === "max_cushion") {
         if (/\b(nimbus|bondi|invincible|glycerin|vomero|1080|triumph|cloudmonster|superblast|magmax|more\s*v|sky\s*flow|hurricane)\b/.test(pname)) {
@@ -3746,6 +4048,18 @@ function scoreAndGateProducts(
       }
     }
 
+    if (opts.useCase === "compression_socks") {
+      if (/\b(compress\w*|compressport|cep\b|bv\s*sport|uyn\b|oxysox|booster|calz[ae]\s+a\s+compressione)\b/.test(combined)) score += 160;
+      else if (/\b(strike|academy|calcio|football|soccer)\b/.test(combined)) score -= 90;
+    }
+    if (opts.useCase === "cycling_bottle") {
+      if (/\b(podium|borraccia|bidon|bottle|termic\w*|thermal|insulated|chill|ice|fly\s*tex)\b/.test(combined) && !/\bsoft\s*flask\b/.test(combined)) score += 150;
+      else if (/\bsoft\s*flask\b/.test(combined)) score -= 120;
+    }
+    if (opts.useCase === "ski_thermal") {
+      if (/\b(calz[ae]|calzin[oi]|socks?)\b/.test(pname)) score -= 140;
+      else if (/\b(intimo|base\s*layer|termic\w*|merino|active\s*warm|odlo|x[\s-]?bionic|uyn|ortovox|maglia)\b/.test(combined)) score += 130;
+    }
     if (wantsWaterproof) {
       if (/\b(gtx|gore[\s-]*tex|waterproof|impermeabil|shield|storm|rain)\b/.test(combined)) score += 90;
     } else if (opts.productType === "shoes" && /\b(gtx|gore[\s-]*tex)\b/.test(pname)) {
@@ -3878,14 +4192,21 @@ function scoreAndGateProducts(
   if (gated.length === 0) return [];
 
   // 5. HARD ENTITY & MODEL-NUMBER CUTOFF (zero-pollution guarantee!)
-  // If user asked for a specific model and we have exact/fuzzy matches, KEEP ONLY those!
-  // If ZERO candidates matched ANY entity token, return [] instead of silently dumping unrelated products!
+  // Require at least one distinctive alpha model token to match when alpha tokens are present
+  // (prevents "Adidas Adios Pro 4 uomo" from ever falling back to "Adidas Questar 4" or "Adidas Daily 4 0"!)
+  const GENERIC_TIER_MODIFIERS = new Set(["pro", "max", "lite", "light", "se", "og", "plus", "ultra", "mid", "low", "high", "wide", "v2", "v3", "v4", "v5"]);
+  const alphaEntityTokens = entityTokens.filter((t) => !/^\d+$/.test(t) && !GENERIC_TIER_MODIFIERS.has(t.toLowerCase()));
+  const matchesDistinctiveAlpha = (p: InternalProduct): boolean => {
+    if (alphaEntityTokens.length === 0) return true;
+    const pHay = `${p.canonical_name} ${p.brand ?? ""} ${p.offers.slice(0, 2).map((o) => o.title).join(" ")}`.toLowerCase();
+    return alphaEntityTokens.some((tok) => tokenMatchesText(tok, pHay) !== "none");
+  };
+
   let finalList = gated;
   if (entityTokens.length > 0) {
     if (isComparison) {
-      const compMatches = queryModelDigits.size > 0
-        ? finalList.filter((p) => p.matched_digit_exact)
-        : finalList.filter((p) => p.matched_entity_count > 0);
+      // On comparisons, keep products matching ANY entity token (do NOT drop unnumbered "Brooks Ghost" because of "Hoka Clifton 9"!)
+      const compMatches = finalList.filter((p) => p.matched_entity_count > 0);
       if (compMatches.length > 0) finalList = compMatches;
     } else {
       const exactAll = finalList.filter((p) =>
@@ -3896,7 +4217,7 @@ function scoreAndGateProducts(
         const strictExactAll = exactAll.filter((p) => (p.matched_exact_count ?? 0) === entityTokens.length);
         finalList = strictExactAll.length > 0 ? strictExactAll : exactAll;
       } else {
-        const anyEntity = finalList.filter((p) => p.matched_entity_count > 0);
+        const anyEntity = finalList.filter((p) => p.matched_entity_count > 0 && matchesDistinctiveAlpha(p));
         if (anyEntity.length > 0) {
           const maxMatched = Math.max(...anyEntity.map((p) => p.matched_entity_count));
           if (maxMatched >= 2) {
@@ -3905,7 +4226,6 @@ function scoreAndGateProducts(
             finalList = anyEntity;
           }
         } else {
-          // ZERO candidates matched any requested entity token -> NEVER silently leak unrelated products!
           return [];
         }
       }
@@ -3995,25 +4315,20 @@ function scoreAndGateProducts(
             exKeys.add(k);
           }
         }
-  // Collapse duplicate clusters in deduped AND re-apply usable offer sorting
+  // Collapse duplicate clusters in deduped AND re-apply outlier-safe offer stats
         const isFootwearMerge = Boolean(opts.productType && FOOTWEAR_PRODUCT_TYPES.has(opts.productType));
-        const reSorted = sortOffersForUsableBestPrice(ex.offers, {
+        const mergedStats = computeOfferStats(ex.offers, {
           hasExplicitSize: Boolean(opts.hasExplicitSize),
           isFootwear: isFootwearMerge,
         });
         ex.offers.length = 0;
-        ex.offers.push(...reSorted);
-        const prices = ex.offers.map((o) => o.price);
-        ex.best_price = ex.offers[0].price;
-        ex.highest_price = Math.max(...prices);
-        const distinctStores = new Set(ex.offers.map((o) => o.store_id));
-        ex.distinct_store_count = distinctStores.size;
-        ex.best_offer_size_count = ex.offers[0]?.available_sizes ? ex.offers[0].available_sizes.length : null;
-        const broadMergeOffers = ex.offers.filter((o) => o.available_sizes.length >= 3);
-        ex.broad_stock_best_price = broadMergeOffers.length > 0 ? broadMergeOffers[0].price : null;
-        ex.cross_store_savings = distinctStores.size > 1 && ex.highest_price > ex.best_price
-          ? Math.round((ex.highest_price - ex.best_price) * 100) / 100
-          : null;
+        ex.offers.push(...mergedStats.offers);
+        ex.best_price = mergedStats.best_price;
+        ex.highest_price = mergedStats.highest_price;
+        ex.distinct_store_count = mergedStats.distinct_store_count;
+        ex.best_offer_size_count = mergedStats.best_offer_size_count;
+        ex.broad_stock_best_price = mergedStats.broad_stock_best_price;
+        ex.cross_store_savings = mergedStats.cross_store_savings;
         if (!isValidImageUrl(ex.image_url) && isValidImageUrl(prod.image_url)) {
           ex.image_url = prod.image_url;
         }
@@ -4061,7 +4376,7 @@ export function buildCanonicalMergeKey(canonicalName: string, brand?: string | n
     .replace(/\b(\d+)([a-z]{3,})\b/gi, "$1 $2")
     .replace(/\bhoka\s+one(?:\s+one)?\b/g, "hoka")
     .replace(/\bgore[\s-]*tex\b/g, "gtx")
-    .replace(/\b(?:air\s+)?(?:zoom|zm)\s+(pegasus|vomero|structure|winflo)\b/g, "$1")
+    .replace(/\b(?:air\s+)?(?:zoomx?|zm)\s+(pegasus|vomero|structure|winflo|alphafly|vaporfly)\b/g, "$1")
     .replace(/\bzm\b/g, "zoom")
     .replace(/\balphafly\s+next\s*%?\s*(\d+)\b/g, "alphafly $1")
     .replace(/\b(?:zoomx?\s+)?vaporfly(?:\s+next\s*%?)?\s*(\d+)\b/g, "vaporfly $1")
@@ -4210,6 +4525,7 @@ export async function searchCatalogOffers(
         useCase,
         entityTokens,
         isComparison,
+        hasStoreFilter: Boolean(opts.store),
       });
 
   const blockedCategories = getBlockedCategoriesForProductType(productType);
@@ -4342,7 +4658,6 @@ export async function searchCatalogOffers(
   const isParallelHybrid = opts.allowSemantic !== false &&
     semanticQueryStr.length >= 3 &&
     !isComparison &&
-    !opts.requireColor &&
     entityTokens.length === 0;
 
   const runFilteredSemantic = async (queryText: string, threshold: number, count: number): Promise<SemanticRpcRow[]> => {
@@ -4382,7 +4697,11 @@ export async function searchCatalogOffers(
     "pro", "max", "air", "run", "zoom", "wave", "gel", "lite", "speed",
     "shoes", "scarpe", "running", "corsa", "uomo", "donna", "unisex",
   ]);
-  const brandTokSet = new Set(KNOWN_BRANDS.flatMap((b) => b.toLowerCase().split(/\s+/)));
+  // Strip ONLY the current query's own brand tokens (NEVER flatten all 200 KNOWN_BRANDS,
+  // which previously stripped real model words like "instinct", "peak", "head", "cube", "fox"!)
+  const brandTokSet = new Set(
+    brand ? foldAccents(brand).toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 2) : [],
+  );
   const buildFtsOrQuery = (): string | null => {
     const src = (opts.ftsQuery ?? "").trim();
     if (src) return src;
@@ -4479,12 +4798,10 @@ export async function searchCatalogOffers(
   ingestSemanticRows(parallelSemRows);
 
   // 2. If brand + exact entity tokens returned 0 (e.g. brand spelled differently in DB), retry without brand_filter
-  // Track usedBrandlessRetry so TS post-gate doesn't discard the recovered alternate-brand items!
-  let usedBrandlessRetry = false;
+  // Still enforce strict brand-family matching in scoreAndGateProducts so we NEVER leak wrong brands!
   if (candidateMap.size === 0 && entityTokens.length > 0 && brand) {
     const rpcRows = await runLexicalSearch(searchTerms.slice(0, 6), null, null, 80);
     ingestRpcRows(rpcRows);
-    if (candidateMap.size > 0) usedBrandlessRetry = true;
   }
 
   // 3. Fallback Semantic pgvector Search when parallel hybrid didn't run (e.g. non-digit entity query with < 6 lexical hits)
@@ -4529,7 +4846,7 @@ export async function searchCatalogOffers(
   const ranked = scoreAndGateProducts(allCandidates, {
     rawQuery,
     searchTerms,
-    brand: usedBrandlessRetry ? null : brand,
+    brand,
     excludedBrands,
     excludedFeatures: opts.excludedFeatures ?? null,
     productType,
@@ -4825,23 +5142,18 @@ export async function searchCatalogMultiQuery(
       }
     }
     if (!added) return;
-    const reSorted = sortOffersForUsableBestPrice(target.offers, {
+    const mergedStats = computeOfferStats(target.offers, {
       hasExplicitSize: hasExplicitSizeMulti,
       isFootwear: isFootwearMulti,
     });
     target.offers.length = 0;
-    target.offers.push(...reSorted);
-    const prices = target.offers.map((o) => o.price);
-    target.best_price = target.offers[0].price;
-    target.highest_price = Math.max(...prices);
-    const distinctStores = new Set(target.offers.map((o) => o.store_id));
-    target.distinct_store_count = distinctStores.size;
-    target.best_offer_size_count = target.offers[0]?.available_sizes ? target.offers[0].available_sizes.length : null;
-    const broadOffers = target.offers.filter((o) => o.available_sizes.length >= 3);
-    target.broad_stock_best_price = broadOffers.length > 0 ? broadOffers[0].price : null;
-    target.cross_store_savings = distinctStores.size > 1 && target.highest_price > target.best_price
-      ? Math.round((target.highest_price - target.best_price) * 100) / 100
-      : null;
+    target.offers.push(...mergedStats.offers);
+    target.best_price = mergedStats.best_price;
+    target.highest_price = mergedStats.highest_price;
+    target.distinct_store_count = mergedStats.distinct_store_count;
+    target.best_offer_size_count = mergedStats.best_offer_size_count;
+    target.broad_stock_best_price = mergedStats.broad_stock_best_price;
+    target.cross_store_savings = mergedStats.cross_store_savings;
     if (!isValidImageUrl(target.image_url) && isValidImageUrl(source.image_url)) {
       target.image_url = source.image_url;
     }
@@ -4860,20 +5172,36 @@ export async function searchCatalogMultiQuery(
 
     const mergeBase = buildCanonicalMergeKey(prod.canonical_name, prod.brand);
     const gLow = (prod.gender ?? "Unisex").trim().toLowerCase();
-    const exactKey = `${mergeBase}|${gLow}`;
+    const isDualG = gLow.includes("uomo") && gLow.includes("donna");
+    const normG = isDualG ? "dual" : gLow;
+    const exactKey = `${mergeBase}|${normG}`;
     const unisexKey = `${mergeBase}|unisex`;
 
-    // Merge duplicate clusters found across parallel sub-queries instead of dropping their offers!
-    const existingMatch = byMergeKey.get(exactKey) ??
-      (gLow !== "unisex" ? byMergeKey.get(unisexKey) : undefined);
-    if (existingMatch) {
-      mergeOffersInto(existingMatch, prod);
+    // Merge duplicate clusters safely — NEVER let a Unisex card bridge Uomo and Donna into the same card!
+    const existingExact = byMergeKey.get(exactKey);
+    if (existingExact) {
+      mergeOffersInto(existingExact, prod);
       return;
     }
-    if (gLow === "unisex") {
-      for (const [k, existing] of byMergeKey.entries()) {
-        if (k.startsWith(`${mergeBase}|`)) {
-          mergeOffersInto(existing, prod);
+    if (!isDualG && (normG === "uomo" || normG === "donna")) {
+      const oppositeKey = `${mergeBase}|${normG === "uomo" ? "donna" : "uomo"}`;
+      const unisexMatch = !byMergeKey.has(oppositeKey) ? byMergeKey.get(unisexKey) : undefined;
+      if (unisexMatch) {
+        mergeOffersInto(unisexMatch, prod);
+        unisexMatch.gender = inferGenderFromOffers(unisexMatch.offers, prod.gender, opts.gender ?? null);
+        byMergeKey.delete(unisexKey);
+        byMergeKey.set(exactKey, unisexMatch);
+        return;
+      }
+    }
+    if (normG === "unisex") {
+      // Only fold a Unisex duplicate into an existing single-gender card if no opposite-gender card exists
+      const hasUomo = byMergeKey.has(`${mergeBase}|uomo`);
+      const hasDonna = byMergeKey.has(`${mergeBase}|donna`);
+      if (hasUomo !== hasDonna) {
+        const target = byMergeKey.get(hasUomo ? `${mergeBase}|uomo` : `${mergeBase}|donna`);
+        if (target) {
+          mergeOffersInto(target, prod);
           return;
         }
       }
@@ -5888,7 +6216,7 @@ export async function resolveDescriptiveModels(
 }
 
 const FAST_PATH_ADVISORY_OR_CONCEPT_RE =
-  /\b(miglior[ie]|consigli[ao]|consigliami|iniziare|principiant[ei]?|ginocchi[ao]|schiena|fascite|pronat|supinat|piatt[ae]|larg[ae]|strett[ae]|alternativ[ae]|simil[ie]|maraton[ae]|mezza\s+maratona|gara|ritm[oi]|veloc[ei]|lent[oi]|pesant[ei]|legger[ae]|ammortizzat[aeoi]|reattiv[aeoi]|stabil[ei]|traspirant[ei]|caldo|freddo|pioggia|neve|fango|sterrato|asfalto|pista|palestra|crossfit|hyrox|squat|allenamento|potenza|controllo|camminare|calcetto|terra\s+battuta|confronta|confronto|versus|differenz[ae]|\bvs\b|quanto|come|qual[ei]|perch[eé]|peso|\d+\s*kg)\b|\?/i;
+  /\b(miglior[ie]|consigli[ao]|consigliami|iniziare|principiant[ei]?|ginocchi[ao]|schiena|fascite|pronat\w*|supinat\w*|piatt[ae]|larg[ae]|strett[ae]|alternativ[ae]|simil[ie]|tipo\b|invece\s+di|maraton[ae]|mezza\s+maratona|gara|ritm[oi]|veloc[ei]|lent[oi]|pesant[ei]|legger[ae]|ammortizzat[aeoi]|comod[aeoi]|reattiv[aeoi]|stabil[ei]|traspirant[ei]|caldo|freddo|pioggia|neve|fango|sterrato|asfalto|pista|palestra|crossfit|hyrox|squat|allenamento|potenza|controllo|camminar\w*|camminata|stare\s+in\s+piedi|tutto\s+il\s+giorno|calcetto|erba\s+sintetica|terra\s+battuta|confronta|confronto|versus|differenz[ae]|\bvs\b|quanto|come|qual[ei]|perch[eé]|peso|\d+\s*kg|mappe|offline|batteria|lunga|autonomia|caviglia|alta|tasch[ae]|telefono|smartphone|conduzione|ossea|termic\w*|antipioggia|antiappannamento|fotocromatic\w*|compression\w*)\b|\?/i;
 
 const FAST_PATH_FILTER_NOISE_RE =
   /\b(indosso|indossa|indossare|porto|porta|portare|calzo|calzare|uso|usare|ho|preferisco|al\s+di\s+sotto|sotto|sopra|oltre|fino|entro|meno|massimo|minimo|prezzo|prezzi|budget|euro|eur|tra|ed?|da|di|dei|degli|delle|del|dello|della|ai|agli|alle|al|all|il|lo|la|i|gli|le|un|una|uno|con|senza|per|su|sul|sulla|sui|in|nel|nella|nei|nelle|solo|soltanto|esclusivamente|mostra|mostrami|mostrane|fammi|vedere|cerca|cercami|trova|voglio|vorrei|dammi|filtra|ordina|ordine|ordinamento|consigliato|consigliati|rilevanza|rimuovi|togli|azzera|elimina|includi|pagamento|senza\s+limiti?|tutt[eio]|qualsiasi|limite|limiti|filtro|filtri|taglia|taglie|numero|misura|mia|mio|uomo|uomini|maschile|donna|donne|femminile|unisex|genere|generi|spedizione|consegna|gratuita|gratis|free|shipping|sconto|sconti|scontat[aeoi]|offerta|offerte|promo|promozione|saldi|economich[ei]|economic[oi]|car[aeoi]|costos[aeoi]|costa|costano|spendere|accessibil[ei]|convenient[ei]|ridott[oaie]|contenut[oaie]|minore|minori|maggiore|maggiori|inferiore|inferiori|superiore|superiori|elevat[oaie]|fort[ei]|grand[ei]|crescente|decrescente|basso|bassi|alto|alti|pi[uù]|non|tranne|esclus[aeoi]|esclusion[ei]|escludi|evita|piastra|carbonio|carbon|cappuccio|modelli?|prodotti?|articoli?|varianti?|color[ei]|ner[oaie]|black|bianc[oa]|bianch[ei]|white|blu|azzurr[oaie]|navy|blue|ross[oaie]|red|verd[ei]|green|grigi[oaie]|grey|gray|rosa|pink|arancion[ei]|orange|giall[oaie]|yellow|marron[ei]|brown|beige|viola|purple|brand|brands|marca|marche|negozio|negozi|store|quell[oaie]|quest[oaie]|che)\b/gi;
@@ -5978,25 +6306,44 @@ export function evaluateDeterministicFastPath(input: FastPathInput): FastPathDec
     }
   }
 
-  // Case 2b: Clean structured Brand + ProductType query with deterministic filters (e.g. "Scarpe running Brooks senza Gore-Tex sotto 110 euro", "Occhiali ciclismo Oakley", "Scarponi trekking La Sportiva")
+  const computeResidual = (text: string): string => {
+    let residual = stripStoreMentions(text.toLowerCase());
+    for (const kb of KNOWN_BRANDS) {
+      const kbLow = kb.toLowerCase();
+      if (kbLow === "on" || kbLow === "scarpa" || kbLow === "elite" || kbLow === "361") continue;
+      residual = residual.replace(brandWordRegex(kbLow, "gi"), " ");
+    }
+    return residual
+      .replace(/\b(?:scarp[ae]|shoes?|sneakers?|running|corsa|trail|padel|tennis|basket|calcio|calcetto|nuoto|ciclismo|bici|sci|magli[ae]|magliett[ae]|t[\s-]*shirt|felp[ae]|giacc[ae]|jacket|pantalon[ie]|pantaloncin[oi]|shorts?|leggings?|tights?|calzamagli[ae]|calz[ae]|calzin[oi]|cappellin[oi]|cappell[oi]|berrett[oi]|guant[oi]|orologi[o]?|smartwatch|sportwatch|gps|fasc(?:ia|e)\s*cardio|hrm|ciclocomputer|occhial[ie]|occhialin[oi]|zain[oi]|borracc(?:ia|e)|racchett[ae]|rull[oi]|smart\s*trainer|gel|barrett[ae]|cuffi[ae]|ciabatt[ae]|gore[\s-]*tex|gtx|impermeabil[ei]|waterproof|tuta|manic(?:a|he)|lung[ae]|cort[ae]|on)\b/gi, " ")
+      .replace(/€|\$|%|<=|>=|<|>|\b\d+(?:[.,]\d+)?\b/g, " ")
+      .replace(/\b(?:xxxs|xxs|xs|s|m|l|xl|xxl|xxxl|2xl|3xl)\b/gi, " ")
+      .replace(FAST_PATH_FILTER_NOISE_RE, " ")
+      .replace(/[^a-zàèéìòù0-9]+/gi, " ")
+      .trim();
+  };
+
+  // Case 2b: Clean structured Brand + ProductType query with deterministic filters ONLY (residual-free!)
   if (
     !input.isFollowUp &&
     !hasAdvisoryCue &&
     input.currentBrand != null &&
     input.detProductType != null &&
-    input.detProductType !== "long_sleeve_top"
+    input.detProductType !== "long_sleeve_top" &&
+    computeResidual(q).length === 0
   ) {
     return { skipStage1: true, skipStage2, reason: "brand_category_structured" };
   }
 
-  // Case 3: Classic Mode structured browse / brand / category query without advisory cues
+  // Case 3: Classic Mode structured browse / brand / category / exact-model query ONLY when residual-free & non-descriptive
+  const meaningfulWordCount = q.split(/\s+/).filter((w) => w.length >= 2).length;
   if (
     isClassic &&
     !hasAdvisoryCue &&
-    (input.currentBrand != null ||
-      input.detProductType != null ||
-      input.currentEntities.length > 0 ||
-      (input.isFollowUp && input.hasPriorSubject))
+    meaningfulWordCount <= 5 &&
+    ((input.currentBrand != null && input.currentEntities.length >= 1) ||
+      (input.currentBrand != null && input.detProductType != null && computeResidual(q).length === 0) ||
+      (input.detProductType != null && computeResidual(q).length === 0) ||
+      (input.isFollowUp && input.hasPriorSubject && computeResidual(q).length === 0))
   ) {
     return { skipStage1: true, skipStage2: true, reason: "classic_structured" };
   }

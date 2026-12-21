@@ -15,6 +15,7 @@ import {
 import {
   classifyAutoSearchRoute,
   detectColorConstraint,
+  detectReferenceModelAlternative,
   emptyReplayedContext,
   guardLlmPlanFilters,
   isPriceFairnessQuestion,
@@ -847,4 +848,46 @@ Deno.test("E2E benchmark regressions: bare explicit-currency budget ('Garmin 70 
 
   const disc30 = parseLocalConstraints("Scarpe 30 euro di sconto");
   assertEq(disc30.max_price, null, "'Scarpe 30 euro di sconto' must NOT set max_price=30");
+});
+
+Deno.test("Search perfection overhaul: reference-model alternative, non-price units, terra rossa & proceed gating", () => {
+  // 1. Reference model alternative detection
+  const alt = detectReferenceModelAlternative("scarpe tipo hoka bondi ma meno care");
+  assertEq(alt.isAlternative, true, "detects reference-model alternative");
+  assertEq(alt.referenceBrand, "Hoka", "captures reference brand Hoka");
+  assertEq(alt.wantsCheaper, true, "detects cheaper intent");
+  assertEq(detectReferenceModelAlternative("come calza hoka bondi").isAlternative, false, "ignores 'come calza'");
+
+  // 2. Non-price units (litri, km, gradi) never become price filters
+  assertEq(parseLocalConstraints("zaino trail 12 litri").max_price, null, "12 litri is not max_price");
+  assertEq(parseLocalConstraints("orologio batteria 40 km").max_price, null, "40 km is not max_price");
+  assertEq(parseLocalConstraints("giacca termica -5 gradi").max_price, null, "-5 gradi is not max_price");
+
+  // 3. Court surface 'terra rossa' must NOT trigger red color filter
+  assertEq(detectColorConstraint("scarpe tennis terra rossa"), null, "'terra rossa' stripped before color detection");
+  assertEq(detectColorConstraint("scarpe running rosse")?.key, "red", "real red color still detected");
+
+  // 4. Standalone advice query with explicit gender filter is NOT treated as pure chat advice
+  assertEq(
+    isStandaloneConversationalAdviceQuery("scarpe running uomo sotto 150 euro vale la pena?", parseLocalConstraints("scarpe running uomo sotto 150 euro vale la pena?")),
+    false,
+    "explicit gender+budget filter query stays searchable",
+  );
+
+  // 5. Turn-1 alternative query routes to agent_shopping (not classic)
+  const altLocal = parseLocalConstraints("scarpe tipo hoka bondi ma meno care");
+  const altTrans = resolveFollowUpTransition({ local: altLocal, isFollowUp: false, prior: emptyReplayedContext() });
+  assertEq(
+    classifyAutoSearchRoute({
+      normalizedQ: altTrans.normalizedQ,
+      mode: null,
+      isFollowUp: false,
+      hasUserImage: false,
+      local: altLocal,
+      transition: altTrans,
+      prior: emptyReplayedContext(),
+    }),
+    "agent_shopping",
+    "Alternative-to-model query routes to agent_shopping",
+  );
 });

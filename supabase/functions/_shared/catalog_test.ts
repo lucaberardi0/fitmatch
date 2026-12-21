@@ -5,6 +5,7 @@ import {
   buildSizeVariantsForSql,
   cleanDisplayProductName,
   computeBestCouponForOffer,
+  computeOfferStats,
   detectExplicitProductType,
   detectSingleProductType,
   detectSubBrand,
@@ -22,6 +23,7 @@ import {
   formatDisplayProductName,
   getAllowedCategoriesForProductType,
   getBlockedCategoriesForProductType,
+  inferGenderFromOffers,
   isBroadeningFollowUp,
   isFringeShoeResidueOffer,
   isProductCompatible,
@@ -2127,4 +2129,115 @@ Deno.test("Image URL sanitization rejects truncated CDN transforms & placeholder
     true,
     "real Tradeinn -blank.webp filename accepted",
   );
+});
+
+Deno.test("Search perfection overhaul: outlier-safe stats, M/W gender, new types/use-cases, brand collisions & ski binding block", () => {
+  // 1. Outlier-safe cross-store savings (fixes €541.44 vs €158.99 -> -382 € bug)
+  const makeOffer = (store_id: string, price: number, sizes: string[] = ["42", "43"], title = "Nike Alphafly 3", url = "https://example.com"): OfferOut => ({
+    store_id,
+    store_name: store_id,
+    product_id: "p1",
+    title,
+    brand: "Nike",
+    price,
+    original_price: null,
+    discount_pct: null,
+    savings: null,
+    url,
+    image_url: null,
+    gallery_images: null,
+    available_sizes: sizes,
+    variant_name: null,
+    in_stock: true,
+    shipping_cost: 0,
+    total_price: price,
+    is_free_shipping: true,
+    shipping_label: "Gratis",
+    free_shipping_threshold: null,
+    courier: null,
+  });
+  const stats = computeOfferStats(
+    [
+      makeOffer("alltricks", 158.99),
+      makeOffer("alltricks", 163.99),
+      makeOffer("misterrunning", 199.99),
+      makeOffer("cisalfa", 229.99),
+      makeOffer("outlier_store", 541.44),
+    ],
+    { hasExplicitSize: false, isFootwear: true },
+  );
+  assertEq(stats.distinct_store_count, 4, "distinct store count deduplicates multiple Alltricks offers");
+  assert(
+    stats.cross_store_savings != null && stats.cross_store_savings > 0 && stats.cross_store_savings < 100,
+    `Outlier €541.44 must be capped from cross_store_savings, got ${stats.cross_store_savings}`,
+  );
+
+  // 2. Offer-level M/W trailing gender suffixes & URL detection + inferGenderFromOffers
+  assertEq(offerMatchesGender("Nike Alphafly 3 M", "https://store.it/alphafly-3", "uomo"), true, "Trailing M matches uomo");
+  assertEq(offerMatchesGender("Nike Alphafly 3 W", "https://store.it/alphafly-3", "uomo"), false, "Trailing W rejected for uomo");
+  assertEq(offerMatchesGender("Nike Alphafly 3", "https://store.it/donna/alphafly-3", "donna"), true, "URL /donna/ matches donna");
+  assertEq(offerMatchesGender("Maglia Termica S-M", "https://store.it/maglia", "donna"), true, "Size S-M not treated as male gender");
+  assertEq(offerMatchesGender("Nike Alphafly 3 100m", "https://store.it/alphafly", "donna"), true, "100m must NOT trigger male flag");
+  assertEq(
+    inferGenderFromOffers(
+      [
+        { title: "Nike Alphafly 3 Uomo", url: "https://a.it/u" },
+        { title: "Nike Alphafly 3 Donna", url: "https://b.it/d" },
+      ],
+      null,
+    ),
+    "Uomo | Donna",
+    "Mixed Uomo + Donna offers infer 'Uomo | Donna'",
+  );
+
+  // 3. New product types + Italian verb 'calza' guard
+  assertEq(detectExplicitProductType("cuffie conduzione ossea corsa"), "headphones", "bone-conduction headphones detected");
+  assertEq(detectExplicitProductType("reggiseno sportivo corsa"), "sports_bra", "sports bra detected");
+  assertEq(detectExplicitProductType("ciabatte recupero post corsa"), "slides", "recovery slides detected");
+  assertEq(detectExplicitProductType("borsa palestra scarpe"), "bags", "gym bag detected");
+  assertEq(detectExplicitProductType("come calza nike pegasus"), "shoes", "Italian verb 'calza' must NOT trigger socks on Pegasus");
+  assertEq(detectExplicitProductType("come calza"), null, "Standalone Italian verb 'calza' returns null, not socks");
+
+  // 4. Brand collision safety (Polar color, Cube, Peak, Arena)
+  assertEq(extractBrand("Nike Maglia Polar/Black"), "Nike", "'Polar/Black' colorway is NOT brand Polar");
+  assertEq(brandMatchesFamily("Hoka", "Hoka Clifton 9", "On"), false, "Hoka Clifton 9 must NOT match excluded brand On");
+  assertEq(brandMatchesFamily("Salomon", "Salomon Speedcross 6", "On"), false, "Salomon must NOT match excluded brand On");
+
+  // 5. New use cases & stability beating max_cushion on pronatore + 85kg
+  assertEq(detectUseCase("scarpe running pronatore pesante 85kg", "shoes"), "stability", "stability beats max_cushion for pronatore 85kg");
+  assertEq(detectUseCase("scarpe comode per camminare tutto il giorno", "shoes"), "walking_comfort", "walking_comfort detected");
+  assertEq(detectUseCase("orologio gps con mappe offline", "gps_watch"), "trail_watch_maps", "trail_watch_maps detected");
+  assertEq(detectUseCase("calze compressione corsa", "socks"), "compression_socks", "compression_socks detected");
+  assertEq(detectUseCase("borraccia termica ciclismo", "hydration"), "cycling_bottle", "cycling_bottle detected");
+  assertEq(detectUseCase("abbigliamento termico sci uomo", null), "ski_thermal", "ski_thermal detected");
+
+  // 6. Ski binding blocked on Salomon XT 6 shoes
+  assertEq(
+    isProductCompatible(
+      { canonical_name: "Salomon Max 6 XT Attacco M10 Gw L80", brand: "Salomon", category: "shoes", best_price: 299, offers: [] },
+      "shoes",
+      "salomon xt 6",
+    ),
+    false,
+    "Ski binding rejected for Salomon XT 6 shoes query",
+  );
+
+  // 7. Fast-path residual guard: descriptive queries must NOT skip Stage-1
+  const fpDesc = evaluateDeterministicFastPath({
+    normalizedQuery: "scarpe comode per camminare tutto il giorno",
+    mode: "deep_dive",
+    isFollowUp: false,
+    categorySwitched: false,
+    pureQuestion: false,
+    broadeningFollowUp: false,
+    currentBrand: null,
+    allQueryBrandsCount: 0,
+    currentEntities: [],
+    currentExplicitPType: "shoes",
+    detProductType: "shoes",
+    hasExplicitFilterMutation: false,
+    hasPriorSubject: false,
+    needsModelResolution: false,
+  });
+  assertEq(fpDesc.skipStage1, false, "Descriptive walking query must NOT skip Stage-1");
 });

@@ -423,7 +423,7 @@ ARTICLE_PATTERNS: List[Tuple[str, List[str]]] = [
         r"\bjuan\s+lebron\b(?!.*\b(?:scarp|shoes?|bors|zain|paletero|magli|short|calz|t-?shirt|trucker|cappellin)\b)",
         r"\bpickleball\b(?!.*\b(?:pallin|ball|borsa|zaino|scarp)\b)",
         r"\b(?:vertex|hack|at10|ml10|metalbone|adipower|technical\s+viper|air\s+viper|counter\s+viper)\b(?!.*\b(?:scarp|shoes?|vibram|bors|zain|paletero|magli|short|calz)\b)",
-        r"\bpadel\b(?!.*\b(?:pallin[ae]|ball|tub[oi]|overgrip|grip|nastro|tape|protezione|bors[ae]|borson|zain[oi]|paletero|wallet|scarp[ae]|shoes?|magli[ae]|short|pantalon|calz[ae]|cappellin|visier|telo|asciugaman|portachiavi|polsin|fascia)\b)",
+        r"(?<!\bslam\s)(?<!\bsonicsmash\s)(?<!\bcrazyquick\s)(?<!\bjet\s)\bpadel\b(?!.*\b(?:pallin[ae]|ball|tub[oi]|overgrip|grip|nastro|tape|protezione|bors[ae]|borson|zain[oi]|paletero|wallet|scarp[ae]|shoes?|magli[ae]|short|pantalon|calz[ae]|cappellin|visier|telo|asciugaman|portachiavi|polsin|fascia|sonicsmash|slam\s+padel|vibram|clay|all[\s-]*court|tutte[\s-]*superfici|crazyquick|jet\s+mach|jet\s+viva|solution\s+speed|gel[\s-]*challenger|gel[\s-]*game)\b)",
     ]),
     ("tennis", [
         r"\bracchett[ae]\s*(?:da\s*)?tennis\b", r"\btelaio\s+tennis\b",
@@ -513,7 +513,7 @@ ARTICLE_PATTERNS: List[Tuple[str, List[str]]] = [
         r"\btrainers?\b", r"\bplimsolls?\b", r"\bslip[\s-]*ons?\b", r"\bmocassins?\b", r"\bloafers?\b", r"\bmules?\b", r"\bclogs?\b",
         r"\bstival[ie]\b", r"\bstivalett[oi]\b", r"\bchiodat[ae]\b",
         r"\bscarpon[ie]\b", r"\bscarpett[ae]\b", r"\bcharged\s+vantage\b", r"\bbig3\b",
-        r"\b(?:adistar|superstar|stan\s+smith|gazelle|samba|spezial|bw[\s-]*army|handball|campus|forum|sl[\s-]*72|cortez|blazer|killshot|club[\s-]*c|speedcat|palermo|suede|rs[\s-]*x|shox|air\s+max|air\s+force|air\s+jordan\s+\d+|jordan\s+\d+|vomero|pegasus|structure\s+(?:\d{2}|plus)|mind\s*001|zoom\s+fly|rival\s+fly|winflo|ultraboost|supernova|adizero|boston|duramo|runfalcon|galaxy|hyperboost|hyperwarp|velociti|kype|morelia|chuck\s+taylor|all\s+star|slip[\s-]*ins|suola|gel[\s-]?(?:nimbus|kayano|cumulus|pulse|excite|contend|venture|sonoma|trabuco|resolution|nyc|1130)|gt[\s-]?(?:1000|2000)|noosa\s+tri|novablast|superblast|court\s*ff|solution\s+speed|barricade|madrix|wave\s+(?:rider|sky|inspire|horizon|rebellion|daichi)|clifton|bondi|rincon|arahi|speedgoat|mach\s*\d|ghost\s*\d+|glycerin|adrenaline|cascadia|endorphin|kinvara|peregrine|triumph|cloudmonster|cloudsurfer|cloudrunner|cloudboom|cloudstratus|cloudflow|rebel\s*v\d|1080|880|860|574|550|990|9060|1906|2002r|xt[\s-]*6|hierro|deviate\s+nitro|velocity\s+nitro|magnify\s+nitro|foreverrun|lone\s+peak|torin|olympus|bushido|ultra\s+raptor|speedcross|sense\s+ride|supertrac|kinabalu|pursuit\s+ride|spectur|alphafly|vaporfly|metaspeed|zoom\s+victory|nike\s+victory)\b"
+        r"\b(?:adistar|superstar|stan\s+smith|gazelle|samba|spezial|bw[\s-]*army|handball|campus|forum|sl[\s-]*72|cortez|blazer|killshot|club[\s-]*c|speedcat|palermo|suede|rs[\s-]*x|shox|air\s+max|air\s+force|air\s+jordan\s+\d+|jordan\s+\d+|vomero|pegasus|structure\s+(?:\d{2}|plus)|mind\s*001|zoom\s+fly|rival\s+fly|winflo|ultraboost|supernova|adizero|boston|duramo|runfalcon|galaxy|hyperboost|hyperwarp|velociti|kype|morelia|chuck\s+taylor|all\s+star|slip[\s-]*ins|suola|gel[\s-]?(?:nimbus|kayano|cumulus|pulse|excite|contend|venture|sonoma|trabuco|resolution|nyc|1130)|gt[\s-]?(?:1000|2000)|noosa\s+tri|novablast|superblast|court\s*ff|solution\s+speed|barricade|madrix|wave\s+(?:rider|sky|inspire|horizon|rebellion|daichi|lightning|momentum)|clifton|bondi|rincon|arahi|speedgoat|mach\s*\d|ghost\s*\d+|glycerin|adrenaline|cascadia|endorphin|kinvara|peregrine|triumph|cloudmonster|cloudsurfer|cloudrunner|cloudboom|cloudstratus|cloudflow|cloud\s*6|rebel\s*v\d|1080|880|860|574|550|990|9060|1906|2002r|xt[\s-]*6|hierro|deviate\s+nitro|velocity\s+nitro|magnify\s+nitro|foreverrun|lone\s+peak|torin|olympus|bushido|ultra\s+raptor|speedcross|sense\s+ride|ultra\s+glide|prodigio|experience\s+wild|fwd\s+via|roger\s+pro|sonicsmash|slam\s+padel|supertrac|kinabalu|pursuit\s+ride|spectur|alphafly|vaporfly|metaspeed|zoom\s+victory|nike\s+victory)\b"
     ])
 ]
 
@@ -1672,7 +1672,19 @@ class ProductNormalizer:
 
                 sample_offer = max(cluster_offers, key=lambda o: len(o.title))
                 brand = cls.extract_brand(sample_offer.title, sample_offer.brand)
-                gender = cls.extract_gender(sample_offer.title, sample_offer.url)
+                offer_genders = {cls.extract_gender(o.title, o.url) for o in cluster_offers}
+                has_uomo = any(g in ("Uomo", "Uomo | Donna") for g in offer_genders)
+                has_donna = any(g in ("Donna", "Uomo | Donna") for g in offer_genders)
+                if has_uomo and has_donna:
+                    gender = "Uomo | Donna"
+                elif has_uomo:
+                    gender = "Uomo"
+                elif has_donna:
+                    gender = "Donna"
+                elif "Junior" in offer_genders:
+                    gender = "Junior"
+                else:
+                    gender = "Unisex"
                 art_type = cls.detect_article_type(sample_offer.title)
 
                 # Canonical Name Generation

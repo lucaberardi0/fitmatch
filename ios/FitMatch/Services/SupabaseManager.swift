@@ -4428,7 +4428,7 @@ class SupabaseManager: ObservableObject {
                 let prices = formattedOffers.map { $0.price }
                 let minP = prices.min() ?? 0.0
                 let maxP = prices.max() ?? minP
-                let savings = prices.count > 1 ? max(0.0, maxP - minP) : 0.0
+                let savings = MatchedProduct.safeCrossStoreSavings(for: formattedOffers, bestPrice: minP) ?? 0.0
                 let isValidImg: (String?) -> Bool = { raw in
                     guard let s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return false }
                     let low = s.lowercased()

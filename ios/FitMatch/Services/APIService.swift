@@ -1,5 +1,32 @@
 import Foundation
 
+extension MatchedProduct {
+    /// Outlier-safe cross-store savings computed across per-store minimum prices.
+    static func safeCrossStoreSavings(for offers: [Offer], bestPrice: Double) -> Double? {
+        guard bestPrice > 0 else { return nil }
+        var storeBest: [String: Double] = [:]
+        for o in offers {
+            let sid = o.store_id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !sid.isEmpty, o.price > 0, o.price.isFinite else { continue }
+            if let prev = storeBest[sid] {
+                if o.price < prev { storeBest[sid] = o.price }
+            } else {
+                storeBest[sid] = o.price
+            }
+        }
+        guard storeBest.count >= 2 else { return nil }
+        let sorted = storeBest.values.sorted()
+        let medianPrice = sorted[sorted.count / 2]
+        let minStorePrice = sorted[0]
+        let upperCap = max(medianPrice * 1.85, minStorePrice * 2.15)
+        let sane = sorted.filter { $0 <= upperCap }
+        let safeMax = sane.count >= 2 ? sane[sane.count - 1] : minStorePrice
+        let diff = safeMax - bestPrice
+        guard diff > 0.99, diff <= bestPrice * 1.5 else { return nil }
+        return (diff * 100).rounded() / 100
+    }
+}
+
 @MainActor
 class APIService: ObservableObject {
     static let shared = APIService()
@@ -278,6 +305,7 @@ class APIService: ObservableObject {
         category: String?,
         store: String?,
         contextQuery: String?,
+        contextState: ChatSessionContextState? = nil,
         preferredSize: String?,
         preferredGender: String? = nil,
         userSports: [String] = [],
@@ -287,7 +315,15 @@ class APIService: ObservableObject {
         let pg = (preferredGender ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let sp = userSports.map { $0.lowercased() }.sorted().joined(separator: ",")
         let br = userBrands.map { $0.lowercased() }.sorted().joined(separator: ",")
-        return "\(cleanQuery)_\(mode ?? "auto")_\(maxPrice ?? 0)_\(size ?? "")_\(category ?? "")_\(store ?? "")_\(contextQuery ?? "")_\(preferredSize ?? "")_\(pg)_\(sp)_\(br)"
+        let ctxSig: String
+        if let ctx = contextState {
+            let exB = (ctx.excluded_brands ?? []).sorted().joined(separator: ",")
+            let exS = (ctx.excluded_stores ?? []).sorted().joined(separator: ",")
+            ctxSig = "\(ctx.brand ?? "")|\(ctx.product_type ?? "")|\(ctx.gender ?? "")|\(ctx.size ?? "")|\(ctx.max_price ?? 0)|\(ctx.min_price ?? 0)|\(ctx.color ?? "")|\(ctx.store ?? "")|\(ctx.sort_by ?? "")|\(ctx.free_shipping ?? false)|\(ctx.on_sale ?? false)|\(ctx.last_response_kind ?? "")|\(exB)|\(exS)"
+        } else {
+            ctxSig = ""
+        }
+        return "\(cleanQuery)_\(mode ?? "auto")_\(maxPrice ?? 0)_\(size ?? "")_\(category ?? "")_\(store ?? "")_\(contextQuery ?? "")_\(ctxSig)_\(preferredSize ?? "")_\(pg)_\(sp)_\(br)"
     }
 
     private var edgeFunctionsBaseURL: String {
@@ -486,6 +522,7 @@ class APIService: ObservableObject {
             category: category,
             store: store,
             contextQuery: contextQuery,
+            contextState: contextState,
             preferredSize: preferredSize,
             preferredGender: preferredGender,
             userSports: userSports,
@@ -595,7 +632,6 @@ class APIService: ObservableObject {
                         )
                     }
                 }
-                smartSearchCache[cacheKey] = (directFallback, Date().addingTimeInterval(600))
                 return directFallback
             }
             throw error
@@ -613,6 +649,9 @@ class APIService: ObservableObject {
         size: String? = nil,
         store: String? = nil,
         preferredSize: String? = nil,
+        preferredGender: String? = nil,
+        userSports: [String] = [],
+        userBrands: [String] = [],
         limit: Int = 30
     ) async throws -> SmartSearchLoadMoreResponse {
         guard let url = URL(string: "\(SupabaseManager.shared.projectURL)/functions/v1/smart-search") else {
@@ -630,6 +669,9 @@ class APIService: ObservableObject {
         if let sz = size, !sz.isEmpty { payload["size"] = sz }
         if let st = store, !st.isEmpty { payload["store"] = st }
         if let ps = preferredSize, !ps.isEmpty { payload["preferred_size"] = ps }
+        if let pg = preferredGender, !pg.isEmpty { payload["preferred_gender"] = pg }
+        if !userSports.isEmpty { payload["user_sports"] = userSports }
+        if !userBrands.isEmpty { payload["user_brands"] = userBrands }
         if let ctx = contextState,
            let ctxData = try? JSONEncoder().encode(ctx),
            let ctxObj = try? JSONSerialization.jsonObject(with: ctxData) as? [String: Any] {
@@ -678,6 +720,7 @@ class APIService: ObservableObject {
             category: category,
             store: store,
             contextQuery: contextQuery,
+            contextState: contextState,
             preferredSize: preferredSize,
             preferredGender: preferredGender,
             userSports: userSports,
@@ -690,7 +733,7 @@ class APIService: ObservableObject {
                 id: "cache",
                 status: .done,
                 title: "Risultati già pronti in memoria",
-                detail: "\(cached.response.results.count) modelli verificati",
+                detail: cached.response.results.count == 1 ? "1 modello verificato" : "\(cached.response.results.count) modelli verificati",
                 elapsedMs: 1
             ))
             if let sid = sessionId, !sid.isEmpty, let did = deviceId, !did.isEmpty {
@@ -1249,8 +1292,9 @@ class APIService: ObservableObject {
         var compCards: [ComparativeSpecCard] = []
         for p in prods.prefix(3) {
             let strength: String
-            if p.offers.count > 1, let sav = p.cross_store_savings, sav > 0 {
-                strength = "Confrontato in \(p.offers.count) store (risparmi € \(Int(sav)))"
+            let storeCount = p.distinctStoreCount
+            if storeCount > 1, let sav = p.cross_store_savings, sav > 0 {
+                strength = "Confrontato in \(storeCount) negozi (risparmi € \(Int(sav)))"
             } else {
                 strength = String(format: "Miglior prezzo verificato a € %.2f", p.best_price ?? 0)
             }
@@ -1263,12 +1307,13 @@ class APIService: ObservableObject {
             ))
         }
 
+        let topStores = topProd.distinctStoreCount
         let spotlight = SpotlightRecommendation(
             product: topProd,
             badge_text: (topProd.cross_store_savings ?? 0) > 10 ? "Miglior Risparmio" : "Miglior Scelta",
             highlights: [
                 String(format: "Miglior offerta a partire da € %.2f", topProd.best_price ?? 0),
-                topProd.offers.count > 1 ? "Confrontato tra \(topProd.offers.count) negozi specializzati" : "Disponibilità immediata verificata",
+                topStores > 1 ? "Confrontato tra \(topStores) negozi specializzati" : "Disponibilità immediata verificata",
                 "Spedizione e prezzi aggiornati in tempo reale"
             ]
         )
@@ -1649,23 +1694,35 @@ class APIService: ObservableObject {
                     o.price <= maxP + 0.01 && (floorP == nil || o.price >= floorP! - 0.01)
                 }
                 guard !okOffers.isEmpty else { return nil }
-                let minPriceVal = okOffers.map(\.price).min() ?? prod.best_price
-                let maxPriceVal = okOffers.map(\.price).max() ?? prod.highest_price
+                let minPriceVal = okOffers.map(\.price).min() ?? prod.best_price ?? 0.0
+                let maxPriceVal = okOffers.map(\.price).max() ?? minPriceVal
+                let safeSavings = MatchedProduct.safeCrossStoreSavings(for: okOffers, bestPrice: minPriceVal)
                 return MatchedProduct(
                     id_val: prod.id,
                     canonical_name: prod.canonical_name,
                     brand: prod.brand,
+                    category: prod.category,
                     image_url: prod.image_url,
                     gallery_images: prod.gallery_images,
                     gender: prod.gender,
                     offers: okOffers,
                     best_price: minPriceVal,
                     highest_price: maxPriceVal,
-                    cross_store_savings: prod.cross_store_savings
+                    cross_store_savings: safeSavings
                 )
             }
-            let filteredResults = response.results.compactMap(filterProduct)
-            if filteredResults.count == response.results.count {
+            var anyOfferChanged = false
+            let filteredResults: [MatchedProduct] = response.results.compactMap { prod in
+                guard let filtered = filterProduct(prod) else {
+                    anyOfferChanged = true
+                    return nil
+                }
+                if filtered.offers.count != prod.offers.count {
+                    anyOfferChanged = true
+                }
+                return filtered
+            }
+            if !anyOfferChanged && filteredResults.count == response.results.count {
                 return response
             }
             let filteredSections = response.curated_sections?.compactMap { sec -> CuratedProductSection? in
@@ -1876,8 +1933,9 @@ class APIService: ObservableObject {
                 compIds.insert(p.id)
                 let ideal = cleanedComps.isEmpty ? "Scelta principale per rapporto qualità/prezzo" : "Alternativa tecnica \(p.brand ?? "")".trimmingCharacters(in: .whitespaces)
                 let strength: String
-                if p.offers.count > 1, let sav = p.cross_store_savings, sav > 0 {
-                    strength = "Confrontato in \(p.offers.count) store (risparmi € \(Int(sav)))"
+                let storeCount = p.distinctStoreCount
+                if storeCount > 1, let sav = p.cross_store_savings, sav > 0 {
+                    strength = "Confrontato in \(storeCount) negozi (risparmi € \(Int(sav)))"
                 } else {
                     strength = String(format: "Miglior prezzo verificato a € %.2f", p.best_price ?? 0)
                 }
@@ -1896,7 +1954,7 @@ class APIService: ObservableObject {
         var cleanedSpotlight = response.spotlight
         if let spot = cleanedSpotlight, !isProductCompatible(spot.product, with: kind) {
             let bestP = finalResults[0]
-            let numStores = max(1, bestP.offers.count)
+            let numStores = max(1, bestP.distinctStoreCount)
             let hl3 = numStores > 1
                 ? "Prezzo più basso confrontato tra \(numStores) negozi ufficiali"
                 : String(format: "Miglior offerta verificata a € %.2f", bestP.best_price ?? 0)

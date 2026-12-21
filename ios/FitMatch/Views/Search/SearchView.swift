@@ -74,6 +74,8 @@ struct SearchView: View {
     @State private var isLoadingMoreClassic: Bool = false
     @State private var activeContextState: ChatSessionContextState? = nil
     @State private var loadMoreErrorMessage: String? = nil
+    @State private var loadMoreTask: Task<Void, Never>? = nil
+    @State private var suppressProfileDefaultsOnce: Bool = false
 
     // Live Catalog Autocomplete
     @State private var liveAutocompleteSuggestions: [String] = []
@@ -178,40 +180,59 @@ struct SearchView: View {
     }
 
     var filteredAndSortedResults: [MatchedProduct] {
-        var list = searchResults
+        let hasOfferFilter = selectedFilterCountry != nil
+            || (selectedStore != nil && selectedStore != "Tutti")
+            || (overrideMaxPrice != nil && (overrideMaxPrice ?? 0) > 0)
+            || classicFreeShippingOnly
+            || classicOnSaleOnly
 
-        if let country = selectedFilterCountry {
-            let target = country.uppercased()
-            list = list.filter { prod in
-                prod.offers.contains { off in
-                    DynamicCatalogRegistry.shared.storeCountry(for: off.store_id, storeName: off.store_name) == target
+        var list: [MatchedProduct]
+        if !hasOfferFilter {
+            list = searchResults
+        } else {
+            list = searchResults.compactMap { prod in
+                let surviving = prod.offers.filter { off in
+                    if let country = selectedFilterCountry {
+                        let target = country.uppercased()
+                        if DynamicCatalogRegistry.shared.storeCountry(for: off.store_id, storeName: off.store_name) != target {
+                            return false
+                        }
+                    }
+                    if let st = selectedStore, st != "Tutti" {
+                        if !off.store_name.lowercased().contains(st.lowercased()) {
+                            return false
+                        }
+                    }
+                    if let maxP = overrideMaxPrice, maxP > 0, off.price > maxP + 0.01 {
+                        return false
+                    }
+                    if classicFreeShippingOnly && !off.isFreeShipping {
+                        return false
+                    }
+                    if classicOnSaleOnly {
+                        let isSale = (off.discount_pct ?? 0) >= 5 || ((off.original_price ?? 0) > off.price + 1)
+                        if !isSale { return false }
+                    }
+                    return true
                 }
-            }
-        }
-
-        if let st = selectedStore, st != "Tutti" {
-            list = list.filter { prod in
-                prod.offers.contains { $0.store_name.lowercased().contains(st.lowercased()) }
-            }
-        }
-
-        if let maxP = overrideMaxPrice, maxP > 0 {
-            list = list.filter { prod in
-                (prod.best_price ?? Double.infinity) <= maxP + 0.01
-            }
-        }
-
-        if classicFreeShippingOnly {
-            list = list.filter { prod in
-                prod.offers.contains { ($0.shipping_cost ?? 99) <= 0.01 }
-            }
-        }
-
-        if classicOnSaleOnly {
-            list = list.filter { prod in
-                prod.offers.contains { o in
-                    (o.discount_pct ?? 0) >= 5 || ((o.original_price ?? 0) > o.price + 1)
-                }
+                guard !surviving.isEmpty else { return nil }
+                if surviving.count == prod.offers.count { return prod }
+                let minP = surviving.map(\.price).min() ?? prod.best_price ?? 0.0
+                let maxP = surviving.map(\.price).max() ?? minP
+                let safeSavings = MatchedProduct.safeCrossStoreSavings(for: surviving, bestPrice: minP)
+                return MatchedProduct(
+                    id_val: prod.id,
+                    canonical_name: prod.canonical_name,
+                    brand: prod.brand,
+                    category: prod.category,
+                    image_url: prod.image_url,
+                    gallery_images: prod.gallery_images,
+                    gender: prod.gender,
+                    offers: surviving,
+                    best_price: minP,
+                    highest_price: maxP,
+                    cross_store_savings: safeSavings
+                )
             }
         }
 
@@ -1370,7 +1391,7 @@ struct SearchView: View {
                 stickyFollowUpInputBar
                     .zIndex(25)
             } else if !isLoading && !filteredAndSortedResults.isEmpty {
-                SearchBottomFadeScrim(height: 228, solidStartLocation: 0.24)
+                SearchBottomFadeScrim(height: 188, solidStartLocation: 0.16)
                     .zIndex(15)
                 classicFloatingAiTeaserBar
                     .zIndex(25)
@@ -1380,17 +1401,37 @@ struct SearchView: View {
     }
 
     private func plainTeaserPreviewText() -> String {
+        let current = filteredAndSortedResults
+        let hasLocalFilter = selectedFilterCountry != nil
+            || (selectedStore != nil && selectedStore != "Tutti")
+            || (overrideMaxPrice != nil && (overrideMaxPrice ?? 0) > 0)
+            || classicFreeShippingOnly
+            || classicOnSaleOnly
         let cleaned = conversationalSummary
             .replacingOccurrences(of: "**", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let raw: String
-        if !cleaned.isEmpty {
-            raw = cleaned
-        } else {
+        if !isDeepDiveMode || hasLocalFilter || cleaned.isEmpty {
+            let st = searchDepthStats(for: current)
+            let offLabel = st.offers == 1 ? "offerta" : "offerte"
+            let storeLabel = st.stores == 1 ? "negozio" : "negozi"
             let qTitle = rootQuery.isEmpty ? searchText : rootQuery
-            raw = "Ho trovato \(filteredAndSortedResults.count) offerte per \(qTitle)"
+            if st.models == 0 {
+                raw = "Nessuna offerta attiva per \(qTitle)"
+            } else if let minP = current.compactMap(\.best_price).min(), minP > 0 {
+                let priceStr = ShopPriceFormat.format(minP)
+                if st.stores > 1 {
+                    raw = "Ho trovato \(st.offers) \(offLabel) da \(priceStr) su \(st.stores) \(storeLabel)"
+                } else {
+                    raw = "Ho trovato \(st.offers) \(offLabel) per \(qTitle) da \(priceStr)"
+                }
+            } else {
+                raw = "Ho trovato \(st.offers) \(offLabel) per \(qTitle)"
+            }
+        } else {
+            raw = cleaned
         }
-        let maxLen = 58
+        let maxLen = 62
         guard raw.count > maxLen else { return raw }
         let prefix = String(raw.prefix(maxLen))
         if let lastSpace = prefix.lastIndex(of: " "), prefix.distance(from: prefix.startIndex, to: lastSpace) >= 34 {
@@ -1945,6 +1986,7 @@ struct SearchView: View {
                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             self.searchResults = turn.searchResults
                             self.userForcedClassicMode = true
+                            self.showAgentSheetFromClassic = false
                             withAnimation(.easeInOut(duration: 0.22)) {
                                 self.isDeepDiveMode = false
                             }
@@ -3181,6 +3223,52 @@ struct SearchView: View {
         .zIndex(10)
     }
 
+    private var classicResultsFooter: some View {
+        VStack(spacing: 10) {
+            Text(filteredAndSortedResults.count == 1 ? "Mostrato 1 prodotto" : "Mostrati \(filteredAndSortedResults.count) prodotti")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(.shopTextMuted)
+
+            if let lmErr = loadMoreErrorMessage {
+                Text(lmErr)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(.red.opacity(0.85))
+                    .multilineTextAlignment(.center)
+            }
+
+            if hasMoreClassicResults {
+                Button(action: {
+                    loadMoreClassicResults()
+                }) {
+                    HStack(spacing: 8) {
+                        if isLoadingMoreClassic {
+                            ProgressView()
+                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                .scaleEffect(0.85)
+                            Text("Caricamento...")
+                        } else {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                            Text("Carica altri prodotti")
+                        }
+                    }
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 22)
+                    .frame(height: 44)
+                    .background(Color.shopPurple)
+                    .clipShape(Capsule())
+                    .shadow(color: Color.shopPurple.opacity(0.22), radius: 6, x: 0, y: 3)
+                }
+                .disabled(isLoadingMoreClassic)
+                .buttonStyle(PlainButtonStyle())
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 16)
+        .padding(.bottom, 228)
+    }
+
     // MARK: - Classic Mode: Main Content View (Screenshot 4)
     private var classicContentView: some View {
         Group {
@@ -3208,18 +3296,32 @@ struct SearchView: View {
             } else if !filteredAndSortedResults.isEmpty {
                 let isClassicResultsActive = tabCoordinator.selectedTab == 1 && hasSearched && !isDeepDiveMode
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        searchDepthAndModeBar(for: filteredAndSortedResults)
-                            .padding(.top, 10)
-                            .padding(.bottom, 6)
+                    if resultsViewMode == .allOffers {
+                        VStack(alignment: .leading, spacing: 0) {
+                            searchDepthAndModeBar(for: filteredAndSortedResults)
+                                .padding(.top, 10)
+                                .padding(.bottom, 6)
 
-                        if resultsViewMode == .allOffers {
                             explodedOffersGrid(for: filteredAndSortedResults)
                                 .padding(.top, 4)
-                        } else {
-                            if filteredAndSortedResults.count <= 4,
-                               let hero = filteredAndSortedResults.first,
-                               hero.offers.count >= 2 {
+
+                            classicResultsFooter
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .shopScrollToTopAnchor(triggerToken: classicScrollToTopToken, isActive: isClassicResultsActive)
+                    } else {
+                        let showHero = filteredAndSortedResults.count <= 4
+                            && (filteredAndSortedResults.first?.offers.count ?? 0) >= 2
+                        let listItems = showHero
+                            ? Array(filteredAndSortedResults.dropFirst())
+                            : filteredAndSortedResults
+
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            searchDepthAndModeBar(for: filteredAndSortedResults)
+                                .padding(.top, 10)
+                                .padding(.bottom, 6)
+
+                            if showHero, let hero = filteredAndSortedResults.first {
                                 ShopHeroComparisonCard(
                                     product: hero,
                                     onTap: {
@@ -3237,12 +3339,8 @@ struct SearchView: View {
                                 .padding(.bottom, 8)
                             }
 
-                            let listItems = (filteredAndSortedResults.count <= 4 && (filteredAndSortedResults.first?.offers.count ?? 0) >= 2)
-                                ? Array(filteredAndSortedResults.dropFirst())
-                                : filteredAndSortedResults
-
-                            LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(Array(listItems.enumerated()), id: \.element.id) { idx, item in
+                            ForEach(Array(listItems.enumerated()), id: \.element.id) { idx, item in
+                                VStack(alignment: .leading, spacing: 0) {
                                     ShopOfficialProductCard(product: item)
                                         .padding(.vertical, 8)
 
@@ -3251,68 +3349,17 @@ struct SearchView: View {
                                             .opacity(0.45)
                                     }
                                 }
+                                .padding(.horizontal, 16)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 4)
+
+                            classicResultsFooter
                         }
-
-                        // Classic Mode Footer & "Carica altri" Pagination
-                        VStack(spacing: 10) {
-                            Text("Mostrati \(filteredAndSortedResults.count) prodotti")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(.shopTextMuted)
-
-                            if let lmErr = loadMoreErrorMessage {
-                                Text(lmErr)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundColor(.red.opacity(0.85))
-                                    .multilineTextAlignment(.center)
-                            }
-
-                            if hasMoreClassicResults {
-                                Button(action: {
-                                    loadMoreClassicResults()
-                                }) {
-                                    HStack(spacing: 8) {
-                                        if isLoadingMoreClassic {
-                                            ProgressView()
-                                                .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                                .scaleEffect(0.85)
-                                            Text("Caricamento...")
-                                        } else {
-                                            Image(systemName: "plus.circle.fill")
-                                                .font(.system(size: 14, weight: .semibold))
-                                            Text("Carica altri prodotti")
-                                        }
-                                    }
-                                    .font(.system(size: 14, weight: .bold))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 22)
-                                    .frame(height: 44)
-                                    .background(Color.shopPurple)
-                                    .clipShape(Capsule())
-                                    .shadow(color: Color.shopPurple.opacity(0.22), radius: 6, x: 0, y: 3)
-                                }
-                                .disabled(isLoadingMoreClassic)
-                                .buttonStyle(PlainButtonStyle())
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 16)
-                        .padding(.bottom, 180)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .shopScrollToTopAnchor(triggerToken: classicScrollToTopToken, isActive: isClassicResultsActive)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .shopScrollToTopAnchor(triggerToken: classicScrollToTopToken, isActive: isClassicResultsActive)
                 }
+                .contentMargins(.bottom, 168, for: .scrollIndicators)
                 .scrollDismissesKeyboard(.interactively)
-                .simultaneousGesture(
-                    TapGesture().onEnded {
-                        if isFollowUpFieldFocused || isSearchFieldFocused {
-                            hideAllKeyboards()
-                        }
-                    }
-                )
                 .onReceive(tabCoordinator.scrollToTopPublisher) { event in
                     guard event.tab == 1, isClassicResultsActive else { return }
                     classicScrollToTopToken = event.token
@@ -3437,6 +3484,8 @@ struct SearchView: View {
             classicOnSaleOnly = false
             hasMoreClassicResults = false
             isLoadingMoreClassic = false
+            loadMoreTask?.cancel()
+            loadMoreTask = nil
             activeContextState = nil
             loadMoreErrorMessage = nil
             liveAutocompleteSuggestions = []
@@ -3646,6 +3695,8 @@ struct SearchView: View {
             userForcedClassicMode = false
             hasMoreClassicResults = false
             isLoadingMoreClassic = false
+            loadMoreTask?.cancel()
+            loadMoreTask = nil
             activeContextState = nil
             loadMoreErrorMessage = nil
         }
@@ -3671,8 +3722,12 @@ struct SearchView: View {
         let sz = selectedSize
         let st = selectedStore
         let prefSz = preferredSizeForCurrentSearch(query: baseQuery, context: lastContextQuery)
+        let prefGender = prefs.preferences.preferredGender.trimmingCharacters(in: .whitespacesAndNewlines)
+        let userSports = prefs.preferences.selectedSports
+        let userBrands = prefs.preferences.favoriteBrands
 
-        Task {
+        loadMoreTask?.cancel()
+        loadMoreTask = Task {
             do {
                 let pageRes = try await APIService.shared.loadMoreSmartSearch(
                     query: baseQuery,
@@ -3683,9 +3738,20 @@ struct SearchView: View {
                     size: sz,
                     store: st,
                     preferredSize: prefSz.isEmpty ? nil : prefSz,
+                    preferredGender: prefGender.isEmpty ? nil : prefGender,
+                    userSports: userSports,
+                    userBrands: userBrands,
                     limit: 30
                 )
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    let activeBase = self.rootQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? self.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        : self.rootQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard activeBase.lowercased() == baseQuery.lowercased() else {
+                        self.isLoadingMoreClassic = false
+                        return
+                    }
                     let uniqueNew = pageRes.results.filter { item in
                         let k = item.id_val ?? item.id
                         return !existingKeys.contains(k)
@@ -3693,10 +3759,19 @@ struct SearchView: View {
                     withAnimation(.easeOut(duration: 0.22)) {
                         self.searchResults.append(contentsOf: uniqueNew)
                     }
+                    if !uniqueNew.isEmpty, !self.conversationTurns.isEmpty {
+                        let lastIdx = self.conversationTurns.count - 1
+                        let existingTurnKeys = Set(self.conversationTurns[lastIdx].searchResults.map { $0.id_val ?? $0.id })
+                        let toAppend = uniqueNew.filter { !existingTurnKeys.contains($0.id_val ?? $0.id) }
+                        if !toAppend.isEmpty {
+                            self.conversationTurns[lastIdx].searchResults.append(contentsOf: toAppend)
+                        }
+                    }
                     self.hasMoreClassicResults = !uniqueNew.isEmpty && (pageRes.has_more ?? false)
                     self.isLoadingMoreClassic = false
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
                     self.isLoadingMoreClassic = false
                     self.loadMoreErrorMessage = "Impossibile caricare altri prodotti. Riprova."
@@ -3708,6 +3783,38 @@ struct SearchView: View {
     private func removeFilterChip(_ chip: SmartSearchChip) {
         guard !isLoading && !isFollowUpLoading else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if let ctx = activeContextState {
+            activeContextState = ChatSessionContextState(
+                subject_query: ctx.subject_query,
+                last_query: ctx.last_query,
+                last_keywords: ctx.last_keywords,
+                entity_tokens: ctx.entity_tokens,
+                product_type: ctx.product_type,
+                use_case: ctx.use_case,
+                semantic_query: ctx.semantic_query,
+                brand: chip.param_key == "brand" ? nil : ctx.brand,
+                excluded_brands: (chip.param_key == "excluded_brand" || chip.param_key == "all") ? nil : ctx.excluded_brands,
+                sub_brand: chip.param_key == "brand" ? nil : ctx.sub_brand,
+                category: ctx.category,
+                gender: chip.param_key == "gender" ? nil : ctx.gender,
+                max_price: (chip.param_key == "max_price") ? nil : ctx.max_price,
+                min_price: (chip.param_key == "min_price") ? nil : ctx.min_price,
+                size: chip.param_key == "size" ? nil : ctx.size,
+                sizes: chip.param_key == "size" ? nil : ctx.sizes,
+                color: chip.param_key == "color" ? nil : ctx.color,
+                store: chip.param_key == "store" ? nil : ctx.store,
+                excluded_stores: chip.param_key == "excluded_store" ? nil : ctx.excluded_stores,
+                excluded_features: chip.param_key == "excluded_feature" ? nil : ctx.excluded_features,
+                sort_by: chip.param_key == "sort_by" ? nil : ctx.sort_by,
+                free_shipping: chip.param_key == "free_shipping" ? false : ctx.free_shipping,
+                on_sale: (chip.param_key == "on_sale" || chip.param_key == "min_discount") ? false : ctx.on_sale,
+                min_discount: (chip.param_key == "on_sale" || chip.param_key == "min_discount") ? nil : ctx.min_discount,
+                features: ctx.features,
+                last_sub_queries: ctx.last_sub_queries,
+                recommended_models: ctx.recommended_models,
+                last_response_kind: ctx.last_response_kind
+            )
+        }
         let resetQuery: String
         switch chip.param_key {
         case "max_price", "min_price":
@@ -3715,8 +3822,10 @@ struct SearchView: View {
             resetQuery = "Rimuovi limite di prezzo"
         case "size":
             selectedSize = nil
+            suppressProfileDefaultsOnce = true
             resetQuery = "Tutte le taglie"
         case "gender":
+            suppressProfileDefaultsOnce = true
             resetQuery = "Tutti i generi"
         case "color":
             resetQuery = "Tutti i colori"
@@ -3736,6 +3845,7 @@ struct SearchView: View {
         case "sort_by":
             resetQuery = "Ordine consigliato"
         default:
+            suppressProfileDefaultsOnce = true
             resetQuery = "Rimuovi tutti i filtri"
         }
         handleSearchOrComparison(query: resetQuery, isFollowUp: true)
@@ -4024,8 +4134,10 @@ struct SearchView: View {
 
         let requestedMode = explicitModeOverride ?? ((keepClassicMode || (userForcedClassicMode && !showAgentSheetFromClassic && !isFollowUp)) ? "classic" : nil)
         let activeSid = ignorePriorContext ? nil : currentSessionId
-        let prefSize = preferredSizeForCurrentSearch(query: query, context: activeContext)
-        let prefGender = prefs.preferences.preferredGender.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suppressDefaults = suppressProfileDefaultsOnce
+        suppressProfileDefaultsOnce = false
+        let prefSize = suppressDefaults ? "" : preferredSizeForCurrentSearch(query: query, context: activeContext)
+        let prefGender = suppressDefaults ? "" : prefs.preferences.preferredGender.trimmingCharacters(in: .whitespacesAndNewlines)
         let userSports = prefs.preferences.selectedSports
         let userBrands = prefs.preferences.favoriteBrands
 
@@ -5080,8 +5192,8 @@ struct ShopComparativeCard: View {
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundColor(Color(red: 110/255, green: 110/255, blue: 120/255))
                                 .lineLimit(1)
-                            if card.product.offers.count > 1 {
-                                Text("• \(card.product.offers.count) negozi")
+                            if card.product.distinctStoreCount > 1 {
+                                Text("• \(card.product.distinctStoreCount) negozi")
                                     .font(.system(size: 10.5, weight: .bold))
                                     .foregroundColor(.shopPurple)
                             }
@@ -5354,8 +5466,8 @@ struct ShopFeaturedProductCard: View {
                                                 .foregroundColor(Color(red: 125/255, green: 125/255, blue: 136/255))
                                         }
                                     }
-                                } else if spotlight.product.offers.count > 1 {
-                                    Text("\(spotlight.product.offers.count) negozi a confronto")
+                                } else if spotlight.product.distinctStoreCount > 1 {
+                                    Text("\(spotlight.product.distinctStoreCount) negozi a confronto")
                                         .font(.system(size: 11, weight: .medium))
                                         .foregroundColor(.shopPurple)
                                 }
@@ -5671,15 +5783,12 @@ struct ShopOfficialProductCard: View {
     }
 
     var savingsAmount: Double {
-        guard let best = bestOffer, let max = maxOffer, max.price > best.price else {
-            return product.cross_store_savings ?? 0.0
-        }
-        return max.price - best.price
+        guard product.distinctStoreCount > 1, let best = bestOffer else { return 0.0 }
+        return MatchedProduct.safeCrossStoreSavings(for: product.offers, bestPrice: best.price) ?? 0.0
     }
 
     private var hasFreeShipping: Bool {
-        guard let ship = bestOffer?.shipping_cost else { return false }
-        return ship <= 0.01
+        bestOffer?.isFreeShipping ?? false
     }
 
     private var listBadge: ShopProductCardBadge? {
@@ -7021,7 +7130,7 @@ extension SearchView {
     private func deduplicatedProducts(from turn: SearchConversationTurn) -> [MatchedProduct] {
         let source = turn.curatedSections.isEmpty
             ? turn.searchResults
-            : turn.curatedSections.flatMap { $0.products } + turn.searchResults
+            : turn.searchResults + turn.curatedSections.flatMap { $0.products }
         var seen = Set<String>()
         var result: [MatchedProduct] = []
         for p in source {
@@ -7034,12 +7143,21 @@ extension SearchView {
 
     private func searchDepthStats(for products: [MatchedProduct]) -> (models: Int, offers: Int, stores: Int) {
         let models = products.count
+        var seenOffers = Set<String>()
         var offersCount = 0
         var stores = Set<String>()
         for p in products {
-            offersCount += max(p.offers.count, 1)
+            if p.offers.isEmpty {
+                offersCount += 1
+                continue
+            }
             for o in p.offers {
                 let s = o.store_id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let normUrl = Offer.normalizedURL(o.url) ?? o.url
+                let key = "\(s)_\(normUrl)_\(p.id)"
+                if seenOffers.insert(key).inserted {
+                    offersCount += 1
+                }
                 if !s.isEmpty { stores.insert(s) }
             }
         }
@@ -7051,10 +7169,11 @@ extension SearchView {
         let modLabel = st.models == 1 ? "modello" : "modelli"
         let offLabel = st.offers == 1 ? "offerta" : "offerte"
         let storeLabel = st.stores == 1 ? "negozio" : "negozi"
+        let foundLabel = st.models == 1 ? "trovato" : "trovati"
         if st.offers > st.models {
             return "\(st.models) \(modLabel) · \(st.offers) \(offLabel) su \(st.stores) \(storeLabel)"
         }
-        return "\(st.models) \(modLabel) trovati"
+        return "\(st.models) \(modLabel) \(foundLabel)"
     }
 
     @ViewBuilder
@@ -7203,7 +7322,9 @@ extension SearchView {
         var out: [FlattenedOfferCardItem] = []
         for prod in products {
             for off in prod.offers {
-                let oid = "\(off.store_id)_\(off.url)_\(prod.id)"
+                let s = off.store_id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let normUrl = Offer.normalizedURL(off.url) ?? off.url
+                let oid = "\(s)_\(normUrl)_\(prod.id)"
                 if seen.insert(oid).inserted {
                     out.append(FlattenedOfferCardItem(id: oid, offer: off, product: prod))
                 }
@@ -7246,8 +7367,11 @@ struct ShopHeroComparisonCard: View {
     }
 
     private var heroBadge: ShopProductCardBadge? {
-        if let sav = product.cross_store_savings, sav >= 10 {
-            return .savings("Risparmi -\(Int(round(sav))) €")
+        if product.distinctStoreCount > 1,
+           let sav = product.cross_store_savings,
+           sav >= 10,
+           sav <= (product.best_price ?? Double.infinity) * 1.5 {
+            return .savings("Risparmi \(Int(round(sav))) €")
         }
         if let disc = product.primaryOffer?.discount_pct, disc >= 5 {
             return .discount("-\(Int(round(disc)))%")
@@ -7353,7 +7477,7 @@ struct ShopHeroComparisonCard: View {
                                     .padding(.vertical, 2)
                                     .background(Color.shopPurpleLight)
                                     .clipShape(Capsule())
-                            } else if (off.shipping_cost ?? 0) <= 0.01 {
+                            } else if off.isFreeShipping {
                                 Text("Sped. gratis")
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundColor(.shopGreen)
@@ -7370,7 +7494,7 @@ struct ShopHeroComparisonCard: View {
                             Spacer(minLength: 4)
 
                             if let sizes = off.available_sizes, !sizes.isEmpty, sizes.first != "Unica" {
-                                Text("\(sizes.count) taglie")
+                                Text("\(sizes.count) \(sizes.count == 1 ? "taglia" : "taglie")")
                                     .font(.system(size: 11, weight: .medium))
                                     .foregroundColor(.shopTextMuted)
                             }
@@ -7429,7 +7553,7 @@ struct ShopExplodedOfferCard: View {
     }
 
     private var subtitleText: String {
-        if (item.offer.shipping_cost ?? 0) <= 0.01 {
+        if item.offer.isFreeShipping {
             return "\(item.offer.store_name) · Sped. gratis"
         }
         if let ship = item.offer.shipping_cost, ship > 0.01 {
