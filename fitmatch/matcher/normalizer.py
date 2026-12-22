@@ -51,6 +51,11 @@ KNOWN_BRANDS = [
     "therabody", "theragun", "hyperice", "compex", "reboots", "enervit", "isostar", "sis", "maurten",
     "named sport", "namedsport", "powerbar", "ethic sport", "226ers", "leone 1947", "näak", "naak",
 
+    # Outdoor, Climbing, Cycling & Padel Specialists
+    "nox", "siux", "bullpadel", "black diamond", "petzl", "ferrino", "e9", "icebreaker",
+    "poc", "specialized", "bmc", "crazy idea", "grivel", "edelrid", "kask", "fizik",
+    "sidi", "assos", "santini", "giro", "bell", "endura", "troy lee designs",
+
     # Decathlon Brands
     "decathlon", "kiprun", "kipsta", "evadict", "kalenji", "quechua", "forclaz", "btwin",
     "van rysel", "rockrider", "triban", "domyos", "artengo"
@@ -62,7 +67,11 @@ STORE_NAMES_LOWER = {
     "deporvillage", "sportler", "nencini", "nencini sport", "df sport specialist",
     "tradeinn", "decathlon", "sportit", "tennis-point", "tennis point",
     "basketball store", "basketballstore", "nonsolosport", "intersport", "intersport italia",
-    "bshopzone", "all4cycling", "evolution bikes", "evolutionbikes", "i-run", "irun", "shokz it", "generic", "none"
+    "bshopzone", "all4cycling", "evolution bikes", "evolutionbikes", "i-run", "irun",
+    "mister tennis", "mistertennis", "oliunid", "oliunìd", "athletic", "athletic milano",
+    "anima sportiva", "animasportiva", "pennente outdoor", "pennenteoutdoor",
+    "space23", "space 23", "pro-m store", "promstore", "pro-mstore",
+    "padelproshop", "padel pro shop", "shokz it", "generic", "none"
 }
 
 BRAND_ALIASES = {
@@ -76,6 +85,11 @@ BRAND_ALIASES = {
     "asics": "Asics",
     "asics sportstyle": "Asics",
     "asics tiger": "Asics",
+    "asics padel": "Asics",
+    "nike jordan": "Jordan",
+    "lasportiva": "La Sportiva",
+    "black diamond": "Black Diamond",
+    "crazy idea": "Crazy Idea",
     "hoka": "Hoka",
     "hoka one one": "Hoka",
     "nike running footwear": "Nike",
@@ -475,7 +489,7 @@ ARTICLE_PATTERNS: List[Tuple[str, List[str]]] = [
         r"\bmagli[ae]\b", r"\bmagliett[ae]\b", r"\bt-?shirts?\b", r"\bshirts?\b", r"\bcanott[ae]\b",
         r"\bcamic(?:ia|ie)\b",
         r"\bsinglets?\b", r"\bsnglt\b", r"\btank\b", r"\bcrop\b", r"\bcropped\b", r"\btee\b",
-        r"\btops?\b(?!\s+(?:sala|flex|ten|gun|strap|load|speed))", r"\bfelp[ae]\b", r"\bhoodie\b", r"\bsweatshirt\b",
+        r"\btops?\b(?!\s+(?:sala|flex|ten|gun|strap|load|speed))", r"\bfelp[ae]\b", r"\bhood(?:ie|y)\b", r"\bsweatshirt\b",
         r"\blong[\s-]*sleeve\b", r"\blongsleeve\b", r"\bpile\b", r"\bmaglion[ei]\b", r"\bpullover\b",
         r"\bsweater\b", r"\bshort[\s-]*sleeve\b", r"\bsleeveless\b", r"\bmanic(?:a|he)\s+lung(?:a|he)\b",
         r"\bmanic(?:a|he)\s+cort(?:a|e)\b", r"\bjersey\b", r"\bpolo\b", r"\breggisen[oi]\b", r"\bbra\b",
@@ -755,6 +769,8 @@ class ProductNormalizer:
             or re.search(r"tennis-point\.it/products/([a-z0-9\-]+)", u)
             or re.search(r"tradeinn\.com/[^/]+/it/([a-z0-9\-]+)", u)
             or re.search(r"misterrunning\.com/it/([a-z0-9\-]+)", u)
+            or re.search(r"mistertennis\.com/it/([a-z0-9\-]+)", u)
+            or re.search(r"oliunid\.it/([a-z0-9\-]+)", u)
             or re.search(r"top4running\.it/p/([a-z0-9\-]+)", u)
             or re.search(r"nencinisport\.it/it/([a-z0-9\-]+)", u)
         )
@@ -866,12 +882,13 @@ class ProductNormalizer:
         slug_m = (
             re.search(r"top4running\.it/p/([a-z0-9\-_]+)", u)
             or re.search(r"(?:maxisport\.com|deporvillage\.it)/([a-z0-9\-_]+)", u)
-            or re.search(r"(?:misterrunning\.com|nencinisport\.it)/it/([a-z0-9\-_]+)", u)
+            or re.search(r"(?:misterrunning\.com|mistertennis\.com|nencinisport\.it)/it/([a-z0-9\-_]+)", u)
+            or re.search(r"oliunid\.it/([a-z0-9\-_]+)", u)
             or re.search(r"/products/([a-z0-9\-_]+)", u)
         )
         if slug_m:
             slug = slug_m.group(1)
-            if re.search(r"(?:^|[\-_])(?:running[\-_]shoe|trail[\-_]shoe|sneakers?|trainers?|bw[\-_]army|scarpe[\-_]da[\-_](?:running|corsa|trail)|scarpe[\-_]running|ciabatte|sandal[oi]|mules?|clogs?|loafers?|mocassins?)(?:[\-_]|$)", slug):
+            if re.search(r"(?:^|[\-_])(?:running[\-_]shoe|trail[\-_]shoe|sneakers?|trainers?|bw[\-_]army|scarpe[\-_]da[\-_](?:running|corsa|trail|padel|tennis|basket|trekking|arrampicata)|scarpe[\-_]running|scarp[ae][\-_](?:padel|tennis|running|trail|uomo|donna|lifestyle)|scarpette[\-_]arrampicata|scarponi[\-_]trekking|ciabatte|sandal[oi]|mules?|clogs?|loafers?|mocassins?)(?:[\-_]|$)", slug):
                 return "shoes"
             if re.search(r"(?:^|[\-_])(?:football[\-_]boot|scarpe[\-_]calcio|scarpini)(?:[\-_]|$)", slug):
                 return "football_boots"
@@ -1160,6 +1177,9 @@ class ProductNormalizer:
         if cls.is_non_sport_junk(tl):
             return "non_sport"
         result = cls._detect_article_type_core(title, url=url)
+        if result in ("racket", "tennis") and available_sizes:
+            if cls._has_eu_shoe_sizes(available_sizes) >= 2 and not re.search(r"\b(racchett[ae]|pala\b|telaio)\b", tl):
+                return "shoes"
         if result == "gear" and available_sizes:
             eu_hits = cls._has_eu_shoe_sizes(available_sizes)
             non_shoe_guard = re.search(
@@ -1175,6 +1195,7 @@ class ProductNormalizer:
     @classmethod
     def _detect_article_type_core(cls, title: str, url: Optional[str] = None) -> str:
         tl = (title or "").lower()
+        url_low = (url or "").lower()
         # Strip trailing colorway suffix (e.g. '- Summit White/black/phantom') when checking colorway-sensitive patterns
         parts = _SPLIT_DASH_RE.split(tl)
         tl_main = tl
@@ -1204,7 +1225,18 @@ class ProductNormalizer:
                 if re.search(r"\b(cavo|caricatore|caricabatteri|ricarica|usb|adattatore|accessorio\s+orologio|cinturin|cinghia|quickfit|portabici|porte\s+velo|racchett[ae]|padel|12k|3k|18k|siux|komono|casio|g[\s-]*shock|gma[\s-]|nixon|anello|helio\s+ring|smart\s*ring|attacch[oi]|snowboard|raquettes|ciaspole|muta|apnea|gilet|zaino|idratazion|coperta|sicurezza|eklipse|ridley|biciclett|bici|joma\s+fenix|scarpe|scarpette|chaussure|shoe|sneaker|barefoot|instinct\s+vsr?|head|telaio|jordan|retro|tacchett|mips|casco|helmet|smith|rollerblade|ruote|reel|fishing|pesca|varia\s+radar|etrex|gpsmap|map\s+h1|coros\s+beat|big3|ignite\s+(?:pro|select)|racer\s+pacer|ahead\s+clock|by\.?schulz|flow\s+link|shokz|openrun|openswim|openfit|opendots|suunto\s+(?:wing|sonic|spark)|bussola|mc[\s-]?2|mb[\s-]?6|bilancia|body\s+scan|index\s+s2|elettrostimolator|compex|lampada\s+frontale|fascia\s+cardio|sensore\s+di\s+frequenza|sottopancia)\b", tl):
                     continue
             elif atype == "racket":
-                if re.search(r"\b(scarp[ae]|shoes?|sneakers?|shorts?|pantaloncin[oi]|pantalon[ie]|magli[ae]|t-?shirts?|giacc[ae]|calz[ae]|cappellin[oi]|trucker|premura|weightlifting|gtx|gore[\s-]*tex)\b", tl_main) and not re.search(r"\b(racchett[ae]|pala\s*padel)\b", tl_main):
+                if not re.search(r"\b(racchett[ae]|pala\s*padel)\b", tl_main):
+                    if re.search(r"\b(scarp[ae]|shoes?|sneakers?|shorts?|pantaloncin[oi]|pantalon[ie]|magli[ae]|t-?shirts?|giacc[ae]|calz[ae]|cappellin[oi]|trucker|premura|weightlifting|gtx|gore[\s-]*tex)\b", tl_main):
+                        continue
+                    if re.search(r"(?:^|[\-_/])(?:scarp[ae]|shoes?|sneakers?|pantaloncin[oi]|shorts?|magli[ae]|t-?shirt|felp[ae]|giacc[ae]|calz[ae]|bors[ae]|zain[oi]|paletero|pallin[ae]|overgrip|grip)(?:[\-_/.]|$)", url_low):
+                        continue
+                    if re.search(r"\b(?:crazyquick|game\s+ff|gel[\s-]*(?:dedicate|challenger|resolution|game)|express\s+light|jet\s+(?:mach|viva|premura)|solution\s+speed|rush\s+pro|movea|kaos|motion\s+pro|revolt\s+pro|sprint\s+pro|vapor\s+pro|court\s*ff)\b", tl_main):
+                        continue
+            elif atype == "tennis":
+                if not re.search(r"\b(racchett[ae]|telaio)\b", tl_main) and re.search(
+                    r"(?:^|[\-_/])(?:scarp[ae]|shoes?|sneakers?|pantaloncin[oi]|shorts?|magli[ae]|t-?shirt|felp[ae]|giacc[ae]|calz[ae]|bors[ae]|zain[oi]|pallin[ae]|overgrip|cord[ae]|matass|antivibr)(?:[\-_/.]|$)",
+                    url_low,
+                ):
                     continue
             elif atype == "football_boots":
                 if _NON_FOOTBALL_CUE_RE.search(tl_main) and not _FOOTBALL_EXPLICIT_RE.search(tl_main):
@@ -1444,7 +1476,7 @@ class ProductNormalizer:
 
         brand = cls.extract_brand(offer.title, offer.brand, url=offer.url) or "Generic"
         gender = cls.extract_gender(offer.title, offer.url)
-        art_type = cls.detect_article_type(offer.title, url=offer.url)
+        art_type = cls.detect_article_type(offer.title, url=offer.url, available_sizes=offer.available_sizes)
         url_lower = (offer.url or "").lower()
         if art_type != "case" and any(k in url_lower for k in ("copertura", "custodia", "silicone-case", "pellicola")):
             art_type = "case"
@@ -1781,7 +1813,7 @@ class ProductNormalizer:
                     gender = "Junior"
                 else:
                     gender = "Unisex"
-                art_type = cls.detect_article_type(sample_offer.title, url=sample_offer.url)
+                art_type = cls.detect_article_type(sample_offer.title, url=sample_offer.url, available_sizes=sample_offer.available_sizes)
 
                 # Consensus Canonical Name Generation (colorway-free by cluster token consensus!)
                 canonical = cls.compute_consensus_canonical_name(cluster_offers, brand=brand)

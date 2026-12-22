@@ -8,6 +8,7 @@ import {
   parseMaxiSportHtml,
   parseMisterRunningHtml,
   parseNikeWithGtins,
+  parseOliunidHtml,
   parseShopifyProductJson,
   parseSoleboxHtml,
   parseTop4RunningHtml,
@@ -18,6 +19,14 @@ Deno.test("SSRF domain allowlist accepts partner stores and rejects internal/arb
   assertEquals(isAllowedMerchantUrl("https://www.solebox.com/de-at/p/item-99725"), true);
   assertEquals(isAllowedMerchantUrl("https://www.bstn.com/eu_it/p/item-1"), true);
   assertEquals(isAllowedMerchantUrl("https://top4running.it/p/shoe"), true);
+  assertEquals(isAllowedMerchantUrl("https://www.mistertennis.com/it/p.html"), true);
+  assertEquals(isAllowedMerchantUrl("https://www.oliunid.it/la-sportiva-bushido"), true);
+  assertEquals(isAllowedMerchantUrl("https://www.athletic.it/products/nimbus"), true);
+  assertEquals(isAllowedMerchantUrl("https://www.animasportiva.com/products/x"), true);
+  assertEquals(isAllowedMerchantUrl("https://www.pennenteoutdoor.it/products/x"), true);
+  assertEquals(isAllowedMerchantUrl("https://www.space23.it/products/x"), true);
+  assertEquals(isAllowedMerchantUrl("https://www.pro-mstore.com/products/x"), true);
+  assertEquals(isAllowedMerchantUrl("https://padelproshop.com/it/products/x"), true);
   assertEquals(isAllowedMerchantUrl("http://www.solebox.com/de-at/p/item"), false);
   assertEquals(isAllowedMerchantUrl("https://127.0.0.1/admin"), false);
   assertEquals(isAllowedMerchantUrl("https://169.254.169.254/latest/meta-data/"), false);
@@ -264,4 +273,95 @@ Deno.test("Price sanity and size normalizer edge cases", () => {
   assertEquals(isPriceSane(0, 120), false);
   assertEquals(isPriceSane(5, 120), false);
   assertEquals(normalizeSizes(["41 1/3", "42 2/3", "41.5", "44"]), ["41.5", "42.5", "44"]);
+});
+
+Deno.test("New partner stores: Shopify Gender/option2/Talla, MisterTennis no-JSONLD, Oliunid jsonConfig", () => {
+  // Athletic Women US shoe sizes via Gender option
+  const ath = parseShopifyProductJson(
+    {
+      title: "Gel-Nimbus 29",
+      product_type: "Running",
+      options: [{ name: "Size" }, { name: "Gender", values: ["Women"] }],
+      variants: [
+        { id: 1, option1: "8", option2: "Women", available: true, price: 18995 },
+        { id: 2, option1: "8.5", option2: "Women", available: false, price: 18995 },
+      ],
+    },
+    "athletic",
+    "https://www.athletic.it/products/gel-nimbus-29",
+  );
+  assertEquals(ath.sizes, ["39"]);
+  assertEquals(ath.price, 189.95);
+
+  // Pro-M Store option2 "Taglia Scarpe"
+  const pm = parseShopifyProductJson(
+    {
+      title: "Shimano SH-RX600",
+      options: [{ name: "Colore" }, { name: "Taglia Scarpe" }],
+      variants: [
+        { id: 1, option1: "Black", option2: "42", available: true, price: 15215, compare_at_price: 17900 },
+        { id: 2, option1: "Black", option2: "43", available: true, price: 15215, compare_at_price: 17900 },
+      ],
+    },
+    "promstore",
+    "https://www.pro-mstore.com/products/shimano-sh-rx600",
+  );
+  assertEquals(pm.sizes, ["42", "43"]);
+  assertEquals(pm.price, 152.15);
+  assertEquals(pm.original_price, 179);
+
+  // PadelPROShop Spanish "Talla"
+  const pp = parseShopifyProductJson(
+    {
+      title: "Asics Gel-Resolution X Padel",
+      options: [{ name: "Talla" }],
+      variants: [
+        { id: 1, option1: "42.5", available: true, price: 13390 },
+      ],
+    },
+    "padelproshop",
+    "https://padelproshop.com/it/products/asics-gel-resolution-x",
+  );
+  assertEquals(pp.sizes, ["42.5"]);
+  assertEquals(pp.price, 133.9);
+
+  // Mister Tennis without JSON-LD
+  const mt = parseMisterRunningHtml(
+    `<span class="first_price">Prima era € 160,00</span>
+     <span class="price offer">€ 99,90</span>
+     <div class="opt opt_on" data-eu="42.5"><span class="col1">42.5</span></div>
+     <div class="opt" data-eu="43"><span class="col1">43</span></div>`,
+    "https://www.mistertennis.com/it/asics.html",
+    "mistertennis",
+  );
+  assertEquals(mt.source, "edge_mistertennis");
+  assertEquals(mt.price, 99.9);
+  assertEquals(mt.original_price, 160);
+  assertEquals(mt.sizes, ["42.5"]);
+  assertEquals(mt.in_stock, true);
+
+  // Mister Tennis racket grips
+  const mtGrip = parseMisterRunningHtml(
+    `<span class="price offer">€ 219,00</span>
+     <div class="opt opt_on"><span class="col1">L2</span></div>
+     <div class="opt opt_on"><span class="col1">L3</span></div>`,
+    "https://www.mistertennis.com/it/babolat-pure-drive.html",
+    "mistertennis",
+  );
+  assertEquals(mtGrip.sizes, ["L2", "L3"]);
+
+  // Oliunid Magento 2 jsonConfig with taglia_scapette
+  const ol = parseOliunidHtml(
+    `<span data-price-type="finalPrice" data-price-amount="157.9"></span>
+     <span data-price-type="oldPrice" data-price-amount="190"></span>
+     <script type="text/x-magento-init">
+     {"#product": {"swatch": {"jsonConfig": {"attributes": {"188": {"code": "taglia_scapette", "label": "Numero (Taglia)", "options": [{"label": "41", "products": ["1"]}, {"label": "42", "products": []}]}}}}}}
+     </script>`,
+    "https://www.oliunid.it/la-sportiva-bushido-iii-gtx",
+  );
+  assertEquals(ol.source, "edge_oliunid");
+  assertEquals(ol.price, 157.9);
+  assertEquals(ol.original_price, 190);
+  assertEquals(ol.sizes, ["41"]);
+  assertEquals(ol.in_stock, true);
 });

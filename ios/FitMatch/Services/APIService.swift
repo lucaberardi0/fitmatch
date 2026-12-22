@@ -91,6 +91,13 @@ class APIService: ObservableObject {
         "tennispoint": "tennis_point",
         "cisalfa sport": "cisalfa",
         "nencini sport": "nencini",
+        "mister tennis": "mistertennis",
+        "anima sportiva": "animasportiva",
+        "pennente outdoor": "pennenteoutdoor",
+        "pro-m store": "promstore",
+        "pro-mstore": "promstore",
+        "padel pro shop": "padelproshop",
+        "athletic milano": "athletic",
     ]
     private static let storeDomainToId: [String: String] = [
         "cisalfasport.it": "cisalfa",
@@ -123,6 +130,14 @@ class APIService: ObservableObject {
         "all4cycling.com": "all4cycling",
         "evolutionbikes.it": "evolutionbikes",
         "i-run.it": "irun",
+        "mistertennis.com": "mistertennis",
+        "oliunid.it": "oliunid",
+        "athletic.it": "athletic",
+        "animasportiva.com": "animasportiva",
+        "pennenteoutdoor.it": "pennenteoutdoor",
+        "space23.it": "space23",
+        "pro-mstore.com": "promstore",
+        "padelproshop.com": "padelproshop",
     ]
     private var awinMerchantIDs: [String: String] = defaultAwinMerchantIDs
 

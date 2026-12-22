@@ -15,6 +15,7 @@ import {
   parseMaxiSportHtml,
   parseMisterRunningHtml,
   parseNikeWithGtins,
+  parseOliunidHtml,
   parseShopifyProductJson,
   parseSoleboxHtml,
   parseTop4RunningHtml,
@@ -61,9 +62,17 @@ const STORE_SHIPPING_RULES: Record<string, { standard: number; free_threshold: n
   all4cycling: { standard: 5.9, free_threshold: 69.0, courier: "GLS / DHL" },
   evolutionbikes: { standard: 6.9, free_threshold: 99.0, courier: "BRT / GLS" },
   irun: { standard: 9.0, free_threshold: 90.0, courier: "GLS / Chronopost" },
-  bstn: { standard: 7.99, free_threshold: 100.0, courier: "DHL / UPS" },
-  footpatrol: { standard: 6.0, free_threshold: 100.0, courier: "DPD / DHL" },
-  solebox: { standard: 9.99, free_threshold: 129.99, courier: "DHL / UPS" },
+  bstn: { standard: 8.99, free_threshold: 150.0, courier: "DHL / UPS" },
+  footpatrol: { standard: 7.0, free_threshold: 120.0, courier: "DPD / DHL" },
+  solebox: { standard: 9.99, free_threshold: 150.0, courier: "DHL / UPS" },
+  mistertennis: { standard: 5.9, free_threshold: 49.0, courier: "GLS / Poste Italiane / DHL" },
+  oliunid: { standard: 2.4, free_threshold: 39.0, courier: "GLS / UPS / InPost" },
+  athletic: { standard: 5.8, free_threshold: 60.0, courier: "Corriere Espresso" },
+  animasportiva: { standard: 7.9, free_threshold: 80.0, courier: "Corriere Espresso" },
+  pennenteoutdoor: { standard: 5.0, free_threshold: 100.0, courier: "Corriere Espresso" },
+  space23: { standard: 5.8, free_threshold: 60.0, courier: "BRT" },
+  promstore: { standard: 4.9, free_threshold: 49.0, courier: "BRT / DHL" },
+  padelproshop: { standard: 3.99, free_threshold: 100.0, courier: "UPS Standard" },
 };
 
 interface DbOfferRow {
@@ -373,6 +382,8 @@ async function verifyLiveOffer(row: DbOfferRow): Promise<LiveParseResult> {
     if (sid === "maxisport") return parseMaxiSportHtml(html, resp.url || url);
     if (sid === "top4running") return parseTop4RunningHtml(html, resp.url || url);
     if (sid === "misterrunning") return parseMisterRunningHtml(html, resp.url || url);
+    if (sid === "mistertennis") return parseMisterRunningHtml(html, resp.url || url, "mistertennis");
+    if (sid === "oliunid") return parseOliunidHtml(html, resp.url || url);
 
     if (sid === "nike") {
       const meta = extractNikeSelectedProduct(html, resp.url || url);

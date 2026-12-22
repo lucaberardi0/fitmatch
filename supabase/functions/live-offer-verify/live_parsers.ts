@@ -43,6 +43,14 @@ export const ALLOWED_MERCHANT_DOMAINS = new Set<string>([
   "all4cycling.com",
   "evolutionbikes.it",
   "i-run.it",
+  "mistertennis.com",
+  "oliunid.it",
+  "athletic.it",
+  "animasportiva.com",
+  "pennenteoutdoor.it",
+  "space23.it",
+  "pro-mstore.com",
+  "padelproshop.com",
 ]);
 
 export const SHOPIFY_STORES = new Set<string>([
@@ -55,6 +63,12 @@ export const SHOPIFY_STORES = new Set<string>([
   "bshopzone",
   "all4cycling",
   "evolutionbikes",
+  "athletic",
+  "animasportiva",
+  "pennenteoutdoor",
+  "space23",
+  "promstore",
+  "padelproshop",
   "footpatrol",
 ]);
 
@@ -263,7 +277,11 @@ export function normalizeSizes(
   const catLow = (opts?.category ?? "").toLowerCase();
   const isWomen = genderLow.includes("donna") || genderLow.includes("women") || genderLow.includes("female");
   const usMap = isWomen ? US_TO_EU_WOMEN : US_TO_EU_MEN;
-  const isFootwear = catLow.includes("shoe") || catLow.includes("scarp");
+  const isFootwear = catLow.includes("shoe") || catLow.includes("scarp") || catLow.includes("footwear") ||
+    catLow.includes("running") || catLow.includes("basket") || catLow.includes("calcio") ||
+    catLow.includes("trail") || catLow.includes("trekking") || catLow.includes("sneaker");
+  const isRacketCat = sid === "mistertennis" || catLow.includes("racket") || catLow.includes("racchett") ||
+    catLow.includes("tennis") || catLow.includes("padel");
 
   const euSet = new Set<string>();
   const clothList: string[] = [];
@@ -280,6 +298,12 @@ export function normalizeSizes(
 
     if (/^(?:taglia\s+unica|one\s+size|unica|uni|tu|t\.u)$/i.test(s)) {
       clothList.push("Unica");
+      continue;
+    }
+
+    const gripM = s.match(/^(?:grip\s*)?L([0-5])$/i);
+    if (gripM && isRacketCat) {
+      clothList.push(`L${gripM[1]}`);
       continue;
     }
 
@@ -356,7 +380,7 @@ export function normalizeSizes(
       continue;
     }
 
-    const numM = s.match(/^(\d{2}(?:[.,]\d+)?)$/);
+    const numM = s.match(/^(\d{1,2}(?:[.,]\d+)?)$/);
     if (numM) {
       let val = Number(numM[1].replace(",", "."));
       if (Number.isFinite(val) && val >= 18 && val <= 54) {
@@ -369,6 +393,10 @@ export function normalizeSizes(
           val = Math.floor(val);
         }
         euSet.add(normalizeDecimalToken(val));
+      } else if (Number.isFinite(val) && val >= 4 && val <= 16 && (isFootwear || sid === "athletic" || sid === "space23")) {
+        const key = Number.isInteger(val) ? `${val}` : `${val}`;
+        const mapped = usMap[key] ?? usMap[String(Number(val))];
+        if (mapped) euSet.add(mapped);
       }
     }
   }
@@ -612,17 +640,73 @@ export function parseShopifyProductJson(
     }
   }
 
-  const rawSizes: string[] = [];
-  for (const v of avail) {
-    const tok = String(v.option1 ?? v.title ?? "").trim();
-    if (!tok || /^default\s*title$/i.test(tok)) {
-      if (variants.length === 1) rawSizes.push("Unica");
-      continue;
+  const rawOptions = Array.isArray(pj.options) ? pj.options : [];
+  let sizeIdx = 0;
+  let foundSizeOpt = false;
+  let genderIdx = -1;
+  let genderFromOpts: string | null = null;
+  for (let i = 0; i < rawOptions.length; i++) {
+    const opt = rawOptions[i];
+    const optName = (typeof opt === "string" ? opt : String((opt as Record<string, unknown>)?.name ?? ""))
+      .trim()
+      .toLowerCase();
+    if (!foundSizeOpt && /tagli|size|misur|talla|grip|impugnatura|manico|numer/i.test(optName)) {
+      sizeIdx = i;
+      foundSizeOpt = true;
     }
-    rawSizes.push(tok);
+    if (genderIdx === -1 && /gender|genere|sesso/i.test(optName)) {
+      genderIdx = i;
+      const optVals = typeof opt === "object" && opt && Array.isArray((opt as Record<string, unknown>).values)
+        ? ((opt as Record<string, unknown>).values as unknown[]).map((x) => String(x ?? "").trim().toLowerCase())
+        : [];
+      const hasW = optVals.some((x) => /^(?:women|woman|donna|female|femme|wmns|w|f)$/.test(x));
+      const hasM = optVals.some((x) => /^(?:men|man|uomo|male|homme|m)$/.test(x));
+      if (hasW && !hasM) genderFromOpts = "women";
+      else if (hasM && !hasW) genderFromOpts = "men";
+    }
+  }
+  if (!foundSizeOpt && rawOptions.length === 1) {
+    const singleName = (typeof rawOptions[0] === "string"
+      ? rawOptions[0]
+      : String((rawOptions[0] as Record<string, unknown>)?.name ?? "")).trim().toLowerCase();
+    if (/color|colore|colour|variante/i.test(singleName)) {
+      sizeIdx = -1;
+    }
+  }
+  if (!genderFromOpts && genderIdx >= 0 && variants.length > 0) {
+    const vals = new Set<string>();
+    for (const v of variants) {
+      const vOpts = Array.isArray(v.options) ? v.options : [];
+      const gVal = String(v[`option${genderIdx + 1}`] ?? vOpts[genderIdx] ?? "").trim().toLowerCase();
+      if (gVal) vals.add(gVal);
+    }
+    const arr = Array.from(vals);
+    const hasW = arr.some((x) => /^(?:women|woman|donna|female|femme|wmns|w|f)$/.test(x));
+    const hasM = arr.some((x) => /^(?:men|man|uomo|male|homme|m)$/.test(x));
+    if (hasW && !hasM) genderFromOpts = "women";
+    else if (hasM && !hasW) genderFromOpts = "men";
   }
 
-  const sizes = normalizeSizes(rawSizes, { storeId, category: String(pj.product_type ?? "") });
+  const rawSizes: string[] = [];
+  if (sizeIdx >= 0) {
+    for (const v of avail) {
+      const vOpts = Array.isArray(v.options) ? v.options : [];
+      const tok = String(v[`option${sizeIdx + 1}`] ?? vOpts[sizeIdx] ?? (sizeIdx === 0 ? v.title : "") ?? "").trim();
+      if (!tok || /^default\s*title$/i.test(tok)) {
+        if (variants.length === 1) rawSizes.push("Unica");
+        continue;
+      }
+      rawSizes.push(tok);
+    }
+  }
+
+  const resolvedGender = genderFromOpts ??
+    (/\b(?:donna|woman|women|wmns|femme)\b/i.test(`${String(pj.title ?? "")} ${url}`) ? "women" : null);
+  const sizes = normalizeSizes(rawSizes, {
+    storeId,
+    gender: resolvedGender,
+    category: String(pj.product_type ?? pj.type ?? ""),
+  });
   return {
     verified: true,
     authoritative_sizes: variants.length > 0,
@@ -870,8 +954,129 @@ export function parseTop4RunningHtml(html: string, _url: string): LiveParseResul
   };
 }
 
-export function parseMisterRunningHtml(html: string, _url: string): LiveParseResult {
+export function extractJsonObjectAfterKey(html: string, keyRegex: RegExp): Record<string, unknown> | null {
+  const re = new RegExp(keyRegex.source, keyRegex.flags.includes("g") ? keyRegex.flags : `${keyRegex.flags}g`);
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) {
+    const start = html.indexOf("{", m.index);
+    if (start === -1) continue;
+    let depth = 0;
+    let inStr = false;
+    let escaped = false;
+    for (let i = start; i < Math.min(start + 250000, html.length); i++) {
+      const ch = html[i];
+      if (inStr) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch === "\\") {
+          escaped = true;
+        } else if (ch === '"') {
+          inStr = false;
+        }
+        continue;
+      }
+      if (ch === '"') {
+        inStr = true;
+      } else if (ch === "{") {
+        depth += 1;
+      } else if (ch === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          try {
+            const parsed = JSON.parse(html.slice(start, i + 1));
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              const rec = parsed as Record<string, unknown>;
+              if (rec.attributes && typeof rec.attributes === "object") return rec;
+            }
+          } catch {
+            // continue scanning
+          }
+          break;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function parseOliunidHtml(html: string, _url: string): LiveParseResult {
   const ld = extractJsonLdPriceAndStock(html);
+  let price = ld.price;
+  const finalM = html.match(/data-price-type=["']finalPrice["'][^>]*data-price-amount=["']([0-9.,]+)["']/i) ??
+    html.match(/data-price-amount=["']([0-9.,]+)["'][^>]*data-price-type=["']finalPrice["']/i);
+  if (finalM) {
+    const p = parsePriceValue(finalM[1]);
+    if (p !== null) price = p;
+  }
+
+  let origPrice: number | null = null;
+  const oldM = html.match(/data-price-type=["']oldPrice["'][^>]*data-price-amount=["']([0-9.,]+)["']/i) ??
+    html.match(/data-price-amount=["']([0-9.,]+)["'][^>]*data-price-type=["']oldPrice["']/i);
+  if (oldM && price !== null) {
+    const op = parsePriceValue(oldM[1]);
+    if (op !== null && op > price) origPrice = op;
+  }
+
+  let totalOpts = 0;
+  const rawSizes: string[] = [];
+  const cfg = extractJsonObjectAfterKey(html, /"(?:jsonConfig|spConfig)"\s*:\s*\{/g);
+  if (cfg && cfg.attributes && typeof cfg.attributes === "object") {
+    for (const attr of Object.values(cfg.attributes as Record<string, Record<string, unknown>>)) {
+      const label = String(attr.label ?? "").toLowerCase();
+      const code = String(attr.code ?? "").toLowerCase();
+      if (/tagli|size|misur|numer|scarpett|scapett/i.test(`${code} ${label}`)) {
+        const opts = Array.isArray(attr.options) ? (attr.options as Record<string, unknown>[]) : [];
+        for (const opt of opts) {
+          const optLabel = String(opt.label ?? "").trim();
+          if (!optLabel) continue;
+          totalOpts += 1;
+          const prods = Array.isArray(opt.products) ? opt.products : [];
+          if (prods.length > 0) {
+            rawSizes.push(optLabel.replace(",", "."));
+          }
+        }
+        if (totalOpts > 0) break;
+      }
+    }
+  }
+
+  let inStock: boolean | null = totalOpts >= 1 ? rawSizes.length > 0 : ld.in_stock;
+  if (inStock === null && /class=["'][^"']*stock\s+unavailable/i.test(html)) {
+    inStock = false;
+  }
+  return {
+    verified: price !== null || inStock !== null || totalOpts >= 1,
+    authoritative_sizes: totalOpts >= 1,
+    in_stock: inStock,
+    price,
+    original_price: origPrice,
+    sizes: normalizeSizes(rawSizes, { storeId: "oliunid" }),
+    source: "edge_oliunid",
+  };
+}
+
+export function parseMisterRunningHtml(html: string, _url: string, storeId = "misterrunning"): LiveParseResult {
+  const ld = extractJsonLdPriceAndStock(html);
+  let price = ld.price;
+  if (price === null) {
+    const itemPropM = html.match(/itemprop=["']price["'][^>]*content=["']([0-9.,]+)["']/i) ??
+      html.match(/content=["']([0-9.,]+)["'][^>]*itemprop=["']price["']/i) ??
+      html.match(/class=["'][^"']*(?:price\s+offer|product-price[^"']*)["'][^>]*>([\s\S]{0,120}?)<\//i);
+    if (itemPropM) {
+      price = parsePriceValue(stripTags(itemPropM[1]));
+    }
+  }
+  let origPrice: number | null = null;
+  if (price !== null) {
+    const oldM = html.match(/class=["'][^"']*(?:first_price|price_listino|old-price)[^"']*["'][^>]*>([\s\S]{0,120}?)<\//i);
+    if (oldM) {
+      const cleanedOld = stripTags(oldM[1]);
+      const euroM = cleanedOld.match(/(\d+(?:[.,]\d{1,2})?)/);
+      const cand = parsePriceValue(euroM ? euroM[1] : cleanedOld);
+      if (cand !== null && cand > price) origPrice = cand;
+    }
+  }
+
   const allOpts = html.match(/class=["'][^"']*\bopt\b[^"']*["']/gi) ?? [];
   const rawSizes: string[] = [];
   const onRegex = /<[^>]*class=["'][^"']*\bopt\b[^"']*\bopt_on\b[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|li|span|a|button)>/gi;
@@ -882,7 +1087,7 @@ export function parseMisterRunningHtml(html: string, _url: string): LiveParseRes
       rawSizes.push(euM[1].trim());
       continue;
     }
-    const colM = m[1].match(/class=["'][^"']*col1[^"']*["'][^>]*>([\s\S]*?)</i);
+    const colM = m[1].match(/class=["'][^"']*col1[^"']*["'][^>]*>([\s\S]*?)(?:<\/span>|$)/i);
     if (colM && colM[1].trim()) {
       rawSizes.push(stripTags(colM[1]));
     }
@@ -890,13 +1095,13 @@ export function parseMisterRunningHtml(html: string, _url: string): LiveParseRes
 
   const inStock = allOpts.length >= 1 ? rawSizes.length > 0 : ld.in_stock;
   return {
-    verified: true,
+    verified: price !== null || allOpts.length >= 1 || ld.in_stock !== null,
     authoritative_sizes: allOpts.length >= 1,
     in_stock: inStock,
-    price: ld.price,
-    original_price: null,
-    sizes: normalizeSizes(rawSizes, { storeId: "misterrunning" }),
-    source: "edge_misterrunning",
+    price,
+    original_price: origPrice,
+    sizes: normalizeSizes(rawSizes, { storeId }),
+    source: storeId === "mistertennis" ? "edge_mistertennis" : "edge_misterrunning",
   };
 }
 

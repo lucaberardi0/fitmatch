@@ -2248,7 +2248,8 @@ Deno.serve(async (req: Request) => {
       "decon", "devon", "lux", "mid", "low", "high", "wide", "gtx", "se", "og", "pack",
       "music", "solar", "sapphire", "titanium", "lite", "light", "plus", "ultra", "pro",
       "max", "elite", "edition", "leather", "suede", "male", "female", "court", "army",
-      "solebox", "footpatrol", "bstn", "irun",
+      "solebox", "footpatrol", "bstn", "irun", "mistertennis", "oliunid",
+      "athletic", "animasportiva", "pennenteoutdoor", "space23", "promstore", "padelproshop",
     ]);
     if (brand && effectiveEntityTokens.length >= 2 && !isComparison && !isPureQA) {
       const nonDigitTokens = effectiveEntityTokens.filter((t) => !/^\d+$/.test(t));

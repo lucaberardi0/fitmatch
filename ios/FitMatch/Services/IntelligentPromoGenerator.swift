@@ -47,9 +47,13 @@ struct IntelligentPromoGenerator {
             if sid == "misterrunning" { return 49 }
             if sid == "decathlon" { return 60 }
             if sid == "cisalfa" || sid == "maxisport" || sid == "nike" { return 99 }
-            if sid == "nencini" || sid == "sportler" || sid == "df_sportspecialist" || sid == "bshopzone" { return 100 }
+            if sid == "nencini" || sid == "sportler" || sid == "df_sportspecialist" || sid == "bshopzone" || sid == "pennenteoutdoor" || sid == "padelproshop" { return 100 }
             if sid == "runningwarehouse" || sid == "intersport" || sid == "tennis_point" { return 59 }
             if sid == "adidas" || sid == "basketballstore" || sid == "puma" { return 50 }
+            if sid == "mistertennis" || sid == "promstore" { return 49 }
+            if sid == "oliunid" { return 39 }
+            if sid == "athletic" || sid == "space23" { return 60 }
+            if sid == "animasportiva" { return 80 }
             return nil
         }()
 

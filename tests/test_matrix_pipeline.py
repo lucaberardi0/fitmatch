@@ -98,10 +98,14 @@ def test_crawler_fast_mode_skips_pdp_and_balances_categories():
 
 def test_resolve_target_stores():
     all_stores = matrix_orchestrator.resolve_target_stores("all")
-    assert len(all_stores) == 24
+    assert len(all_stores) == 32
     assert "puma" in all_stores
     assert "df_sportspecialist" in all_stores
-    for new_sid in ("all4cycling", "evolutionbikes", "irun"):
+    for new_sid in (
+        "all4cycling", "evolutionbikes", "irun",
+        "mistertennis", "oliunid", "athletic", "animasportiva",
+        "pennenteoutdoor", "space23", "promstore", "padelproshop",
+    ):
         assert new_sid in all_stores
 
     subset = matrix_orchestrator.resolve_target_stores("puma, df_sport, cisalfa, puma")

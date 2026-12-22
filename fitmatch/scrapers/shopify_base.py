@@ -9,8 +9,9 @@ from fitmatch.matcher.normalizer import ProductNormalizer
 
 logger = logging.getLogger("fitmatch.scraper.shopify")
 
-_SIZE_OPTION_KEYS = ("tagli", "size", "misur", "grip", "impugnatura", "manico", "numer", "shoe size")
+_SIZE_OPTION_KEYS = ("tagli", "size", "misur", "talla", "grip", "impugnatura", "manico", "numer", "shoe size")
 _COLOR_OPTION_KEYS = ("color", "colore", "colour", "variante", "variant", "fantasia", "modello")
+_GENDER_OPTION_KEYS = ("gender", "genere", "sesso")
 _KNOWN_QUERY_BRANDS = (
     "nike", "adidas", "hoka", "asics", "salomon", "brooks", "saucony",
     "mizuno", "puma", "garmin", "polar", "suunto", "coros", "babolat",
@@ -19,6 +20,9 @@ _KNOWN_QUERY_BRANDS = (
     "shokz", "wahoo", "amazfit", "bryton", "magene", "coospo", "igpsport",
     "hammerhead", "compex", "therabody", "hyperice", "stryd", "whoop",
     "favero", "withings", "petzl", "silva", "ledlenser",
+    "bullpadel", "nox", "siux", "patagonia", "montura", "salewa",
+    "dynafit", "black diamond", "castelli", "shimano", "fox", "poc",
+    "specialized", "arena", "speedo",
 )
 
 
@@ -104,6 +108,12 @@ class ShopifyBaseScraper(BaseScraper):
         path_only = raw_url.split("?")[0].strip()
         if "/products/" not in path_only:
             return None
+        if path_only.startswith(("http://", "https://")):
+            return path_only
+        parsed_base = urllib.parse.urlparse(base_url.strip())
+        if path_only.startswith("/") and parsed_base.scheme and parsed_base.netloc:
+            origin = f"{parsed_base.scheme}://{parsed_base.netloc}"
+            return urllib.parse.urljoin(origin + "/", path_only.lstrip("/"))
         return urllib.parse.urljoin(base_url.rstrip("/") + "/", path_only.lstrip("/"))
 
     @staticmethod
@@ -127,7 +137,56 @@ class ShopifyBaseScraper(BaseScraper):
         return None
 
     @staticmethod
+    def _extract_gender_from_options(pj: Dict[str, Any]) -> Optional[str]:
+        """Resolve unambiguous single gender ('women' or 'men') from Shopify options/variants."""
+        options = pj.get("options") or []
+        gender_idx: Optional[int] = None
+        values: List[str] = []
+        for idx, opt in enumerate(options):
+            if not isinstance(opt, dict):
+                continue
+            name = str(opt.get("name") or "").strip().lower()
+            if any(k in name for k in _GENDER_OPTION_KEYS):
+                gender_idx = idx
+                raw_vals = opt.get("values") or []
+                values = [str(v).strip().lower() for v in raw_vals if str(v).strip()]
+                break
+        if gender_idx is None:
+            return None
+        if not values:
+            seen_vals = set()
+            for v in (pj.get("variants") or []):
+                if not isinstance(v, dict):
+                    continue
+                v_opts = v.get("options") or []
+                val = v_opts[gender_idx] if gender_idx < len(v_opts) else v.get(f"option{gender_idx + 1}")
+                if val is not None and str(val).strip():
+                    seen_vals.add(str(val).strip().lower())
+            values = list(seen_vals)
+        is_w = any(v in ("women", "woman", "donna", "female", "femme", "wmns", "w", "f") for v in values)
+        is_m = any(v in ("men", "man", "uomo", "male", "homme", "m") for v in values)
+        if is_w and not is_m:
+            return "women"
+        if is_m and not is_w:
+            return "men"
+        return None
+
+    @staticmethod
+    def _append_option_gender_if_missing(title: str, url: str, gender_opt: Optional[str]) -> str:
+        """Append 'Donna'/'Uomo' to titles lacking explicit gender cues when Shopify Gender option is unambiguous."""
+        if not title or gender_opt not in ("women", "men"):
+            return title
+        existing = ProductNormalizer.extract_gender(title, url)
+        if existing and existing != "Unisex":
+            return title
+        import re as _re
+        if _re.search(r"(?i)\b(?:uomo|donna|men|women|wmns|woman|man|male|female|unisex|junior|kids?|bambin[oa]|ragazz[oa])\b", f"{title} {url}"):
+            return title
+        return f"{title} {'Donna' if gender_opt == 'women' else 'Uomo'}"
+
+    @classmethod
     def _detect_js_gender_and_category(
+        cls,
         pj: Dict[str, Any],
         title: Optional[str],
         product_url: str,
@@ -139,13 +198,17 @@ class ShopifyBaseScraper(BaseScraper):
         full_title = title or str(pj.get("title") or "")
         combined = f"{full_title} {ptype_raw} {tags_str} {product_url}".strip()
 
-        gender = ProductNormalizer.extract_gender(full_title or combined, f"{tags_str} {product_url}")
-        if is_female_context(gender=gender, title=combined):
-            gender_norm: Optional[str] = "women"
-        elif gender in ("Uomo", "Male"):
-            gender_norm = "men"
+        gender_opt = cls._extract_gender_from_options(pj)
+        if gender_opt:
+            gender_norm: Optional[str] = gender_opt
         else:
-            gender_norm = None
+            gender = ProductNormalizer.extract_gender(full_title or combined, f"{tags_str} {product_url}")
+            if is_female_context(gender=gender, title=combined):
+                gender_norm = "women"
+            elif gender in ("Uomo", "Male"):
+                gender_norm = "men"
+            else:
+                gender_norm = None
 
         category = ProductNormalizer.detect_article_type(combined)
         if "grip" in size_opt_name.lower() and category in ("gear", "tennis", "racket"):
@@ -269,6 +332,8 @@ class ShopifyBaseScraper(BaseScraper):
             if brand and brand.lower() not in raw_title.lower()
             else raw_title
         )
+        gender_opt = self._extract_gender_from_options(pj)
+        title = self._append_option_gender_if_missing(title, url, gender_opt)
 
         variants = [v for v in (pj.get("variants") or []) if isinstance(v, dict)]
         target_variant = None
@@ -423,6 +488,8 @@ class ShopifyBaseScraper(BaseScraper):
             if brand and brand.lower() not in raw_title.lower()
             else raw_title
         )
+        gender_opt = self._extract_gender_from_options(p)
+        title = self._append_option_gender_if_missing(title, url, gender_opt)
 
         # Normalize product_type -> type so shared gender/category/size helpers work identically to .js
         pj_compat = {

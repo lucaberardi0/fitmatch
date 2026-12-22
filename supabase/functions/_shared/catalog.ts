@@ -1005,6 +1005,8 @@ export const GENERIC_ENTITY_STOPWORDS = new Set([
   "cisalfa", "decathlon", "alltricks", "deporvillage", "misterrunning", "top4running",
   "maxisport", "sportspecialist", "tradeinn", "nencini", "intersport", "nonsolosport",
   "runningwarehouse", "sportler", "sportit", "bshopzone", "basketballstore",
+  "mistertennis", "oliunid", "athletic", "animasportiva", "pennenteoutdoor",
+  "pennente", "space23", "promstore", "padelproshop",
   "store", "sito", "siti", "under", "below", "over", "above",
   // Sport & activity context words
   "running", "run", "runs", "corsa", "correre", "trail", "allenamento", "allenamenti", "palestra", "fitness", "workout", "training", "gym",
@@ -1141,6 +1143,14 @@ export const KNOWN_STORES: KnownStoreEntry[] = [
   { id: "all4cycling", label: "All4cycling", regex: /\b(?:all[\s_-]*4[\s_-]*cycling|all4cycling)\b/i },
   { id: "evolutionbikes", label: "Evolution Bikes", regex: /\b(?:evolution[\s_-]*bikes?|evolutionbikes)\b/i },
   { id: "irun", label: "i-Run", regex: /\b(?:i[\s_-]+run|irun)\b/i },
+  { id: "mistertennis", label: "Mister Tennis", regex: /\b(?:mister[\s_-]*tennis|mistertennis)\b/i },
+  { id: "oliunid", label: "Oliunìd", regex: /\b(?:oliun[iì]d)\b/i },
+  { id: "athletic", label: "Athletic Milano", regex: /\b(?:athletic(?:\s+milano)?)\b/i },
+  { id: "animasportiva", label: "Anima Sportiva", regex: /\b(?:anima[\s_-]*sportiva|animasportiva)\b/i },
+  { id: "pennenteoutdoor", label: "Pennente Outdoor", regex: /\b(?:pennente(?:[\s_-]*outdoor)?|pennenteoutdoor)\b/i },
+  { id: "space23", label: "Space23", regex: /\b(?:space[\s_-]*23|space23)\b/i },
+  { id: "promstore", label: "Pro-M Store", regex: /\b(?:pro[\s_-]*m(?:[\s_-]*store)?|promstore)\b/i },
+  { id: "padelproshop", label: "PadelPROShop", regex: /\b(?:padel[\s_-]*pro[\s_-]*shop|padelproshop)\b/i },
 ];
 
 // Official brand storefronts (only matched with explicit store cues like "su nike.com", "sullo store adidas")

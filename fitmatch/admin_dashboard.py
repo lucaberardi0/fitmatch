@@ -212,6 +212,14 @@ def render_admin_html() -> str:
             <option value="all4cycling">All4cycling</option>
             <option value="evolutionbikes">Evolution Bikes</option>
             <option value="irun">i-Run</option>
+            <option value="mistertennis">Mister Tennis</option>
+            <option value="oliunid">Oliunìd</option>
+            <option value="athletic">Athletic Milano</option>
+            <option value="animasportiva">Anima Sportiva</option>
+            <option value="pennenteoutdoor">Pennente Outdoor</option>
+            <option value="space23">Space23</option>
+            <option value="promstore">Pro-M Store</option>
+            <option value="padelproshop">PadelPROShop</option>
           </select>
         </div>
 

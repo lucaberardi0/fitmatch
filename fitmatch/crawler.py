@@ -24,6 +24,8 @@ from fitmatch.scrapers.puma import PumaScraper
 from fitmatch.scrapers.tradeinn import TradeinnScraper
 from fitmatch.scrapers.df_sport import DFSportScraper
 from fitmatch.scrapers.irun import IRunScraper
+from fitmatch.scrapers.mistertennis import MisterTennisScraper
+from fitmatch.scrapers.oliunid import OliunidScraper
 from fitmatch.scrapers.shopify_stores import (
     SportITScraper,
     TennisPointScraper,
@@ -33,6 +35,12 @@ from fitmatch.scrapers.shopify_stores import (
     BshopzoneScraper,
     All4CyclingScraper,
     EvolutionBikesScraper,
+    AthleticScraper,
+    AnimaSportivaScraper,
+    PennenteOutdoorScraper,
+    Space23Scraper,
+    ProMStoreScraper,
+    PadelPROShopScraper,
 )
 
 logger = logging.getLogger("fitmatch.crawler")
@@ -68,6 +76,14 @@ class CategoryCrawler:
         "all4cycling",
         "evolutionbikes",
         "irun",
+        "mistertennis",
+        "oliunid",
+        "athletic",
+        "animasportiva",
+        "pennenteoutdoor",
+        "space23",
+        "promstore",
+        "padelproshop",
     ]
 
     SHOPIFY_CRAWL_CONFIG: Dict[str, Dict[str, List[str]]] = {
@@ -154,6 +170,51 @@ class CategoryCrawler:
             ],
             "queries": ["forerunner", "fenix", "fascia cardio", "hrm", "wahoo", "bryton", "magene", "polar"],
         },
+        "athletic": {
+            "collections": [
+                "a3-corsa", "a4-corsa", "a2-corsa",
+                "scarpe-trail-running-uomo", "scarpe-trail-running-donna",
+                "brooks", "asics", "hoka", "saucony", "mizuno", "adidas",
+            ],
+            "queries": ["on running", "nike", "new balance", "asics novablast", "hoka clifton", "brooks ghost", "saucony endorphin"],
+        },
+        "animasportiva": {
+            "collections": [
+                "scarpe-running", "running-scarpe-road", "abbigliamento-running",
+                "nuoto", "calcio-e-calcio-a-5", "padel",
+                "trekking-e-montagna", "palestra-e-fitness",
+            ],
+            "queries": ["asics", "hoka", "nike", "adidas", "arena", "garmin", "salomon", "jordan"],
+        },
+        "pennenteoutdoor": {
+            "collections": [
+                "scarpe-running", "scarpe-trekking", "scarpe-arrampicata", "scarpe-da-avvicinam",
+                "sci-alp-fondo-esc", "sci-e-pelli-1", "arrampicata", "alpinismo", "trekking",
+                "la-sportiva", "scarpa", "hoka", "dynafit", "patagonia", "montura",
+            ],
+            "queries": ["salomon", "la sportiva", "scarpa", "garmin", "salewa", "black diamond"],
+        },
+        "space23": {
+            "collections": [
+                "basketball", "basketball-outlet", "nike-jordan",
+                "running-and-training", "outlet-sneakers", "sneakers-sales",
+            ],
+            "queries": ["jordan", "hoka", "on running", "nike basketball", "asics", "new balance", "adidas"],
+        },
+        "promstore": {
+            "collections": [
+                "occhiali-ciclismo", "oakley", "fox-abbigliamento", "shimano",
+                "abbigliamento-mtb", "strada", "mtb", "accessori",
+            ],
+            "queries": ["garmin", "castelli", "poc", "scarpe ciclismo", "casco mtb", "oakley", "shimano"],
+        },
+        "padelproshop": {
+            "collections": [
+                "palas-padel", "zapatillas-padel", "outlet-palas-padel",
+                "bullpadel", "nox", "adidas", "ropa-padel",
+            ],
+            "queries": ["bullpadel vertex", "babolat viper", "head", "asics padel", "nox at10", "scarpe padel"],
+        },
     }
 
     def __init__(self, db: Optional[Database] = None, fast_mode: bool = False):
@@ -185,6 +246,14 @@ class CategoryCrawler:
         self.all4cycling = All4CyclingScraper()
         self.evolutionbikes = EvolutionBikesScraper()
         self.irun = IRunScraper()
+        self.mistertennis = MisterTennisScraper()
+        self.oliunid = OliunidScraper()
+        self.athletic = AthleticScraper()
+        self.animasportiva = AnimaSportivaScraper()
+        self.pennenteoutdoor = PennenteOutdoorScraper()
+        self.space23 = Space23Scraper()
+        self.promstore = ProMStoreScraper()
+        self.padelproshop = PadelPROShopScraper()
 
     @staticmethod
     def _bucket_cap(total_indexed: int, max_items: int, remaining_buckets: int) -> int:
@@ -2312,7 +2381,7 @@ class CategoryCrawler:
                 seen_urls.add(offer.url)
                 brand = self.normalizer.extract_brand(offer.title, offer.brand, url=offer.url)
                 cleaned_title, _ = self.normalizer.clean_title(offer.title, brand)
-                category = self._detect_category(offer.title, url=offer.url)
+                category = self._detect_category(offer.title, url=offer.url, available_sizes=offer.available_sizes)
                 if category == "non_sport":
                     continue
                 gender = self.normalizer.extract_gender(offer.title, offer.url)
@@ -2379,6 +2448,271 @@ class CategoryCrawler:
 
     def crawl_evolutionbikes(self, max_items: int = 500) -> int:
         return self._crawl_shopify_store(self.evolutionbikes, max_items=max_items)
+
+    def crawl_athletic(self, max_items: int = 500) -> int:
+        return self._crawl_shopify_store(self.athletic, max_items=max_items)
+
+    def crawl_animasportiva(self, max_items: int = 500) -> int:
+        return self._crawl_shopify_store(self.animasportiva, max_items=max_items)
+
+    def crawl_pennenteoutdoor(self, max_items: int = 500) -> int:
+        return self._crawl_shopify_store(self.pennenteoutdoor, max_items=max_items)
+
+    def crawl_space23(self, max_items: int = 500) -> int:
+        return self._crawl_shopify_store(self.space23, max_items=max_items)
+
+    def crawl_promstore(self, max_items: int = 500) -> int:
+        return self._crawl_shopify_store(self.promstore, max_items=max_items)
+
+    def crawl_padelproshop(self, max_items: int = 500) -> int:
+        return self._crawl_shopify_store(self.padelproshop, max_items=max_items)
+
+    def crawl_mistertennis(self, max_items: int = 500) -> int:
+        """Crawl Mister Tennis catalog via Clerk API across tennis and padel categories."""
+        start_time = time.time()
+        logger.info(f"[Mister Tennis] Starting catalog crawl (target: {max_items} items)...")
+        import json
+        batch_size = 50
+        total_indexed = 0
+        seen_urls = set()
+        batch: List[Dict[str, Any]] = []
+        queries = [
+            "scarpe tennis", "scarpe padel", "racchetta tennis", "racchetta padel",
+            "asics", "babolat", "head", "nike", "adidas", "bullpadel", "nox", "yonex",
+            "abbigliamento tennis", "abbigliamento padel", "borsa tennis", "borsa padel",
+        ]
+
+        for q_idx, q in enumerate(queries):
+            if total_indexed >= max_items:
+                break
+            q_cap = self._bucket_cap(total_indexed, max_items, len(queries) - q_idx)
+            q_indexed = 0
+            offset = 0
+            while total_indexed < max_items and q_indexed < q_cap:
+                params = {
+                    "key": self.mistertennis.clerk_key,
+                    "query": q,
+                    "limit": batch_size,
+                    "offset": offset,
+                    "attributes": json.dumps(["name", "price", "list_price", "image", "url", "brand", "id", "sizes"]),
+                }
+                data = self.mistertennis._fetch_json(self.mistertennis.api_url, params=params)
+                if not data or not isinstance(data, dict):
+                    break
+
+                products = data.get("product_data", [])
+                if not products:
+                    break
+
+                added_in_page = 0
+                for p in products:
+                    try:
+                        name = p.get("name")
+                        price = self.mistertennis.parse_price(p.get("price"))
+                        url = p.get("url")
+                        if not name or not price or not url or url in seen_urls:
+                            continue
+                        seen_urls.add(url)
+
+                        orig_price = self.mistertennis.parse_price(p.get("list_price"))
+                        if orig_price and orig_price <= price:
+                            orig_price = None
+                        brand = self.normalizer.extract_brand(name, p.get("brand"), url=url)
+                        image = p.get("image")
+                        pid = str(p.get("id")) if p.get("id") else None
+
+                        raw_sizes = p.get("sizes", [])
+                        gender = self.normalizer.extract_gender(name, url)
+                        category = self._detect_category(name, url=url)
+                        if category == "non_sport":
+                            continue
+                        sizes = normalize_sizes(raw_sizes, gender=gender, category=category)
+                        gallery = [image] if image else []
+                        in_stock = True
+                        if not self.fast_mode and not sizes:
+                            time.sleep(0.1)
+                            pdp = self.mistertennis.fetch_pdp_details(url, title=name)
+                            if pdp.get("in_stock") is False:
+                                in_stock = False
+                            if pdp.get("sizes"):
+                                sizes = pdp["sizes"]
+                            if pdp.get("gallery_images"):
+                                gallery = pdp["gallery_images"]
+                                if image and image not in gallery:
+                                    gallery.append(image)
+
+                        offer = Offer(
+                            store_id=self.mistertennis.store_id,
+                            store_name=self.mistertennis.store_name,
+                            product_id=pid,
+                            title=name,
+                            brand=brand,
+                            price=price,
+                            original_price=orig_price,
+                            url=url,
+                            image_url=gallery[0] if gallery else image,
+                            gallery_images=gallery[:8],
+                            available_sizes=sizes,
+                            in_stock=in_stock,
+                        )
+                        cluster_key = self.normalizer.extract_cluster_key(offer)
+                        canonical_base, _ = self.normalizer.clean_title(offer.title, brand)
+                        canonical = (
+                            f"{brand} {canonical_base.title()}"
+                            if brand and brand.lower() not in canonical_base.lower()
+                            else canonical_base.title()
+                        )
+                        batch.append({
+                            "cluster_key": cluster_key,
+                            "canonical_name": canonical,
+                            "brand": brand,
+                            "category": category,
+                            "gender": gender,
+                            "offer": offer,
+                        })
+                        total_indexed += 1
+                        q_indexed += 1
+                        added_in_page += 1
+                        if len(batch) >= self.BATCH_SIZE:
+                            self._flush_batch(batch)
+                        if total_indexed >= max_items or q_indexed >= q_cap:
+                            break
+                    except Exception:
+                        continue
+
+                if added_in_page == 0 or len(products) < batch_size:
+                    break
+                offset += batch_size
+                time.sleep(0.15)
+
+        self._flush_batch(batch)
+        duration = time.time() - start_time
+        self.db.record_crawl_log("mistertennis", "catalog", total_indexed, duration, session_id=self.current_session_id)
+        logger.info(f"[Mister Tennis] Indexed {total_indexed} products in {round(duration, 1)}s.")
+        return total_indexed
+
+    def crawl_oliunid(self, max_items: int = 500) -> int:
+        """Crawl Oliunìd outdoor, climbing, trail & ski catalog via Clerk API."""
+        start_time = time.time()
+        logger.info(f"[Oliunìd] Starting catalog crawl (target: {max_items} items)...")
+        import json
+        batch_size = 50
+        total_indexed = 0
+        seen_urls = set()
+        batch: List[Dict[str, Any]] = []
+        queries = [
+            "la sportiva", "scarpa", "hoka", "salomon", "patagonia", "montura",
+            "dynafit", "salewa", "black diamond", "petzl", "sci", "scarponi",
+            "trail running", "trekking", "arrampicata", "giacca", "zaino",
+        ]
+
+        for q_idx, q in enumerate(queries):
+            if total_indexed >= max_items:
+                break
+            q_cap = self._bucket_cap(total_indexed, max_items, len(queries) - q_idx)
+            q_indexed = 0
+            offset = 0
+            while total_indexed < max_items and q_indexed < q_cap:
+                params = {
+                    "key": self.oliunid.clerk_key,
+                    "query": q,
+                    "limit": batch_size,
+                    "offset": offset,
+                    "attributes": json.dumps(["name", "price", "list_price", "image", "url", "id", "sku", "categories"]),
+                }
+                data = self.oliunid._fetch_json(self.oliunid.api_url, params=params)
+                if not data or not isinstance(data, dict):
+                    break
+
+                products = data.get("product_data", [])
+                if not products:
+                    break
+
+                added_in_page = 0
+                for p in products:
+                    try:
+                        name = p.get("name")
+                        price = self.oliunid.parse_price(p.get("price"))
+                        url = p.get("url")
+                        if not name or not price or not url or url in seen_urls:
+                            continue
+                        seen_urls.add(url)
+
+                        orig_price = self.oliunid.parse_price(p.get("list_price"))
+                        if orig_price and orig_price <= price:
+                            orig_price = None
+                        brand = self.normalizer.extract_brand(name, p.get("brand"), url=url)
+                        image = p.get("image")
+                        pid = str(p.get("id") or p.get("sku") or "") or None
+                        gender = self.normalizer.extract_gender(name, url)
+                        category = self._detect_category(name, url=url)
+                        if category == "non_sport":
+                            continue
+
+                        sizes: List[str] = []
+                        gallery = [image] if image else []
+                        in_stock = True
+                        if not self.fast_mode:
+                            time.sleep(0.1)
+                            pdp = self.oliunid.fetch_pdp_details(url, title=name)
+                            if pdp.get("in_stock") is False:
+                                in_stock = False
+                            if pdp.get("sizes"):
+                                sizes = pdp["sizes"]
+                            if pdp.get("gallery_images"):
+                                gallery = pdp["gallery_images"]
+                                if image and image not in gallery:
+                                    gallery.append(image)
+
+                        offer = Offer(
+                            store_id=self.oliunid.store_id,
+                            store_name=self.oliunid.store_name,
+                            product_id=pid,
+                            title=name,
+                            brand=brand,
+                            price=price,
+                            original_price=orig_price,
+                            url=url,
+                            image_url=gallery[0] if gallery else image,
+                            gallery_images=gallery[:8],
+                            available_sizes=sizes,
+                            in_stock=in_stock,
+                        )
+                        cluster_key = self.normalizer.extract_cluster_key(offer)
+                        canonical_base, _ = self.normalizer.clean_title(offer.title, brand)
+                        canonical = (
+                            f"{brand} {canonical_base.title()}"
+                            if brand and brand.lower() not in canonical_base.lower()
+                            else canonical_base.title()
+                        )
+                        batch.append({
+                            "cluster_key": cluster_key,
+                            "canonical_name": canonical,
+                            "brand": brand,
+                            "category": category,
+                            "gender": gender,
+                            "offer": offer,
+                        })
+                        total_indexed += 1
+                        q_indexed += 1
+                        added_in_page += 1
+                        if len(batch) >= self.BATCH_SIZE:
+                            self._flush_batch(batch)
+                        if total_indexed >= max_items or q_indexed >= q_cap:
+                            break
+                    except Exception:
+                        continue
+
+                if added_in_page == 0 or len(products) < batch_size:
+                    break
+                offset += batch_size
+                time.sleep(0.15)
+
+        self._flush_batch(batch)
+        duration = time.time() - start_time
+        self.db.record_crawl_log("oliunid", "catalog", total_indexed, duration, session_id=self.current_session_id)
+        logger.info(f"[Oliunìd] Indexed {total_indexed} products in {round(duration, 1)}s.")
+        return total_indexed
 
     def crawl_irun(self, max_items: int = 500) -> int:
         """Crawl i-Run Italia electronics & sports-tech catalog with category pagination and search fallback."""
@@ -2524,6 +2858,14 @@ class CategoryCrawler:
             "all4cycling": self.crawl_all4cycling,
             "evolutionbikes": self.crawl_evolutionbikes,
             "irun": self.crawl_irun,
+            "mistertennis": self.crawl_mistertennis,
+            "oliunid": self.crawl_oliunid,
+            "athletic": self.crawl_athletic,
+            "animasportiva": self.crawl_animasportiva,
+            "pennenteoutdoor": self.crawl_pennenteoutdoor,
+            "space23": self.crawl_space23,
+            "promstore": self.crawl_promstore,
+            "padelproshop": self.crawl_padelproshop,
         }
         crawler_fn = crawlers.get(store_id.lower())
         if not crawler_fn:
@@ -2578,6 +2920,14 @@ class CategoryCrawler:
             ("all4cycling", self.crawl_all4cycling),
             ("evolutionbikes", self.crawl_evolutionbikes),
             ("irun", self.crawl_irun),
+            ("mistertennis", self.crawl_mistertennis),
+            ("oliunid", self.crawl_oliunid),
+            ("athletic", self.crawl_athletic),
+            ("animasportiva", self.crawl_animasportiva),
+            ("pennenteoutdoor", self.crawl_pennenteoutdoor),
+            ("space23", self.crawl_space23),
+            ("promstore", self.crawl_promstore),
+            ("padelproshop", self.crawl_padelproshop),
         ]
 
         target_stores = all_stores

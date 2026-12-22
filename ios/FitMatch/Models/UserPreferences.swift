@@ -283,13 +283,16 @@ struct ActiveStoreItem: Codable, Identifiable, Hashable {
     var computedInitials: String {
         let lower = name.lowercased()
         let knownOverrides: [(String, String)] = [
-            ("cisalfa", "CS"), ("maxi", "MS"), ("mister", "MR"),
+            ("cisalfa", "CS"), ("maxi", "MS"), ("mister tennis", "MT"), ("mistertennis", "MT"), ("mister", "MR"),
             ("nencini", "NS"), ("top4", "T4"), ("warehouse", "RW"),
             ("depor", "DV"), ("alltricks", "AT"), ("decathlon", "DC"),
             ("sportler", "SP"), ("sportit", "SI"), ("df sport", "DF"),
             ("sportspecialist", "DF"), ("tradeinn", "TI"), ("tennis", "TP"),
             ("basketball", "BS"), ("nonsolosport", "NS"), ("intersport", "IS"),
-            ("bshopzone", "BZ"), ("nike", "NK"), ("adidas", "AD"), ("puma", "PM")
+            ("bshopzone", "BZ"), ("oliun", "OL"),
+            ("athletic", "AM"), ("anima sportiva", "AS"), ("pennente", "PO"),
+            ("space23", "S2"), ("pro-m", "PM"), ("padelproshop", "PP"),
+            ("nike", "NK"), ("adidas", "AD"), ("puma", "PM")
         ]
         for (token, code) in knownOverrides where lower.contains(token) {
             return code

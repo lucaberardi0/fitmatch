@@ -37,6 +37,8 @@ from fitmatch.scrapers.misterrunning import MisterRunningScraper
 from fitmatch.scrapers.deporvillage import DeporvillageScraper
 from fitmatch.scrapers.sportler import SportlerScraper
 from fitmatch.scrapers.irun import IRunScraper
+from fitmatch.scrapers.mistertennis import MisterTennisScraper
+from fitmatch.scrapers.oliunid import OliunidScraper
 from fitmatch.scrapers.shopify_stores import (
     SportITScraper,
     TennisPointScraper,
@@ -46,6 +48,12 @@ from fitmatch.scrapers.shopify_stores import (
     BshopzoneScraper,
     All4CyclingScraper,
     EvolutionBikesScraper,
+    AthleticScraper,
+    AnimaSportivaScraper,
+    PennenteOutdoorScraper,
+    Space23Scraper,
+    ProMStoreScraper,
+    PadelPROShopScraper,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -79,6 +87,14 @@ def get_all_scrapers():
         "all4cycling": All4CyclingScraper(),
         "evolutionbikes": EvolutionBikesScraper(),
         "irun": IRunScraper(),
+        "mistertennis": MisterTennisScraper(),
+        "oliunid": OliunidScraper(),
+        "athletic": AthleticScraper(),
+        "animasportiva": AnimaSportivaScraper(),
+        "pennenteoutdoor": PennenteOutdoorScraper(),
+        "space23": Space23Scraper(),
+        "promstore": ProMStoreScraper(),
+        "padelproshop": PadelPROShopScraper(),
     }
 
 
@@ -121,7 +137,7 @@ def extract_details_for_offer(scraper, store_id: str, purl: str, raw_title: str)
             else:
                 sizes = scraper.fetch_sizes(purl, title=raw_title)
 
-            if not sizes and clean_sid in ("top4running", "misterrunning", "deporvillage", "nencini"):
+            if not sizes and clean_sid in ("top4running", "misterrunning", "mistertennis", "deporvillage", "nencini"):
                 res = scraper.search(raw_title, limit=5)
                 for o in res:
                     if _urls_match(purl, o.url):
@@ -415,6 +431,17 @@ def run_enrichment_batch(
         "puma",
         "decathlon",
         "sportler",
+        "all4cycling",
+        "evolutionbikes",
+        "irun",
+        "mistertennis",
+        "oliunid",
+        "athletic",
+        "animasportiva",
+        "pennenteoutdoor",
+        "space23",
+        "promstore",
+        "padelproshop",
     ]
     results = {}
     for sid in target_stores:
@@ -520,6 +547,17 @@ def main():
         "nonsolosport",
         "intersport",
         "bshopzone",
+        "all4cycling",
+        "evolutionbikes",
+        "irun",
+        "mistertennis",
+        "oliunid",
+        "athletic",
+        "animasportiva",
+        "pennenteoutdoor",
+        "space23",
+        "promstore",
+        "padelproshop",
     ]
 
     if args.store != "all":

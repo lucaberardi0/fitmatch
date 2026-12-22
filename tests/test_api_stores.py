@@ -25,6 +25,8 @@ def test_get_stores_returns_dynamic_catalog_metadata():
     for required_id in (
         "sportit", "tennis_point", "basketballstore", "nonsolosport",
         "intersport", "bshopzone", "all4cycling", "evolutionbikes", "irun",
+        "mistertennis", "oliunid", "athletic", "animasportiva",
+        "pennenteoutdoor", "space23", "promstore", "padelproshop",
     ):
         assert required_id in by_id
         entry = by_id[required_id]

@@ -399,6 +399,14 @@ STORE_SHIPPING_RULES = {
     "bstn": {"standard": 8.99, "free_threshold": 150.0, "courier": "DHL / UPS"},
     "footpatrol": {"standard": 7.00, "free_threshold": 120.0, "courier": "DPD / DHL"},
     "solebox": {"standard": 9.99, "free_threshold": 150.0, "courier": "DHL / UPS"},
+    "mistertennis": {"standard": 5.90, "free_threshold": 49.0, "courier": "GLS / Poste Italiane / DHL"},
+    "oliunid": {"standard": 2.40, "free_threshold": 39.0, "courier": "GLS / UPS / InPost"},
+    "athletic": {"standard": 5.80, "free_threshold": 60.0, "courier": "Corriere Espresso"},
+    "animasportiva": {"standard": 7.90, "free_threshold": 80.0, "courier": "Corriere Espresso"},
+    "pennenteoutdoor": {"standard": 5.00, "free_threshold": 100.0, "courier": "Corriere Espresso"},
+    "space23": {"standard": 5.80, "free_threshold": 60.0, "courier": "BRT"},
+    "promstore": {"standard": 4.90, "free_threshold": 49.0, "courier": "BRT / DHL"},
+    "padelproshop": {"standard": 3.99, "free_threshold": 100.0, "courier": "UPS Standard"},
 }
 
 

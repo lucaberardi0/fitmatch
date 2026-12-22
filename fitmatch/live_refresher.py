@@ -75,6 +75,12 @@ API_PDP_STORES = {
     "bshopzone",
     "all4cycling",
     "evolutionbikes",
+    "athletic",
+    "animasportiva",
+    "pennenteoutdoor",
+    "space23",
+    "promstore",
+    "padelproshop",
     "footpatrol",
     "tradeinn",
     "puma",
@@ -90,6 +96,12 @@ _SHOPIFY_STORES = {
     "bshopzone",
     "all4cycling",
     "evolutionbikes",
+    "athletic",
+    "animasportiva",
+    "pennenteoutdoor",
+    "space23",
+    "promstore",
+    "padelproshop",
     "footpatrol",
 }
 
@@ -708,7 +720,7 @@ class LiveOfferRefresher:
             if (
                 (not live.get("verified") or live.get("price") is None)
                 and live.get("in_stock") is not False
-                and sid in {"misterrunning", "top4running", "alltricks"}
+                and sid in {"misterrunning", "mistertennis", "oliunid", "top4running", "alltricks"}
             ):
                 fallback = self._refresh_via_search_api(scraper, offer_row)
                 if fallback.get("verified"):

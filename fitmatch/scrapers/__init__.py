@@ -15,6 +15,8 @@ from fitmatch.scrapers.puma import PumaScraper
 from fitmatch.scrapers.tradeinn import TradeinnScraper
 from fitmatch.scrapers.df_sport import DFSportScraper
 from fitmatch.scrapers.irun import IRunScraper
+from fitmatch.scrapers.mistertennis import MisterTennisScraper
+from fitmatch.scrapers.oliunid import OliunidScraper
 from fitmatch.scrapers.shopify_stores import (
     SportITScraper,
     TennisPointScraper,
@@ -24,6 +26,12 @@ from fitmatch.scrapers.shopify_stores import (
     BshopzoneScraper,
     All4CyclingScraper,
     EvolutionBikesScraper,
+    AthleticScraper,
+    AnimaSportivaScraper,
+    PennenteOutdoorScraper,
+    Space23Scraper,
+    ProMStoreScraper,
+    PadelPROShopScraper,
 )
 
 __all__ = [
@@ -44,6 +52,8 @@ __all__ = [
     "TradeinnScraper",
     "DFSportScraper",
     "IRunScraper",
+    "MisterTennisScraper",
+    "OliunidScraper",
     "SportITScraper",
     "TennisPointScraper",
     "BasketballStoreScraper",
@@ -52,4 +62,10 @@ __all__ = [
     "BshopzoneScraper",
     "All4CyclingScraper",
     "EvolutionBikesScraper",
+    "AthleticScraper",
+    "AnimaSportivaScraper",
+    "PennenteOutdoorScraper",
+    "Space23Scraper",
+    "ProMStoreScraper",
+    "PadelPROShopScraper",
 ]

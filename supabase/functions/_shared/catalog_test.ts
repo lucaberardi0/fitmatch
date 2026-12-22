@@ -1815,6 +1815,14 @@ Deno.test("Systemic overhaul: all 27 stores, stripStoreMentions, contrastive neg
   assertEq(extractStoreFilter("Scarpe su i-Run")?.id, "irun", "i-Run");
   assertEq(extractStoreFilter("Giacca su all4cycling")?.id, "all4cycling", "all4cycling");
   assertEq(extractStoreFilter("Bici su evolutionbikes")?.id, "evolutionbikes", "evolutionbikes");
+  assertEq(extractStoreFilter("Scarpe tennis su Mister Tennis")?.id, "mistertennis", "mistertennis");
+  assertEq(extractStoreFilter("Scarpette su Oliunìd")?.id, "oliunid", "oliunid");
+  assertEq(extractStoreFilter("Brooks su Athletic Milano")?.id, "athletic", "athletic");
+  assertEq(extractStoreFilter("Costume su Anima Sportiva")?.id, "animasportiva", "animasportiva");
+  assertEq(extractStoreFilter("Giacca su Pennente Outdoor")?.id, "pennenteoutdoor", "pennenteoutdoor");
+  assertEq(extractStoreFilter("Jordan su Space23")?.id, "space23", "space23");
+  assertEq(extractStoreFilter("Oakley su Pro-M Store")?.id, "promstore", "promstore");
+  assertEq(extractStoreFilter("Pala su PadelPROShop")?.id, "padelproshop", "padelproshop");
   assertEq(extractStoreFilter("Scarpe su nike.com")?.id, "nike", "nike.com context-gated");
   assertEq(extractStoreFilter("Scarpe su adidas.it")?.id, "adidas", "adidas.it context-gated");
   assertEq(extractStoreFilter("Scarpe su puma.com")?.id, "puma", "puma.com context-gated");

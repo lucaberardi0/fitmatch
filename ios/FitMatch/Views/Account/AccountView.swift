@@ -37,7 +37,15 @@ struct AccountView: View {
         AccountPartnerStore(id: "basketballstore", name: "Basketball Store", subtitle: "BRT / UPS · Gratis da €50", logoURL: nil),
         AccountPartnerStore(id: "nonsolosport", name: "NonSoloSport", subtitle: "BRT · Gratis da €89,99", logoURL: nil),
         AccountPartnerStore(id: "intersport", name: "Intersport Italia", subtitle: "GLS / BRT · Gratis da €59", logoURL: nil),
-        AccountPartnerStore(id: "bshopzone", name: "Bshopzone", subtitle: "BRT / GLS · Gratis da €100", logoURL: nil)
+        AccountPartnerStore(id: "bshopzone", name: "Bshopzone", subtitle: "BRT / GLS · Gratis da €100", logoURL: nil),
+        AccountPartnerStore(id: "mistertennis", name: "Mister Tennis", subtitle: "GLS / DHL · Gratis da €49", logoURL: nil),
+        AccountPartnerStore(id: "oliunid", name: "Oliunìd", subtitle: "GLS / UPS · Gratis da €39", logoURL: nil),
+        AccountPartnerStore(id: "athletic", name: "Athletic Milano", subtitle: "Espresso · Gratis da €60", logoURL: nil),
+        AccountPartnerStore(id: "animasportiva", name: "Anima Sportiva", subtitle: "Espresso · Gratis da €80", logoURL: nil),
+        AccountPartnerStore(id: "pennenteoutdoor", name: "Pennente Outdoor", subtitle: "Espresso · Gratis da €100", logoURL: nil),
+        AccountPartnerStore(id: "space23", name: "Space23", subtitle: "BRT · Gratis da €60", logoURL: nil),
+        AccountPartnerStore(id: "promstore", name: "Pro-M Store", subtitle: "BRT / DHL · Gratis da €49", logoURL: nil),
+        AccountPartnerStore(id: "padelproshop", name: "PadelPROShop", subtitle: "UPS · Gratis da €100", logoURL: nil)
     ]
 
     var partnerStores: [AccountPartnerStore] {

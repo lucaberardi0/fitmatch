@@ -346,6 +346,7 @@ struct ShopStoreLogo: View {
         let s = storeName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if s.contains("cisalfa") { return "store_cisalfa" }
         if s.contains("maxi") { return "store_maxisport" }
+        if s.contains("mister tennis") || s.contains("mistertennis") { return "store_mistertennis" }
         if s.contains("mister") { return "store_misterrunning" }
         if s.contains("nencini") { return "store_nencini" }
         if s.contains("top4") { return "store_top4running" }
@@ -365,6 +366,13 @@ struct ShopStoreLogo: View {
         if s.contains("footpatrol") { return "store_footpatrol" }
         if s.contains("intersport") { return "store_intersport" }
         if s.contains("i-run") || s == "irun" { return "store_irun" }
+        if s.contains("oliun") { return "store_oliunid" }
+        if s.contains("athletic") { return "store_athletic" }
+        if s.contains("anima sportiva") || s.contains("animasportiva") { return "store_animasportiva" }
+        if s.contains("pennente") { return "store_pennenteoutdoor" }
+        if s.contains("space23") || s.contains("space 23") { return "store_space23" }
+        if s.contains("pro-m") || s.contains("promstore") { return "store_promstore" }
+        if s.contains("padelproshop") || s.contains("padel pro shop") { return "store_padelproshop" }
         if s.contains("nonsolosport") || s.contains("non solo sport") { return "store_nonsolosport" }
         if s.contains("solebox") { return "store_solebox" }
         if s.contains("sportit") { return "store_sportit" }
@@ -381,6 +389,7 @@ struct ShopStoreLogo: View {
         let s = storeName.lowercased()
         if s.contains("cisalfa") { return "CS" }
         if s.contains("maxi") { return "MS" }
+        if s.contains("mister tennis") || s.contains("mistertennis") { return "MT" }
         if s.contains("mister") { return "MR" }
         if s.contains("nencini") { return "NS" }
         if s.contains("top4") { return "T4" }
@@ -403,6 +412,13 @@ struct ShopStoreLogo: View {
         if s.contains("all4cycling") { return "A4" }
         if s.contains("evolution") { return "EB" }
         if s.contains("i-run") || s == "irun" { return "IR" }
+        if s.contains("oliun") { return "OL" }
+        if s.contains("athletic") { return "AM" }
+        if s.contains("anima sportiva") || s.contains("animasportiva") { return "AS" }
+        if s.contains("pennente") { return "PO" }
+        if s.contains("space23") || s.contains("space 23") { return "S2" }
+        if s.contains("pro-m") || s.contains("promstore") { return "PM" }
+        if s.contains("padelproshop") || s.contains("padel pro shop") { return "PP" }
         if s.contains("nike") { return "NK" }
         if s.contains("adidas") { return "AD" }
         if s.contains("puma") { return "PM" }
@@ -421,6 +437,7 @@ struct ShopStoreLogo: View {
         let s = storeName.lowercased()
         if s.contains("cisalfa") { return Color(red: 200/255, green: 16/255, blue: 46/255) }
         if s.contains("maxi") { return Color(red: 245/255, green: 130/255, blue: 32/255) }
+        if s.contains("mister tennis") || s.contains("mistertennis") { return Color(red: 22/255, green: 128/255, blue: 60/255) }
         if s.contains("mister") { return Color(red: 0/255, green: 94/255, blue: 184/255) }
         if s.contains("nencini") { return Color(red: 0/255, green: 122/255, blue: 61/255) }
         if s.contains("top4") { return Color(red: 0/255, green: 185/255, blue: 241/255) }
@@ -443,6 +460,13 @@ struct ShopStoreLogo: View {
         if s.contains("all4cycling") { return Color(red: 215/255, green: 38/255, blue: 38/255) }
         if s.contains("evolution") { return Color(red: 30/255, green: 64/255, blue: 175/255) }
         if s.contains("i-run") || s == "irun" { return Color(red: 230/255, green: 81/255, blue: 0/255) }
+        if s.contains("oliun") { return Color(red: 230/255, green: 81/255, blue: 0/255) }
+        if s.contains("athletic") { return Color(red: 29/255, green: 78/255, blue: 216/255) }
+        if s.contains("anima sportiva") || s.contains("animasportiva") { return Color(red: 0/255, green: 85/255, blue: 164/255) }
+        if s.contains("pennente") { return Color(red: 27/255, green: 94/255, blue: 32/255) }
+        if s.contains("space23") || s.contains("space 23") { return Color(red: 17/255, green: 17/255, blue: 17/255) }
+        if s.contains("pro-m") || s.contains("promstore") { return Color(red: 211/255, green: 47/255, blue: 47/255) }
+        if s.contains("padelproshop") || s.contains("padel pro shop") { return Color(red: 0/255, green: 135/255, blue: 90/255) }
         if s.contains("nike") { return Color(red: 98/255, green: 125/255, blue: 86/255) }
         if s.contains("adidas") { return Color(red: 17/255, green: 17/255, blue: 17/255) }
         if s.contains("puma") { return Color(red: 24/255, green: 24/255, blue: 24/255) }

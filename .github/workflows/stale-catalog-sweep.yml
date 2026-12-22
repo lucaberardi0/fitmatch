@@ -55,6 +55,14 @@ jobs:
               "sportit",
               "decathlon",
               "puma",
+              "mistertennis",
+              "oliunid",
+              "athletic",
+              "animasportiva",
+              "pennenteoutdoor",
+              "space23",
+              "promstore",
+              "padelproshop",
           ]
           stores = default_stores if raw in ("", "default", "all") else [s.strip() for s in raw.split(",") if s.strip()]
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:

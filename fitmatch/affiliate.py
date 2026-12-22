@@ -59,6 +59,14 @@ STORE_DOMAIN_TO_ID: Dict[str, str] = {
     "all4cycling.com": "all4cycling",
     "evolutionbikes.it": "evolutionbikes",
     "i-run.it": "irun",
+    "mistertennis.com": "mistertennis",
+    "oliunid.it": "oliunid",
+    "athletic.it": "athletic",
+    "animasportiva.com": "animasportiva",
+    "pennenteoutdoor.it": "pennenteoutdoor",
+    "space23.it": "space23",
+    "pro-mstore.com": "promstore",
+    "padelproshop.com": "padelproshop",
 }
 
 STORE_ID_ALIASES: Dict[str, str] = {
@@ -66,6 +74,13 @@ STORE_ID_ALIASES: Dict[str, str] = {
     "tennispoint": "tennis_point",
     "cisalfa sport": "cisalfa",
     "nencini sport": "nencini",
+    "mister tennis": "mistertennis",
+    "anima sportiva": "animasportiva",
+    "pennente outdoor": "pennenteoutdoor",
+    "pro-m store": "promstore",
+    "pro-mstore": "promstore",
+    "padel pro shop": "padelproshop",
+    "athletic milano": "athletic",
 }
 
 # Patterns matching Awin Advertiser Names (e.g. "Cisalfa Sport IT", "Nike IT", "adidas IT", "BSTN IT")
@@ -97,6 +112,14 @@ AWIN_ADVERTISER_PATTERNS: list[tuple[str, str]] = [
     (r"\ball4cycling\b", "all4cycling"),
     (r"\bevolution\s*bikes\b", "evolutionbikes"),
     (r"\bi[\-\s]*run\b", "irun"),
+    (r"\bmister\s*tennis\b", "mistertennis"),
+    (r"\boliun[iì]d\b", "oliunid"),
+    (r"\bathletic(?:\s+milano)?\b", "athletic"),
+    (r"\banima\s*sportiva\b", "animasportiva"),
+    (r"\bpennente(?:\s+outdoor)?\b", "pennenteoutdoor"),
+    (r"\bspace\s*23\b", "space23"),
+    (r"\bpro[\-\s]*m(?:\s*store)?\b", "promstore"),
+    (r"\bpadel\s*pro\s*shop\b", "padelproshop"),
 ]
 
 

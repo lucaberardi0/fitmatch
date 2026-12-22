@@ -19,6 +19,8 @@ from fitmatch.scrapers.puma import PumaScraper
 from fitmatch.scrapers.tradeinn import TradeinnScraper
 from fitmatch.scrapers.df_sport import DFSportScraper
 from fitmatch.scrapers.irun import IRunScraper
+from fitmatch.scrapers.mistertennis import MisterTennisScraper
+from fitmatch.scrapers.oliunid import OliunidScraper
 from fitmatch.scrapers.shopify_stores import (
     SportITScraper,
     TennisPointScraper,
@@ -28,6 +30,12 @@ from fitmatch.scrapers.shopify_stores import (
     BshopzoneScraper,
     All4CyclingScraper,
     EvolutionBikesScraper,
+    AthleticScraper,
+    AnimaSportivaScraper,
+    PennenteOutdoorScraper,
+    Space23Scraper,
+    ProMStoreScraper,
+    PadelPROShopScraper,
 )
 from fitmatch.models import Offer
 
@@ -62,6 +70,14 @@ class ScraperRegistry:
         All4CyclingScraper,
         EvolutionBikesScraper,
         IRunScraper,
+        MisterTennisScraper,
+        OliunidScraper,
+        AthleticScraper,
+        AnimaSportivaScraper,
+        PennenteOutdoorScraper,
+        Space23Scraper,
+        ProMStoreScraper,
+        PadelPROShopScraper,
     ]
 
     def __init__(self, scrapers: List[BaseScraper] = None):
@@ -163,6 +179,9 @@ class ScraperRegistry:
                 "standard_shipping_cost": getattr(scraper, "standard_shipping_cost", None),
                 "courier": getattr(scraper, "courier", None),
             }
+            logo_url = getattr(scraper, "logo_url", None)
+            if logo_url:
+                store_data["logo_url"] = logo_url
             if db.upsert_store(store_data):
                 count += 1
         return count

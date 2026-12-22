@@ -19,6 +19,7 @@ struct StoreRatingHelper {
         }
         let s = storeName.lowercased()
         if s.contains("top4") { return "4,8" }
+        if s.contains("mister tennis") || s.contains("mistertennis") { return "4,9" }
         if s.contains("mister") { return "4,9" }
         if s.contains("cisalfa") { return "2,6" }
         if s.contains("maxi") { return "3,9" }
@@ -36,6 +37,13 @@ struct StoreRatingHelper {
         if s.contains("nonsolosport") { return "4,5" }
         if s.contains("intersport") { return "4,3" }
         if s.contains("bshopzone") { return "4,5" }
+        if s.contains("oliun") { return "4,6" }
+        if s.contains("athletic") { return "4,8" }
+        if s.contains("anima sportiva") || s.contains("animasportiva") { return "4,9" }
+        if s.contains("pennente") { return "4,7" }
+        if s.contains("space23") { return "4,7" }
+        if s.contains("pro-m") || s.contains("promstore") { return "4,6" }
+        if s.contains("padelproshop") { return "4,6" }
         if s.contains("nike") { return "1,5" }
         if s.contains("adidas") { return "1,5" }
         if s.contains("puma") { return "1,5" }
@@ -54,7 +62,15 @@ struct StoreRatingHelper {
         }
         let s = storeName.lowercased()
         if s.contains("top4") { return "7,9K" }
+        if s.contains("mister tennis") || s.contains("mistertennis") { return "25K" }
         if s.contains("mister") { return "37,3K" }
+        if s.contains("oliun") { return "4,2K" }
+        if s.contains("athletic") { return "850" }
+        if s.contains("anima sportiva") || s.contains("animasportiva") { return "12K" }
+        if s.contains("pennente") { return "620" }
+        if s.contains("space23") { return "5,4K" }
+        if s.contains("pro-m") || s.contains("promstore") { return "1,5K" }
+        if s.contains("padelproshop") { return "8,5K" }
         if s.contains("cisalfa") { return "1,9K" }
         if s.contains("maxi") { return "1,5K" }
         if s.contains("nencini") { return "170K" }

@@ -4,11 +4,11 @@
 ![Supabase Edge Functions](https://img.shields.io/badge/Supabase-Edge%20Functions%20(Deno)-3ECF8E?logo=supabase&logoColor=white)
 ![PostgreSQL pgvector](https://img.shields.io/badge/PostgreSQL-pgvector%20%2B%20pg__trgm-4169E1?logo=postgresql&logoColor=white)
 ![Python FastAPI](https://img.shields.io/badge/Python-3.11%2B%20FastAPI-3776AB?logo=python&logoColor=white)
-![Partner Stores](https://img.shields.io/badge/Negozi%20Partner-21%20IT%2FEU-6C47FF)
+![Partner Stores](https://img.shields.io/badge/Negozi%20Partner-35%20IT%2FEU-6C47FF)
 
 **FitMatch** è una piattaforma end-to-end per la scoperta, la comparazione prezzi in tempo reale e la consulenza tecnica su scarpe da running, trail, abbigliamento tecnico, sportwatch GPS e attrezzatura sportiva nel mercato italiano ed europeo.
 
-Combina un **motore di ricerca ibrido AI (`FTS + pgvector` con Reciprocal Rank Fusion)** su Supabase Edge Functions, una **pipeline di scraping e normalizzazione su 21 negozi partner** e un'**app iOS nativa in SwiftUI** con ricerca conversazionale Deep Dive, ricerca visiva da foto e monitoraggio cali di prezzo.
+Combina un **motore di ricerca ibrido AI (`FTS + pgvector` con Reciprocal Rank Fusion)** su Supabase Edge Functions, una **pipeline di scraping e normalizzazione su 35 negozi partner** e un'**app iOS nativa in SwiftUI** con ricerca conversazionale Deep Dive, ricerca visiva da foto e monitoraggio cali di prezzo.
 
 ---
 
@@ -16,7 +16,7 @@ Combina un **motore di ricerca ibrido AI (`FTS + pgvector` con Reciprocal Rank F
 
 | Metrica | Stato Attuale |
 | :--- | :--- |
-| **Negozi partner integrati** | **21** retailer sportivi IT/EU |
+| **Negozi partner integrati** | **35** retailer sportivi IT/EU |
 | **Prodotti canonici indicizzati** | **38.800+** modelli sportivi unificati cross-store |
 | **Offerte attive monitorate** | **61.000+** con taglie e costi di spedizione reali per store |
 | **Copertura semantica vettoriale** | **37.700+** prodotti indicizzati con embedding HNSW binario (`pgvector`) |
@@ -104,7 +104,7 @@ Tutte le funzionalità AI girano su **Supabase Edge Functions** a bassa latenza 
 
 ---
 
-## 🎯 21 Negozi Partner Integrati
+## 🎯 35 Negozi Partner Integrati
 
 Tutti gli store includono **regole di spedizione reali** (costo standard, soglia spedizione gratuita e corriere) sincronizzate automaticamente dal trigger Postgres `trg_store_offers_sync_shipping` e da [`fitmatch/supabase_client.py`](fitmatch/supabase_client.py).
 
@@ -131,6 +131,20 @@ Tutti gli store includono **regole di spedizione reali** (costo standard, soglia
 | 19 | **NonSoloSport** | `nonsolosport.it` | Multisport & footwear omnicanale | Shopify Storefront |
 | 20 | **Intersport Italia** | `intersport.it` | Multisport, sci, calcio, running & ciclismo | Shopify Storefront |
 | 21 | **Bshopzone** | `bshopzone.it` | Outdoor, arrampicata, trail & scialpinismo | Shopify Storefront |
+| 22 | **All4cycling** | `all4cycling.com` | Ciclismo, triathlon, GPS & fasce cardio | Shopify Storefront |
+| 23 | **Evolution Bikes** | `evolutionbikes.it` | Ciclismo, GPS & sensoristica sportiva | Shopify Storefront |
+| 24 | **i-Run** | `i-run.it` | Running, trail & sports-tech | Web / JSON-LD |
+| 25 | **BSTN** | `bstn.com/eu_it` | Sneaker, basket, Jordan & sportswear | Awin Product Feed |
+| 26 | **Footpatrol** | `footpatrol.it` | Sneaker & sportswear | Awin Product Feed |
+| 27 | **Solebox** | `solebox.com/it_IT` | Sneaker & sportswear | Awin Product Feed |
+| 28 | **Mister Tennis** | `mistertennis.com` | Specialista #1 IT tennis & padel | Clerk Search API |
+| 29 | **Oliunìd** | `oliunid.it` | Arrampicata, alpinismo, trail & sci | Clerk API + Magento 2 |
+| 30 | **Athletic Milano** | `athletic.it` | Specialista running tecnico (Milano) | Shopify Storefront |
+| 31 | **Anima Sportiva** | `animasportiva.com` | Multisport: nuoto, running, trekking, calcio, padel | Shopify Storefront |
+| 32 | **Pennente Outdoor** | `pennenteoutdoor.it` | Outdoor, climbing, trail & scialpinismo | Shopify Storefront |
+| 33 | **Space23** | `space23.it` | Basket, Jordan, running & athletic footwear | Shopify Storefront |
+| 34 | **Pro-M Store** | `pro-mstore.com` | Ciclismo, MTB, strada, Oakley, Fox, Shimano & GPS | Shopify Storefront |
+| 35 | **PadelPROShop** | `padelproshop.com/it` | Specialista #1 EU padel | Shopify Storefront (`/it`) |
 
 ---
 
