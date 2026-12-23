@@ -43,25 +43,26 @@ const STORE_SHIPPING_RULES: Record<string, { standard: number; free_threshold: n
   misterrunning: { standard: 4.9, free_threshold: 49.0, courier: "DHL / UPS" },
   nencini: { standard: 5.9, free_threshold: 100.0, courier: "BRT / UPS / DHL" },
   top4running: { standard: 4.9, free_threshold: 75.0, courier: "DPD / BRT" },
-  runningwarehouse: { standard: 10.0, free_threshold: 100.0, courier: "UPS Standard" },
-  deporvillage: { standard: 7.99, free_threshold: 60.0, courier: "GLS / DHL" },
-  alltricks: { standard: 6.99, free_threshold: 99.0, courier: "GLS / Chronopost" },
-  decathlon: { standard: 4.99, free_threshold: 59.0, courier: "BRT / Poste" },
-  sportler: { standard: 6.9, free_threshold: 50.0, courier: "GLS / BRT" },
-  nike: { standard: 5.0, free_threshold: 99.0, courier: "UPS / DHL" },
-  adidas: { standard: 4.95, free_threshold: 50.0, courier: "DHL / Poste" },
-  puma: { standard: 4.95, free_threshold: 50.0, courier: "DHL / UPS" },
-  tradeinn: { standard: 3.99, free_threshold: null, courier: "GLS / Correos Express" },
-  df_sportspecialist: { standard: 5.9, free_threshold: 75.0, courier: "BRT / GLS" },
-  sportit: { standard: 6.9, free_threshold: 49.0, courier: "BRT / GLS" },
-  tennis_point: { standard: 6.9, free_threshold: 79.0, courier: "UPS / DHL" },
-  basketballstore: { standard: 7.9, free_threshold: 99.0, courier: "GLS / BRT" },
-  nonsolosport: { standard: 7.0, free_threshold: 99.0, courier: "BRT / GLS" },
-  intersport: { standard: 6.9, free_threshold: 69.9, courier: "BRT / GLS" },
-  bshopzone: { standard: 6.9, free_threshold: 80.0, courier: "BRT / GLS" },
-  all4cycling: { standard: 5.9, free_threshold: 69.0, courier: "GLS / DHL" },
-  evolutionbikes: { standard: 6.9, free_threshold: 99.0, courier: "BRT / GLS" },
-  irun: { standard: 9.0, free_threshold: 90.0, courier: "GLS / Chronopost" },
+  runningwarehouse: { standard: 10.0, free_threshold: 59.0, courier: "UPS / FedEx / DHL" },
+  deporvillage: { standard: 4.99, free_threshold: 80.0, courier: "GLS / DPD" },
+  alltricks: { standard: 4.99, free_threshold: 69.0, courier: "Bartolini (BRT)" },
+  decathlon: { standard: 4.99, free_threshold: 60.0, courier: "Corriere Espresso" },
+  sportler: { standard: 4.95, free_threshold: 100.0, courier: "SDA / Corriere Espresso" },
+  nike: { standard: 5.0, free_threshold: 99.0, courier: "UPS / DPD" },
+  adidas: { standard: 4.99, free_threshold: 50.0, courier: "Poste / BRT" },
+  puma: { standard: 4.95, free_threshold: 50.0, courier: "DHL" },
+  tradeinn: { standard: 4.99, free_threshold: null, courier: "DHL / UPS / GLS / Poste" },
+  df_sportspecialist: { standard: 8.0, free_threshold: 100.0, courier: "Corriere Espresso" },
+  df_sport: { standard: 8.0, free_threshold: 100.0, courier: "Corriere Espresso" },
+  sportit: { standard: 5.99, free_threshold: 59.9, courier: "GLS / DHL / InPost" },
+  tennis_point: { standard: 5.99, free_threshold: 59.0, courier: "DHL / UPS" },
+  basketballstore: { standard: 6.9, free_threshold: 50.0, courier: "BRT / UPS / Poste" },
+  nonsolosport: { standard: 5.0, free_threshold: 89.99, courier: "BRT" },
+  intersport: { standard: 5.9, free_threshold: 59.0, courier: "GLS / BRT" },
+  bshopzone: { standard: 10.0, free_threshold: 100.0, courier: "BRT / SDA / GLS" },
+  all4cycling: { standard: 6.5, free_threshold: 79.0, courier: "GLS / BRT / InPost" },
+  evolutionbikes: { standard: 6.9, free_threshold: 99.0, courier: "GLS / BRT" },
+  irun: { standard: 6.0, free_threshold: 75.0, courier: "BRT / Poste Italiane" },
   bstn: { standard: 8.99, free_threshold: 150.0, courier: "DHL / UPS" },
   footpatrol: { standard: 7.0, free_threshold: 120.0, courier: "DPD / DHL" },
   solebox: { standard: 9.99, free_threshold: 150.0, courier: "DHL / UPS" },
@@ -140,8 +141,18 @@ function formatOfferForIos(row: DbOfferRow) {
     ? Math.round(Number(row.discount_pct) * 10) / 10
     : computeDiscountPct(price, orig);
 
-  const shippingCost = rule.free_threshold !== null && price >= rule.free_threshold ? 0.0 : rule.standard;
-  const isFree = shippingCost === 0.0;
+  const freeThreshold = row.free_shipping_threshold !== null && row.free_shipping_threshold !== undefined
+    ? Number(row.free_shipping_threshold)
+    : rule.free_threshold;
+  const courier = row.courier && row.courier.trim().length > 0 ? row.courier.trim() : rule.courier;
+  const shippingCost = (() => {
+    if (freeThreshold !== null && freeThreshold > 0 && price >= freeThreshold) return 0.0;
+    if (row.shipping_cost !== null && row.shipping_cost !== undefined && Number.isFinite(Number(row.shipping_cost))) {
+      return Math.round(Number(row.shipping_cost) * 100) / 100;
+    }
+    return rule.standard;
+  })();
+  const isFree = shippingCost <= 0.001;
 
   const rawSizes = parseJsonStringArray(row.available_sizes);
   const sizes = normalizeSizes(rawSizes, { storeId: sid });
@@ -172,8 +183,8 @@ function formatOfferForIos(row: DbOfferRow) {
     total_price: Math.round((price + shippingCost) * 100) / 100,
     is_free_shipping: isFree,
     shipping_label: isFree ? "Spedizione Gratuita" : `+${shippingCost.toFixed(2)} € sped.`,
-    free_shipping_threshold: rule.free_threshold,
-    courier: rule.courier,
+    free_shipping_threshold: freeThreshold,
+    courier,
     last_checked_at: row.last_checked_at,
   };
 }
@@ -568,7 +579,7 @@ Deno.serve(async (req: Request) => {
     });
 
     const selectCols =
-      "id,product_id,store_id,store_name,raw_title,current_price,original_price,discount_pct,product_url,image_url,gallery_images,available_sizes,in_stock,last_checked_at";
+      "id,product_id,store_id,store_name,raw_title,current_price,original_price,discount_pct,product_url,image_url,gallery_images,available_sizes,in_stock,shipping_cost,free_shipping_threshold,courier,last_checked_at";
 
     let targetOffer: DbOfferRow | null = null;
 
@@ -593,9 +604,20 @@ Deno.serve(async (req: Request) => {
           const { data: cands } = await q2.limit(10);
           if (cands && cands.length > 0) {
             const normTarget = normalizeUrlForMatch(offerUrl);
+            const extractTrailingId = (u: string): string | null => {
+              const path = u.split("?")[0];
+              const matches = [...path.matchAll(/(?<![a-z0-9])(\d{6,12})(?![a-z0-9])/gi)];
+              return matches.length > 0 ? matches[matches.length - 1][1] : null;
+            };
+            const targetNumId = extractTrailingId(offerUrl);
             targetOffer =
               (cands as DbOfferRow[]).find((c) => normalizeUrlForMatch(c.product_url) === normTarget) ??
-              (cands[0] as DbOfferRow);
+              (targetNumId
+                ? (cands as DbOfferRow[]).find(
+                    (c) => (!storeId || c.store_id.toLowerCase() === storeId) && extractTrailingId(c.product_url) === targetNumId,
+                  )
+                : undefined) ??
+              null;
           }
         }
       }
@@ -644,6 +666,9 @@ Deno.serve(async (req: Request) => {
     const checkedMs = targetOffer.last_checked_at ? Date.parse(targetOffer.last_checked_at) : NaN;
     const ageMinutes = Number.isFinite(checkedMs) ? Math.max(0, (Date.now() - checkedMs) / 60000) : Infinity;
 
+    const sortByTotalPrice = (offers: Array<ReturnType<typeof formatOfferForIos>>) =>
+      offers.sort((a, b) => a.total_price - b.total_price);
+
     if ((!force && ageMinutes < maxAgeMinutes) || (force && ageMinutes < 1.0)) {
       const coupons = await loadStoreAndLiveCoupons(admin, targetOffer);
       return jsonResponse({
@@ -652,7 +677,7 @@ Deno.serve(async (req: Request) => {
         status: "fresh",
         checked_at: targetOffer.last_checked_at,
         offer: formatOfferForIos(targetOffer),
-        sibling_offers: siblingRows.map(formatOfferForIos),
+        sibling_offers: sortByTotalPrice(siblingRows.map(formatOfferForIos)),
         coupons,
       });
     }
@@ -670,7 +695,7 @@ Deno.serve(async (req: Request) => {
         reason: live.reason ?? "unverified",
         checked_at: targetOffer.last_checked_at,
         offer: formatOfferForIos(targetOffer),
-        sibling_offers: siblingRows.map(formatOfferForIos),
+        sibling_offers: sortByTotalPrice(siblingRows.map(formatOfferForIos)),
         coupons,
       });
     }
@@ -762,7 +787,7 @@ Deno.serve(async (req: Request) => {
       source: live.source,
       checked_at: nowIso,
       offer: formatOfferForIos(updatedOffer),
-      sibling_offers: updatedSiblings.map(formatOfferForIos),
+      sibling_offers: sortByTotalPrice(updatedSiblings.map(formatOfferForIos)),
       coupons,
     });
   } catch (err) {

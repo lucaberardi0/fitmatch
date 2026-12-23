@@ -12,6 +12,10 @@
 		0868BFDF8B0B1B89D6D97BB5 /* ProductDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE97964EC21F194E375A1D8A /* ProductDetailView.swift */; };
 		09D23BE1EB7AA89A0CE22C03 /* AccountMonitorAndStoresViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 485DF5597F999684774A061B /* AccountMonitorAndStoresViews.swift */; };
 		100C09EE8B605A926D5625DC /* AdminRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 303D83F0641922D281723319 /* AdminRootView.swift */; };
+		AD2612220001000100000001 /* AdminStoresAndCouponsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD2612220002000100000001 /* AdminStoresAndCouponsView.swift */; };
+		AD2612220001000200000002 /* AdminPipelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD2612220002000200000002 /* AdminPipelineView.swift */; };
+		AD2612220001000300000003 /* AdminBusinessAndModerationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD2612220002000300000003 /* AdminBusinessAndModerationView.swift */; };
+		AD2612220001000400000004 /* AdminSystemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD2612220002000400000004 /* AdminSystemView.swift */; };
 		11E376073C2473A0CC95E633 /* MoveToCollectionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF320DE48B1652EEC874F05D /* MoveToCollectionSheet.swift */; };
 		135B70A20A222A2514C8953D /* Badges.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20254DFCB0EF57AEB2F80CB7 /* Badges.swift */; };
 		1A3A8165B9B73D192BFA6D8C /* AuthSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C105542B80D16A21564C9151 /* AuthSheetView.swift */; };
@@ -73,6 +77,10 @@
 		255647D17367B34B0275293B /* ProductModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductModels.swift; sourceTree = "<group>"; };
 		2599E76FC8E1D826B7877AE2 /* FollowingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowingView.swift; sourceTree = "<group>"; };
 		303D83F0641922D281723319 /* AdminRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminRootView.swift; sourceTree = "<group>"; };
+		AD2612220002000100000001 /* AdminStoresAndCouponsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminStoresAndCouponsView.swift; sourceTree = "<group>"; };
+		AD2612220002000200000002 /* AdminPipelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminPipelineView.swift; sourceTree = "<group>"; };
+		AD2612220002000300000003 /* AdminBusinessAndModerationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminBusinessAndModerationView.swift; sourceTree = "<group>"; };
+		AD2612220002000400000004 /* AdminSystemView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminSystemView.swift; sourceTree = "<group>"; };
 		3148145BBD466D15ED3D792A /* SupabaseManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseManager.swift; sourceTree = "<group>"; };
 		3383A60980E52BBE4FB22597 /* ProductCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductCardView.swift; sourceTree = "<group>"; };
 		355CCB5F540C4E9A310CA064 /* AdminModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminModels.swift; sourceTree = "<group>"; };
@@ -163,6 +171,10 @@
 			isa = PBXGroup;
 			children = (
 				303D83F0641922D281723319 /* AdminRootView.swift */,
+				AD2612220002000100000001 /* AdminStoresAndCouponsView.swift */,
+				AD2612220002000200000002 /* AdminPipelineView.swift */,
+				AD2612220002000300000003 /* AdminBusinessAndModerationView.swift */,
+				AD2612220002000400000004 /* AdminSystemView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -425,6 +437,10 @@
 				8A4B267DE9FF63AC04D61AC2 /* AdminModels.swift in Sources */,
 				8B3F892B3619718DF5DD8B42 /* AdminNetworkService.swift in Sources */,
 				100C09EE8B605A926D5625DC /* AdminRootView.swift in Sources */,
+				AD2612220001000100000001 /* AdminStoresAndCouponsView.swift in Sources */,
+				AD2612220001000200000002 /* AdminPipelineView.swift in Sources */,
+				AD2612220001000300000003 /* AdminBusinessAndModerationView.swift in Sources */,
+				AD2612220001000400000004 /* AdminSystemView.swift in Sources */,
 				DF5355D9BCFE94A9CF8EA7DC /* FitMatchAdminApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

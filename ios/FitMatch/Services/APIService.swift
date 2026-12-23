@@ -2096,10 +2096,10 @@ class APIService: ObservableObject {
             let (sc, hl) = await (scDecoded, hlDecoded)
             await MainActor.run {
                 if self.homeShowcasesCache == nil, let sc {
-                    self.homeShowcasesCache = (sc, Date().addingTimeInterval(120))
+                    self.homeShowcasesCache = (sc, Date.distantPast)
                 }
                 if let hl, self.homeHighlightsCache[hl.key] == nil {
-                    self.homeHighlightsCache[hl.key] = (hl.bundle, Date().addingTimeInterval(120))
+                    self.homeHighlightsCache[hl.key] = (hl.bundle, Date.distantPast)
                 }
             }
         }
@@ -2123,8 +2123,8 @@ class APIService: ObservableObject {
               !decoded.isEmpty else {
             return nil
         }
-        // Populate memory cache with a short 2-minute TTL so background SWR refresh still runs when stale
-        homeShowcasesCache = (decoded, Date().addingTimeInterval(120))
+        // Populate memory cache with expired TTL so background SWR refresh immediately fetches live prices
+        homeShowcasesCache = (decoded, Date.distantPast)
         return decoded
     }
 
@@ -2221,7 +2221,7 @@ class APIService: ObservableObject {
               !envelope.bundle.isEmpty else {
             return nil
         }
-        homeHighlightsCache[key] = (envelope.bundle, Date().addingTimeInterval(120))
+        homeHighlightsCache[key] = (envelope.bundle, Date.distantPast)
         return envelope.bundle
     }
 
@@ -2487,7 +2487,7 @@ class APIService: ObservableObject {
               !env.deals.isEmpty else {
             return nil
         }
-        personalizedDealsCache[key] = (env.deals, env.total, Date().addingTimeInterval(120))
+        personalizedDealsCache[key] = (env.deals, env.total, Date.distantPast)
         return (env.deals, env.total)
     }
 

@@ -208,6 +208,21 @@ private struct ProductDetailDerivedState {
     ) -> ProductDetailDerivedState {
         let cleanTitle = product.cleanTitle
 
+        // Precompute normalized and raw sizes once per offer to avoid O(sizes * offers) re-parsing on MainActor
+        let offerNormalizedSizes: [[String]] = product.offers.map { $0.normalizedSizes() }
+        let offerRawSizes: [[String]] = product.offers.map { $0.available_sizes ?? [] }
+        let offerHasKnownSizes: [Bool] = offerRawSizes.map { !$0.isEmpty }
+        func offerHasSize(_ idx: Int, _ target: String?) -> Bool {
+            guard let target, !target.isEmpty else { return true }
+            guard offerRawSizes.indices.contains(idx) else { return false }
+            return Offer.matchesSize(target, in: offerNormalizedSizes[idx], rawSizes: offerRawSizes[idx])
+        }
+        func offerSizeMatchStatus(_ idx: Int, _ target: String?) -> SizeMatchStatus {
+            guard let target, !target.isEmpty else { return .available }
+            guard offerHasKnownSizes.indices.contains(idx), offerHasKnownSizes[idx] else { return .unknown }
+            return offerHasSize(idx, target) ? .available : .unavailable
+        }
+
         let currentOffer: Offer? = {
             if product.offers.indices.contains(selectedOfferIndex) {
                 return product.offers[selectedOfferIndex]
@@ -257,8 +272,30 @@ private struct ProductDetailDerivedState {
         let distinctStoreCount = max(1, Set(product.offers.map { $0.store_id.lowercased() }).count)
 
         let allSizes: [String] = {
-            if !product.allAvailableSizes.isEmpty {
-                return product.allAvailableSizes
+            var set = Set<String>()
+            for norm in offerNormalizedSizes {
+                for s in norm where !s.isEmpty {
+                    set.insert(s)
+                }
+            }
+            if !set.isEmpty {
+                let apparelOrder: [String: Int] = [
+                    "XXXS": 1, "XXS": 2, "2XS": 2, "XS": 3, "XS/S": 4,
+                    "S": 5, "S/M": 6, "M": 7, "M/L": 8,
+                    "L": 9, "L/XL": 10, "XL": 11, "XXL": 12, "2XL": 12,
+                    "XXXL": 13, "3XL": 13, "4XL": 14, "OS": 99, "ONE SIZE": 99, "UNICA": 99
+                ]
+                return set.sorted { s1, s2 in
+                    if let d1 = Double(s1), let d2 = Double(s2) {
+                        return d1 < d2
+                    }
+                    let r1 = apparelOrder[s1.uppercased()]
+                    let r2 = apparelOrder[s2.uppercased()]
+                    if let r1, let r2 { return r1 < r2 }
+                    if r1 != nil { return true }
+                    if r2 != nil { return false }
+                    return s1.localizedStandardCompare(s2) == .orderedAscending
+                }
             }
             if let offerSizes = currentOffer?.available_sizes, !offerSizes.isEmpty {
                 return currentOffer?.normalizedSizes() ?? offerSizes
@@ -313,7 +350,7 @@ private struct ProductDetailDerivedState {
                 guard let entry = grouped[key] else { return nil }
                 let bestIdx: Int = {
                     if let sz = selectedSize {
-                        let matchingSize = entry.indices.filter { product.offers[$0].hasSize(sz) }
+                        let matchingSize = entry.indices.filter { offerHasSize($0, sz) }
                         if let cheapestWithSize = matchingSize.min(by: { product.offers[$0].calculatedTotalPrice < product.offers[$1].calculatedTotalPrice }) {
                             return cheapestWithSize
                         }
@@ -324,12 +361,12 @@ private struct ProductDetailDerivedState {
                     ?? entry.previewImage
                     ?? entry.indices.compactMap({ product.offers[$0].image_url }).first
                 let minP = entry.indices.map { product.offers[$0].price }.min() ?? product.offers[bestIdx].price
-                let hasKnown = entry.indices.contains { product.offers[$0].hasKnownSizes }
-                let distinctSizes = Set(entry.indices.flatMap { product.offers[$0].normalizedSizes() })
+                let hasKnown = entry.indices.contains { offerHasKnownSizes[$0] }
+                let distinctSizes = Set(entry.indices.flatMap { offerNormalizedSizes[$0] })
                 let hasSelSize: Bool = {
                     guard let sz = selectedSize, !sz.isEmpty else { return true }
                     if !hasKnown { return true }
-                    return entry.indices.contains { product.offers[$0].hasSize(sz) }
+                    return entry.indices.contains { offerHasSize($0, sz) }
                 }()
 
                 return ProductDetailVariantOption(
@@ -352,13 +389,13 @@ private struct ProductDetailDerivedState {
             var list: [(index: Int, offer: Offer, hasSize: Bool)] = []
             list.reserveCapacity(product.offers.count)
             for (idx, off) in product.offers.enumerated() {
-                let has = off.hasSize(selectedSize)
+                let has = offerHasSize(idx, selectedSize)
                 list.append((index: idx, offer: off, hasSize: has))
             }
             if selectedSize != nil {
                 return list.sorted {
-                    let s0 = $0.offer.sizeMatchStatus(selectedSize)
-                    let s1 = $1.offer.sizeMatchStatus(selectedSize)
+                    let s0 = offerSizeMatchStatus($0.index, selectedSize)
+                    let s1 = offerSizeMatchStatus($1.index, selectedSize)
                     if s0 != s1 {
                         return s0 > s1
                     }
@@ -423,10 +460,10 @@ private struct ProductDetailDerivedState {
             return Set(product.offers.indices)
         }()
 
-        let activeVariantHasKnownSizes = sameVariantOfferIndices.contains { product.offers[$0].hasKnownSizes }
+        let activeVariantHasKnownSizes = sameVariantOfferIndices.contains { offerHasKnownSizes[$0] }
 
         let sizeOptions: [ProductDetailSizeOption] = allSizes.map { sz in
-            let activeMatching = sameVariantOfferIndices.filter { product.offers[$0].hasSize(sz) }
+            let activeMatching = sameVariantOfferIndices.filter { offerHasSize($0, sz) }
             let bestActiveIdx = activeMatching.min(by: {
                 product.offers[$0].calculatedTotalPrice < product.offers[$1].calculatedTotalPrice
             })
@@ -435,7 +472,7 @@ private struct ProductDetailDerivedState {
 
             var alternatives: [ProductDetailSizeAlternative] = []
             for opt in availableVariantOptions where opt.id != activeVariantOption?.id {
-                let matching = opt.offerIndices.filter { product.offers[$0].hasSize(sz) }
+                let matching = opt.offerIndices.filter { offerHasSize($0, sz) }
                 if let bestAltIdx = matching.min(by: {
                     product.offers[$0].calculatedTotalPrice < product.offers[$1].calculatedTotalPrice
                 }) {
@@ -662,6 +699,7 @@ struct ProductDetailView: View {
     private let initialTappedStoreId: String?
 
     @State private var selectedOfferIndex: Int = 0
+    @State private var userHasManuallySelectedOffer: Bool = false
     @State private var isHydratingOffers: Bool = false
     @State private var hasHydratedOffers: Bool = false
     @State private var liveVerifyState: LiveVerifyBadgeState = .idle
@@ -723,54 +761,124 @@ struct ProductDetailView: View {
         openedFromSearch: Bool = false,
         initialOfferUrl: String? = nil
     ) {
-        self._product = State(initialValue: product)
         self.openedFromSearch = openedFromSearch
 
-        let normTargetUrl = Offer.normalizedURL(initialOfferUrl)
-        let tappedIdx: Int = {
-            if let normTargetUrl,
-               let match = product.offers.firstIndex(where: { Offer.normalizedURL($0.url) == normTargetUrl }) {
+        let tappedIdxRaw: Int = {
+            if let initialOfferUrl,
+               let match = product.offers.firstIndex(where: { Offer.urlsMatch($0.url, initialOfferUrl) }) {
                 return match
             }
             return 0
         }()
-        let tappedOffer = product.offers.indices.contains(tappedIdx) ? product.offers[tappedIdx] : product.offers.first
+        let tappedOffer = product.offers.indices.contains(tappedIdxRaw) ? product.offers[tappedIdxRaw] : product.offers.first
+        let tappedUrl = tappedOffer?.url ?? initialOfferUrl
+        let tappedStoreId = tappedOffer?.store_id
         self.initialTappedOffer = tappedOffer
-        self.initialTappedOfferURL = tappedOffer?.url ?? initialOfferUrl
-        self.initialTappedStoreId = tappedOffer?.store_id
-        self._selectedVariant = State(initialValue: tappedOffer?.displayVariant)
+        self.initialTappedOfferURL = tappedUrl
+        self.initialTappedStoreId = tappedStoreId
+
+        // Synchronous in-memory cache check for 0ms instant open with zero layout shift
+        let candidatePid = tappedOffer?.product_id ?? product.offers.first?.product_id ?? product.id_val
+        let cachedHydrated = SupabaseManager.shared.cachedHydratedProduct(
+            productId: candidatePid,
+            offerUrl: tappedUrl
+        )
+        let workingProduct: MatchedProduct
+        let workingTappedIdx: Int
+        if let cached = cachedHydrated {
+            var mergedOffers = cached.offers
+            if let tapped = tappedOffer,
+               !mergedOffers.contains(where: { Offer.urlsMatch($0.url, tapped.url) }) {
+                mergedOffers.append(tapped)
+                mergedOffers.sort { $0.calculatedTotalPrice < $1.calculatedTotalPrice }
+            }
+            let resolvedIdx: Int = {
+                if let exact = mergedOffers.firstIndex(where: { Offer.urlsMatch($0.url, tappedUrl) }) {
+                    return exact
+                }
+                if let sid = tappedStoreId?.lowercased(), !sid.isEmpty,
+                   let storeIdx = mergedOffers.firstIndex(where: { $0.store_id.lowercased() == sid }) {
+                    return storeIdx
+                }
+                return 0
+            }()
+            let targetOff = mergedOffers.indices.contains(resolvedIdx) ? mergedOffers[resolvedIdx] : mergedOffers.first
+            let minP = mergedOffers.map(\.price).min() ?? cached.best_price
+            let maxP = mergedOffers.map(\.price).max() ?? cached.highest_price
+            let storeCount = Set(mergedOffers.map { $0.store_id.lowercased() }).count
+            let savings: Double? = {
+                if let mn = minP, let mx = maxP, storeCount > 1, mx - mn > 1.0 { return mx - mn }
+                return cached.cross_store_savings
+            }()
+            workingProduct = MatchedProduct(
+                id_val: cached.id_val,
+                canonical_name: cached.canonical_name,
+                brand: cached.brand,
+                category: cached.category ?? product.category,
+                image_url: targetOff?.allImages.first ?? cached.image_url,
+                gallery_images: cached.gallery_images,
+                gender: cached.gender,
+                offers: mergedOffers,
+                best_price: minP,
+                highest_price: maxP,
+                cross_store_savings: savings
+            )
+            workingTappedIdx = resolvedIdx
+            self._hasHydratedOffers = State(initialValue: true)
+        } else {
+            workingProduct = product
+            workingTappedIdx = tappedIdxRaw
+            self._hasHydratedOffers = State(initialValue: false)
+        }
+
+        let resolvedPidForCache = workingProduct.offers.first?.product_id ?? workingProduct.id_val
+        let cachedHistory = SupabaseManager.shared.cachedPriceHistory(
+            productId: resolvedPidForCache,
+            canonicalName: workingProduct.canonical_name
+        )
+        let cachedRelated = SupabaseManager.shared.cachedRelatedProducts(
+            productId: resolvedPidForCache,
+            canonicalName: workingProduct.canonical_name
+        ) ?? []
+
+        self._product = State(initialValue: workingProduct)
+        self._priceHistory = State(initialValue: cachedHistory)
+        self._relatedProducts = State(initialValue: cachedRelated)
+
+        let workingTappedOffer = workingProduct.offers.indices.contains(workingTappedIdx) ? workingProduct.offers[workingTappedIdx] : workingProduct.offers.first
+        self._selectedVariant = State(initialValue: workingTappedOffer?.displayVariant)
 
         let prefs = UserPreferencesManager.shared.preferences
-        let prefSize = product.isComparable ? prefs.preferredShoeSize : prefs.preferredApparelSize
+        let prefSize = workingProduct.isComparable ? prefs.preferredShoeSize : prefs.preferredApparelSize
         let normPref = prefSize.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
         let resolvedPref = normPref.isEmpty ? nil : normPref
         self.userPreferredSize = resolvedPref
 
-        var initialIdx = tappedIdx
+        var initialIdx = workingTappedIdx
         let resolvedInitialSize: String?
         if let explicit = initialSize, !explicit.isEmpty {
             resolvedInitialSize = explicit
-            if tappedOffer?.hasSize(explicit) != true {
-                let tappedImg = tappedOffer?.image_url?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let sameColorBest = product.offers.indices.compactMap { idx -> Int? in
-                    let off = product.offers[idx]
+            if workingTappedOffer?.hasSize(explicit) != true {
+                let tappedImg = workingTappedOffer?.image_url?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let sameColorBest = workingProduct.offers.indices.compactMap { idx -> Int? in
+                    let off = workingProduct.offers[idx]
                     guard off.hasSize(explicit) else { return nil }
                     if let tImg = tappedImg, !tImg.isEmpty,
                        off.image_url?.trimmingCharacters(in: .whitespacesAndNewlines) == tImg {
                         return idx
                     }
                     return nil
-                }.min(by: { product.offers[$0].calculatedTotalPrice < product.offers[$1].calculatedTotalPrice })
+                }.min(by: { workingProduct.offers[$0].calculatedTotalPrice < workingProduct.offers[$1].calculatedTotalPrice })
 
                 if let sameColorBest {
                     initialIdx = sameColorBest
-                } else if let bestForExplicit = product.bestOffer(for: explicit),
+                } else if let bestForExplicit = workingProduct.bestOffer(for: explicit),
                           bestForExplicit.hasSize(explicit),
-                          let idx = product.offers.firstIndex(where: { $0.id == bestForExplicit.id }) {
+                          let idx = workingProduct.offers.firstIndex(where: { $0.id == bestForExplicit.id }) {
                     initialIdx = idx
                 }
             }
-        } else if !normPref.isEmpty, tappedOffer?.hasSize(normPref) == true {
+        } else if !normPref.isEmpty, workingTappedOffer?.hasSize(normPref) == true {
             // Only auto-select preferred size if the tapped/initial offer itself has it,
             // so opening a card never hijacks the user to a different store or colorway.
             resolvedInitialSize = normPref
@@ -780,11 +888,11 @@ struct ProductDetailView: View {
         self._selectedSize = State(initialValue: resolvedInitialSize)
         self._selectedOfferIndex = State(initialValue: initialIdx)
         self._derived = State(initialValue: ProductDetailDerivedState.build(
-            product: product,
+            product: workingProduct,
             selectedOfferIndex: initialIdx,
             selectedSize: resolvedInitialSize,
             userPreferredSize: resolvedPref,
-            priceHistory: nil
+            priceHistory: cachedHistory
         ))
     }
 
@@ -1086,45 +1194,52 @@ struct ProductDetailView: View {
             switchBannerTask?.cancel()
             TabBarVisibilityManager.shared.show(for: tabBarVisibilityToken)
         }
-        .onChange(of: currentOffer?.id) { _, _ in
+        .onChange(of: displayedImages) { _, newImages in
             selectedImageIndex = 0
             scrolledImageIndex = 0
             inlineZoomScale = 1.0
-            selectedVariant = currentOffer?.displayVariant
-            let urls = displayedImages.compactMap { URL(string: $0) }
+            let urls = newImages.compactMap { URL(string: $0) }
             ImageCacheManager.shared.prefetch(urls: urls, maxPixelSize: 1200)
+        }
+        .onChange(of: currentOffer?.id) { _, _ in
+            selectedVariant = currentOffer?.displayVariant
         }
         .task {
             couponManager.ensureLoaded()
-            let transitionDeadline = ContinuousClock.now + .milliseconds(380)
+            let transitionDeadline = ContinuousClock.now + .milliseconds(260)
             let needsHydration = shouldHydrateOffers()
+            let needsHistory = (priceHistory == nil)
+            let needsRelated = relatedProducts.isEmpty
 
-            // Kick off network fetches immediately (off MainActor) without mutating @State during push/zoom transition
+            // Start independent tasks immediately (off MainActor)
             async let hydratedTask: MatchedProduct? = needsHydration ? fetchHydratedProductOffMain() : nil
-            async let historyTask: PriceHistoryResponse? = fetchPriceHistoryOffMain()
+            async let relatedTask: Void = needsRelated ? loadRelatedProducts() : ()
 
-            // Only show spinners if loading continues past the transition window
-            let spinnerTask = Task {
-                try? await Task.sleep(until: transitionDeadline, clock: .continuous)
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    if !self.hasHydratedOffers && needsHydration {
-                        self.isHydratingOffers = true
-                    }
-                    if self.priceHistory == nil {
-                        self.isLoadingPriceHistory = true
+            if needsHydration {
+                // Only show spinners if loading continues past the transition window
+                let spinnerTask = Task {
+                    try? await Task.sleep(until: transitionDeadline, clock: .continuous)
+                    guard !Task.isCancelled else { return }
+                    await MainActor.run {
+                        if !self.hasHydratedOffers {
+                            self.isHydratingOffers = true
+                        }
+                        if self.priceHistory == nil {
+                            self.isLoadingPriceHistory = true
+                        }
                     }
                 }
+
+                let hydrated = await hydratedTask
+                await waitForTransitionSettle(until: transitionDeadline)
+                spinnerTask.cancel()
+
+                guard !Task.isCancelled else { return }
+                applyHydratedProductResult(hydrated)
             }
 
-            let hydrated = await hydratedTask
-            await waitForTransitionSettle(until: transitionDeadline)
-            spinnerTask.cancel()
-
-            guard !Task.isCancelled else { return }
-            applyHydratedProductResult(hydrated)
-
-            // Trigger on-demand live merchant verification when offer is stale or sparse
+            // Now hydrated (or already cached): run history (reusing preloaded offer snapshots!), live verify, and recent view in parallel
+            async let historyTask: PriceHistoryResponse? = needsHistory ? fetchPriceHistoryOffMain() : nil
             async let liveVerifyTask: Void = performLiveVerificationIfNeeded(force: false)
 
             // Defer off-screen gallery & partner thumbnail prefetching until after transition settles
@@ -1137,28 +1252,28 @@ struct ProductDetailView: View {
                 ImageCacheManager.shared.prefetch(urls: partnerThumbs, maxPixelSize: 400)
             }
 
-            if let historyRes = await historyTask, !Task.isCancelled {
-                await MainActor.run {
-                    self.priceHistory = historyRes
-                    self.isLoadingPriceHistory = false
-                    self.refreshDerivedState()
-                }
-            } else if !Task.isCancelled {
-                await MainActor.run {
-                    self.isLoadingPriceHistory = false
+            if needsHistory {
+                if let historyRes = await historyTask, !Task.isCancelled {
+                    await MainActor.run {
+                        self.priceHistory = historyRes
+                        self.isLoadingPriceHistory = false
+                        self.refreshDerivedState()
+                    }
+                } else if !Task.isCancelled {
+                    await MainActor.run {
+                        self.isLoadingPriceHistory = false
+                    }
                 }
             }
 
             async let recentTask: Void = {
-                try? await Task.sleep(for: .milliseconds(370))
+                try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     RecentActivityManager.shared.recordProductView(self.derived.wishlistProductSnapshot)
                 }
             }()
-            await loadRelatedProducts()
-            _ = await liveVerifyTask
-            _ = await recentTask
+            _ = await (relatedTask, liveVerifyTask, recentTask)
         }
     }
 
@@ -1280,7 +1395,7 @@ struct ProductDetailView: View {
                 .scrollTargetBehavior(.paging)
                 .scrollPosition(id: $scrolledImageIndex)
                 .scrollDisabled(displayedImages.count <= 1 || inlineZoomScale > 1.02)
-                .id(currentOffer?.id ?? product.id)
+                .id(displayedImages.joined(separator: "|"))
                 .onChange(of: scrolledImageIndex) { _, newValue in
                     if let idx = newValue, idx != selectedImageIndex {
                         withAnimation(ShopMotion.gallerySpring) {
@@ -2126,6 +2241,7 @@ struct ProductDetailView: View {
                             Button(action: {
                                 ShopHaptics.tick()
                                 withAnimation(ShopMotion.pillSlide) {
+                                    userHasManuallySelectedOffer = true
                                     selectedOfferIndex = alt.offerIndex
                                     selectedVariant = alt.option.label
                                     selectedSize = size
@@ -2206,6 +2322,7 @@ struct ProductDetailView: View {
         switchBannerTask?.cancel()
         withAnimation(ShopMotion.pillSlide) {
             showCartToast = false
+            userHasManuallySelectedOffer = true
             selectedOfferIndex = index
             refreshDerivedState()
             switchBannerUndoIndex = (previousIndex != index) ? previousIndex : nil
@@ -2430,6 +2547,7 @@ struct ProductDetailView: View {
 
     private func selectVariantOption(_ opt: ProductDetailVariantOption) {
         withAnimation(ShopMotion.pillSlide) {
+            userHasManuallySelectedOffer = true
             selectedVariant = opt.label
             selectedOfferIndex = opt.bestOfferIndex
             if let curSize = selectedSize {
@@ -2501,6 +2619,7 @@ struct ProductDetailView: View {
                         ShopHaptics.tap()
                         if let idx = product.offers.firstIndex(where: { $0.id == altOffer.id }) {
                             withAnimation(ShopMotion.pillSlide) {
+                                userHasManuallySelectedOffer = true
                                 selectedOfferIndex = idx
                                 selectedVariant = altOffer.displayVariant
                                 unavailableSizeInquiry = nil
@@ -2567,6 +2686,7 @@ struct ProductDetailView: View {
                     ShopHaptics.tap()
                     if let idx = product.offers.firstIndex(where: { $0.id == altOffer.id }) {
                         withAnimation(ShopMotion.pillSlide) {
+                            userHasManuallySelectedOffer = true
                             selectedOfferIndex = idx
                             selectedVariant = altOffer.displayVariant
                             unavailableSizeInquiry = nil
@@ -3033,41 +3153,13 @@ struct ProductDetailView: View {
                                 }
                             }
 
-                            if let sz = selectedSize {
-                                if currentOffer?.in_stock == false {
-                if let altOffer = product.offers.first(where: { $0.in_stock != false && $0.id != offer.id }) {
-                    Button(action: {
-                        ShopHaptics.tap()
-                        if let idx = product.offers.firstIndex(where: { $0.id == altOffer.id }) {
-                            withAnimation(ShopMotion.pillSlide) {
-                                selectedOfferIndex = idx
-                                selectedVariant = altOffer.displayVariant
-                                unavailableSizeInquiry = nil
-                                refreshDerivedState()
-                            }
-                        }
-                    }) {
-                        Text("Passa a \(altOffer.store_name)")
-                            .font(.system(size: 13.5, weight: .bold, design: .rounded))
-                            .foregroundColor(.white)
-                            .lineLimit(1)
-                            .padding(.horizontal, 16)
-                            .frame(height: 46)
-                            .shopPrimaryPill(color: .shopPurple)
-                    }
-                    .buttonStyle(ShopCardPressStyle.cta)
-                    .layoutPriority(2)
-                } else {
-                    Text("Esaurito")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .foregroundColor(.shopTextMuted)
-                        .padding(.horizontal, 18)
-                        .frame(height: 46)
-                        .background(Color.shopSurfaceElevated)
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(Color.shopBorder, lineWidth: 1))
-                }
-            } else if hasSize {
+                            if offer.in_stock == false {
+                                Text("Esaurito")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundColor(.shopRed)
+                                    .lineLimit(1)
+                            } else if let sz = selectedSize {
+                                if hasSize {
                                     Text("Tg. \(sz) disp.")
                                         .font(.system(size: 11.5, weight: .semibold))
                                         .foregroundColor(.shopGreen)
@@ -3172,6 +3264,7 @@ struct ProductDetailView: View {
                     .onTapGesture {
                         ShopHaptics.tick()
                         withAnimation(ShopMotion.pillSlide) {
+                            userHasManuallySelectedOffer = true
                             selectedOfferIndex = index
                             selectedVariant = offer.displayVariant
                             if let sz = selectedSize, !offer.hasSize(sz) && offer.hasKnownSizes {
@@ -3182,6 +3275,28 @@ struct ProductDetailView: View {
                             }
                             refreshDerivedState()
                         }
+                    }
+                }
+
+                // Subtle 2-row skeleton placeholder while fetching additional partner stores
+                if isHydratingOffers && sortedOffers.count <= 1 {
+                    ForEach(0..<2, id: \.self) { _ in
+                        HStack(spacing: 11) {
+                            ShopSkeletonBlock(cornerRadius: 10, width: 36, height: 36)
+                            VStack(alignment: .leading, spacing: 6) {
+                                ShopSkeletonBlock(cornerRadius: 6, width: 120, height: 13)
+                                ShopSkeletonBlock(cornerRadius: 6, width: 85, height: 10)
+                            }
+                            Spacer()
+                            ShopSkeletonBlock(cornerRadius: 8, width: 58, height: 20)
+                        }
+                        .padding(12)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(Color.shopBorder.opacity(0.75), lineWidth: 1)
+                        )
                     }
                 }
 
@@ -3220,21 +3335,22 @@ struct ProductDetailView: View {
                     showingAlertSheet = true
                 })
             } else if isLoadingPriceHistory {
-                VStack(spacing: 12) {
-                    HStack(spacing: 10) {
-                        ProgressView().tint(.shopPurple)
-                        Text("Caricamento andamento prezzi...")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundColor(.shopTextMuted)
-                    }
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .scaleEffect(0.75)
+                        .tint(.shopPurple)
+                    Text("Caricamento storico prezzi...")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundColor(.shopTextMuted)
+                    Spacer()
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 110)
-                .background(Color.white)
-                .cornerRadius(20)
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .background(Color.shopSurface)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 20)
-                        .stroke(Color(red: 232/255, green: 233/255, blue: 238/255), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(Color.shopBorder.opacity(0.8), lineWidth: 1)
                 )
             }
 
@@ -3423,14 +3539,8 @@ struct ProductDetailView: View {
         guard let offer else { return false }
         if (offer.available_sizes ?? []).count <= 1 { return true }
         guard let checkedRaw = offer.last_checked_at?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !checkedRaw.isEmpty else {
-            return true
-        }
-        let isoFrac = ISO8601DateFormatter()
-        isoFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let isoPlain = ISO8601DateFormatter()
-        isoPlain.formatOptions = [.withInternetDateTime]
-        guard let checkedDate = isoFrac.date(from: checkedRaw) ?? isoPlain.date(from: checkedRaw) else {
+              !checkedRaw.isEmpty,
+              let checkedDate = FastDateFormatters.parseISO(checkedRaw) else {
             return true
         }
         return Date().timeIntervalSince(checkedDate) > 15 * 60
@@ -3477,21 +3587,55 @@ struct ProductDetailView: View {
                 return
             }
 
-            var updatedOffers = self.product.offers
-            if let sibs = resp.sibling_offers, !sibs.isEmpty {
-                updatedOffers = sibs
-            }
-            if let verifiedOffer = resp.offer {
-                let normVerified = Offer.normalizedURL(verifiedOffer.url)
-                if let idx = updatedOffers.firstIndex(where: { Offer.normalizedURL($0.url) == normVerified }) {
-                    updatedOffers[idx] = verifiedOffer
-                } else {
-                    updatedOffers.insert(verifiedOffer, at: 0)
-                }
+            // If DB data was already fresh, don't overwrite sanitized offers or reset user selection
+            guard resp.refreshed, let verifiedOffer = resp.offer else {
+                self.liveVerifyState = (self.currentOffer?.in_stock == false) ? .soldOut : .verifiedNow
+                return
             }
 
-            let targetNorm = Offer.normalizedURL(targetOffer.url)
-            let newIdx = updatedOffers.firstIndex(where: { Offer.normalizedURL($0.url) == targetNorm }) ?? 0
+            let activeUrlNow = self.currentOffer?.url
+            let targetIsStillActive = Offer.urlsMatch(activeUrlNow, targetOffer.url)
+            var updatedOffers = self.product.offers
+
+            if let idx = updatedOffers.firstIndex(where: { Offer.urlsMatch($0.url, verifiedOffer.url) || Offer.urlsMatch($0.url, targetOffer.url) }) {
+                let existing = updatedOffers[idx]
+                // Merge ONLY live-verified fields, preserving sanitized title, brand, variant_name, and images
+                updatedOffers[idx] = Offer(
+                    store_id: existing.store_id,
+                    store_name: existing.store_name,
+                    product_id: verifiedOffer.product_id ?? existing.product_id,
+                    title: existing.title,
+                    brand: existing.brand,
+                    price: verifiedOffer.price > 0 ? verifiedOffer.price : existing.price,
+                    original_price: verifiedOffer.original_price,
+                    discount_pct: verifiedOffer.discount_pct,
+                    savings: verifiedOffer.savings,
+                    url: existing.url,
+                    image_url: existing.image_url,
+                    gallery_images: existing.gallery_images,
+                    available_sizes: verifiedOffer.in_stock == false
+                        ? []
+                        : ((verifiedOffer.available_sizes?.isEmpty == false) ? verifiedOffer.available_sizes : existing.available_sizes),
+                    variant_name: existing.variant_name,
+                    in_stock: verifiedOffer.in_stock ?? existing.in_stock,
+                    shipping_cost: verifiedOffer.shipping_cost ?? existing.shipping_cost,
+                    total_price: verifiedOffer.total_price ?? existing.total_price,
+                    is_free_shipping: verifiedOffer.is_free_shipping ?? existing.is_free_shipping,
+                    shipping_label: verifiedOffer.shipping_label ?? existing.shipping_label,
+                    free_shipping_threshold: verifiedOffer.free_shipping_threshold ?? existing.free_shipping_threshold,
+                    courier: verifiedOffer.courier ?? existing.courier,
+                    last_checked_at: verifiedOffer.last_checked_at ?? resp.checked_at ?? existing.last_checked_at
+                )
+            } else {
+                updatedOffers.insert(verifiedOffer, at: 0)
+            }
+
+            updatedOffers.sort { $0.calculatedTotalPrice < $1.calculatedTotalPrice }
+
+            // Preserve whatever offer is CURRENTLY active on screen (never undo a user switch made during fetch)
+            let preserveUrl = activeUrlNow ?? targetOffer.url
+            let newIdx = updatedOffers.firstIndex(where: { Offer.urlsMatch($0.url, preserveUrl) })
+                ?? (self.product.offers.indices.contains(self.selectedOfferIndex) ? min(self.selectedOfferIndex, max(0, updatedOffers.count - 1)) : 0)
             let newCurrent = updatedOffers.indices.contains(newIdx) ? updatedOffers[newIdx] : updatedOffers.first
 
             let activePrices = updatedOffers.filter { $0.in_stock != false && $0.price > 0 }.map(\.price)
@@ -3517,21 +3661,25 @@ struct ProductDetailView: View {
                 cross_store_savings: savings
             )
 
+            SupabaseManager.shared.updateCachedHydratedProduct(refreshedProduct)
+
             withAnimation(ShopMotion.pillSlide) {
                 self.product = refreshedProduct
                 self.selectedOfferIndex = newIdx
-                if let sel = self.selectedSize,
-                   let nc = newCurrent,
-                   nc.hasKnownSizes,
-                   !nc.hasSize(sel) {
-                    self.selectedSize = nil
-                }
-                if newCurrent?.in_stock == false {
-                    self.liveVerifyState = .soldOut
-                } else if resp.refreshed {
-                    self.liveVerifyState = .updatedLive
+                if targetIsStillActive {
+                    if let sel = self.selectedSize,
+                       let nc = newCurrent,
+                       nc.hasKnownSizes,
+                       !nc.hasSize(sel) {
+                        self.selectedSize = nil
+                    }
+                    if newCurrent?.in_stock == false {
+                        self.liveVerifyState = .soldOut
+                    } else {
+                        self.liveVerifyState = .updatedLive
+                    }
                 } else {
-                    self.liveVerifyState = .verifiedNow
+                    self.liveVerifyState = (newCurrent?.in_stock == false) ? .soldOut : .verifiedNow
                 }
                 self.refreshDerivedState()
             }
@@ -3546,22 +3694,24 @@ struct ProductDetailView: View {
             return
         }
 
+        // Capture user's active selection before merging in case they switched colorway/store during hydration
+        let userActiveUrl = userHasManuallySelectedOffer ? currentOffer?.url : nil
+
         // Ensure the exact offer tapped by the user is NEVER dropped (even if the cluster has >80 offers)
         var mergedOffers = hydrated.offers
-        let tappedNormURL = Offer.normalizedURL(initialTappedOfferURL)
         if let tapped = initialTappedOffer,
-           let tappedKey = Offer.normalizedURL(tapped.url),
-           !mergedOffers.contains(where: { Offer.normalizedURL($0.url) == tappedKey }) {
+           !mergedOffers.contains(where: { Offer.urlsMatch($0.url, tapped.url) }) {
             mergedOffers.append(tapped)
             mergedOffers.sort { $0.calculatedTotalPrice < $1.calculatedTotalPrice }
         }
 
-        // Preserve the user's tapped store/offer index so the hero image, price, and link never swap unexpectedly
+        // Preserve user's manual switch if made during hydration; otherwise lock onto the tapped store/offer
+        let anchorUrl = userActiveUrl ?? initialTappedOfferURL
         let tappedStoreLow = initialTappedStoreId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let tappedImgNorm = initialTappedOffer?.image_url?.trimmingCharacters(in: .whitespacesAndNewlines)
         var targetIdx = 0
-        if let tappedNormURL,
-           let exactIdx = mergedOffers.firstIndex(where: { Offer.normalizedURL($0.url) == tappedNormURL }) {
+        if let anchorUrl,
+           let exactIdx = mergedOffers.firstIndex(where: { Offer.urlsMatch($0.url, anchorUrl) }) {
             targetIdx = exactIdx
         } else if let tappedStoreLow, !tappedStoreLow.isEmpty,
                   let tappedImgNorm, !tappedImgNorm.isEmpty,
@@ -3620,17 +3770,26 @@ struct ProductDetailView: View {
 
     private func fetchPriceHistoryOffMain() async -> PriceHistoryResponse? {
         let resolvedPid = product.offers.first?.product_id ?? product.id_val
-        return try? await APIService.shared.fetchPriceHistory(
+        let preloaded = SupabaseManager.shared.cachedHydratedOfferSnapshots(productId: resolvedPid)
+        return try? await SupabaseManager.shared.fetchPriceHistoryDirect(
             canonicalName: product.canonical_name,
-            productId: resolvedPid
+            productId: resolvedPid,
+            preloadedOffers: preloaded
         )
     }
 
     private func loadRelatedProducts() async {
         guard relatedProducts.isEmpty else { return }
+        let resolvedPid = product.offers.first?.product_id ?? product.id_val
+        if let cached = SupabaseManager.shared.cachedRelatedProducts(productId: resolvedPid, canonicalName: product.canonical_name), !cached.isEmpty {
+            await MainActor.run {
+                self.relatedProducts = Array(cached.prefix(8))
+                self.isLoadingRelated = false
+            }
+            return
+        }
         await MainActor.run { isLoadingRelated = true }
 
-        let resolvedPid = product.offers.first?.product_id ?? product.id_val
         let refPrice = currentOffer?.price ?? product.best_price
         let fetched = await SupabaseManager.shared.fetchRelatedProductsDirect(
             excludingProductId: resolvedPid,
@@ -3657,9 +3816,13 @@ struct ProductDetailView: View {
 struct ShopRelatedProductCard: View {
     let product: MatchedProduct
 
+    private var displayOffer: Offer? {
+        product.primaryOffer
+    }
+
     private var badge: ShopProductCardBadge? {
-        guard (product.bestOffer?.discount_pct ?? 0) >= 5,
-              let badgeText = product.bestOffer?.discountBadge else {
+        guard (displayOffer?.discount_pct ?? 0) >= 5,
+              let badgeText = displayOffer?.discountBadge else {
             return nil
         }
         return .discount(badgeText)
@@ -3672,11 +3835,11 @@ struct ShopRelatedProductCard: View {
             imageHeight: 164,
             surface: .shopSurface,
             badge: badge,
-            subtitle: product.bestOffer?.store_name,
+            subtitle: displayOffer?.store_name,
             title: product.cleanTitle,
             titleLines: 2,
-            currentPrice: product.best_price ?? product.bestOffer?.price ?? 0,
-            originalPrice: product.bestOffer?.original_price,
+            currentPrice: displayOffer?.price ?? product.best_price ?? 0,
+            originalPrice: displayOffer?.original_price,
             trailingImageAction: {
                 ShopWishlistHeartButton(product: product, style: .whiteRing)
             }

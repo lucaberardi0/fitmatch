@@ -3545,6 +3545,129 @@ class SupabaseManager: ObservableObject {
         }
     }
 
+    // MARK: - Product Detail In-Memory Caches & Deduplication
+
+    struct HydratedOfferSnapshot: Sendable {
+        let id: String
+        let storeName: String
+        let currentPrice: Double
+        let originalPrice: Double?
+    }
+
+    private var hydratedProductCache: [String: (product: MatchedProduct, offerSnapshots: [HydratedOfferSnapshot], expiry: Date)] = [:]
+    private var inFlightHydrationTasks: [String: Task<(product: MatchedProduct, offerSnapshots: [HydratedOfferSnapshot])?, Never>] = [:]
+    private var priceHistoryCache: [String: (response: PriceHistoryResponse, expiry: Date)] = [:]
+    private var relatedProductsCache: [String: (products: [MatchedProduct], expiry: Date)] = [:]
+
+    func cachedHydratedProduct(productId: String?, offerUrl: String?) -> MatchedProduct? {
+        let now = Date()
+        let pid = productId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !pid.isEmpty, let hit = hydratedProductCache[pid], hit.expiry > now {
+            return hit.product
+        }
+        if let normUrl = Offer.normalizedURL(offerUrl), !normUrl.isEmpty {
+            let urlKey = "url:\(normUrl)"
+            if let hit = hydratedProductCache[urlKey], hit.expiry > now {
+                return hit.product
+            }
+        }
+        return nil
+    }
+
+    func cachedHydratedOfferSnapshots(productId: String?) -> [HydratedOfferSnapshot]? {
+        let now = Date()
+        let pid = productId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !pid.isEmpty, let hit = hydratedProductCache[pid], hit.expiry > now, !hit.offerSnapshots.isEmpty {
+            return hit.offerSnapshots
+        }
+        return nil
+    }
+
+    func cachedPriceHistory(productId: String?, canonicalName: String) -> PriceHistoryResponse? {
+        let now = Date()
+        let key = priceHistoryCacheKey(productId: productId, canonicalName: canonicalName)
+        if let hit = priceHistoryCache[key], hit.expiry > now {
+            return hit.response
+        }
+        return nil
+    }
+
+    func cachedRelatedProducts(productId: String?, canonicalName: String) -> [MatchedProduct]? {
+        let now = Date()
+        let key = relatedProductsCacheKey(productId: productId, canonicalName: canonicalName)
+        if let hit = relatedProductsCache[key], hit.expiry > now {
+            return hit.products
+        }
+        return nil
+    }
+
+    func updateCachedHydratedProduct(_ product: MatchedProduct) {
+        let pid = product.id_val?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let existingSnapshots: [HydratedOfferSnapshot] = (!pid.isEmpty ? hydratedProductCache[pid]?.offerSnapshots : nil) ?? []
+        let updatedSnapshots: [HydratedOfferSnapshot] = existingSnapshots.map { snap in
+            if let matched = product.offers.first(where: { $0.store_name.lowercased() == snap.storeName.lowercased() && abs($0.price - snap.currentPrice) <= 500 }) {
+                return HydratedOfferSnapshot(
+                    id: snap.id,
+                    storeName: matched.store_name,
+                    currentPrice: matched.price,
+                    originalPrice: matched.original_price ?? snap.originalPrice
+                )
+            }
+            return snap
+        }
+        let expiry = Date().addingTimeInterval(180)
+        if !pid.isEmpty {
+            trimHydratedProductCacheIfNeeded()
+            hydratedProductCache[pid] = (product, updatedSnapshots, expiry)
+        }
+        if let firstNorm = Offer.normalizedURL(product.offers.first?.url), !firstNorm.isEmpty {
+            trimHydratedProductCacheIfNeeded()
+            hydratedProductCache["url:\(firstNorm)"] = (product, updatedSnapshots, expiry)
+        }
+    }
+
+    private func priceHistoryCacheKey(productId: String?, canonicalName: String) -> String {
+        let pid = productId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !pid.isEmpty { return "pid:\(pid)" }
+        return "name:\(canonicalName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    private func relatedProductsCacheKey(productId: String?, canonicalName: String) -> String {
+        let pid = productId?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !pid.isEmpty { return "pid:\(pid)" }
+        return "name:\(canonicalName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    private func trimHydratedProductCacheIfNeeded() {
+        if hydratedProductCache.count >= 60 {
+            let now = Date()
+            hydratedProductCache = hydratedProductCache.filter { $0.value.expiry > now }
+            if hydratedProductCache.count >= 60, let oldest = hydratedProductCache.min(by: { $0.value.expiry < $1.value.expiry })?.key {
+                hydratedProductCache.removeValue(forKey: oldest)
+            }
+        }
+    }
+
+    private func storeHydratedCacheEntry(
+        product: MatchedProduct,
+        offerSnapshots: [HydratedOfferSnapshot],
+        requestedPid: String,
+        resolvedPid: String,
+        preferredOfferUrl: String?
+    ) {
+        let expiry = Date().addingTimeInterval(180)
+        trimHydratedProductCacheIfNeeded()
+        if !resolvedPid.isEmpty {
+            hydratedProductCache[resolvedPid] = (product, offerSnapshots, expiry)
+        }
+        if !requestedPid.isEmpty && requestedPid != resolvedPid {
+            hydratedProductCache[requestedPid] = (product, offerSnapshots, expiry)
+        }
+        if let normPref = Offer.normalizedURL(preferredOfferUrl), !normPref.isEmpty {
+            hydratedProductCache["url:\(normPref)"] = (product, offerSnapshots, expiry)
+        }
+    }
+
     // MARK: - Multi-Store Offer Hydration for ProductDetailView
 
     func fetchHydratedProductDirect(
@@ -3556,12 +3679,22 @@ class SupabaseManager: ObservableObject {
         let prefUrlTrimmed = preferredOfferUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty || !prefUrlTrimmed.isEmpty else { return nil }
 
+        // Return fresh in-memory cache immediately
+        if let cached = cachedHydratedProduct(productId: trimmed, offerUrl: prefUrlTrimmed) {
+            return cached
+        }
+
+        let inFlightKey = !trimmed.isEmpty ? "pid:\(trimmed)" : "url:\(Offer.normalizedURL(prefUrlTrimmed) ?? prefUrlTrimmed)"
+        if let existingTask = inFlightHydrationTasks[inFlightKey] {
+            return await existingTask.value?.product
+        }
+
         let restBase = self.restURL
         let headers = makeHeaders(isPublic: true)
         let urlSession = self.session
         let prefStoreLow = preferredStoreId?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
-        return await Task.detached(priority: .userInitiated) { () -> MatchedProduct? in
+        let task = Task.detached(priority: .userInitiated) { () -> (product: MatchedProduct, offerSnapshots: [HydratedOfferSnapshot])? in
             struct ProductMetaRow: Codable {
                 let id: String
                 let canonical_name: String
@@ -3607,18 +3740,62 @@ class SupabaseManager: ObservableObject {
                 return decoded
             }
 
+            func fetchProductMeta(pid: String) async -> ProductMetaRow? {
+                guard !pid.isEmpty,
+                      let encMetaPid = pid.addingPercentEncoding(withAllowedCharacters: allowed),
+                      let prodUrl = URL(string: "\(restBase)/products?id=eq.\(encMetaPid)&select=id,canonical_name,brand,category,gender,image_url,gallery_images&limit=1") else {
+                    return nil
+                }
+                var prodReq = URLRequest(url: prodUrl)
+                for (k, v) in headers { prodReq.setValue(v, forHTTPHeaderField: k) }
+                guard let (prodData, prodResp) = try? await urlSession.data(for: prodReq),
+                      let prodHttp = prodResp as? HTTPURLResponse, prodHttp.statusCode == 200,
+                      let decoded = try? JSONDecoder().decode([ProductMetaRow].self, from: prodData) else {
+                    return nil
+                }
+                return decoded.first
+            }
+
+            func extractTrailingNumericId(_ urlStr: String) -> String? {
+                let base = urlStr.split(separator: "?").first.map(String.init) ?? urlStr
+                guard let regex = try? NSRegularExpression(pattern: #"(?<![a-z0-9])(\d{6,12})(?![a-z0-9])"#, options: .caseInsensitive) else {
+                    return nil
+                }
+                let ns = base as NSString
+                let matches = regex.matches(in: base, range: NSRange(location: 0, length: ns.length))
+                guard let last = matches.last else { return nil }
+                return ns.substring(with: last.range(at: 1))
+            }
+
+            func extractStyleCode(_ urlStr: String) -> String? {
+                let base = (urlStr.split(separator: "?").first.map(String.init) ?? urlStr).lowercased()
+                guard let regex = try? NSRegularExpression(pattern: #"\b([a-z]{2}\d{4}(?:-[a-z0-9]{2,4})?)\b"#) else {
+                    return nil
+                }
+                let ns = base as NSString
+                guard let m = regex.firstMatch(in: base, range: NSRange(location: 0, length: ns.length)) else {
+                    return nil
+                }
+                return ns.substring(with: m.range(at: 1))
+            }
+
             var resolvedPid = trimmed
             var siblingRows: [SiblingOfferRow] = []
+            var prodMeta: ProductMetaRow? = nil
+
             if !resolvedPid.isEmpty, let encPid = resolvedPid.addingPercentEncoding(withAllowedCharacters: allowed) {
-                siblingRows = await fetchOffers(
+                async let initialOffersTask = fetchOffers(
                     urlString: "\(restBase)/store_offers?product_id=eq.\(encPid)&in_stock=neq.false&current_price=gt.0&order=current_price.asc&limit=80&select=\(selectOfferCols)"
                 )
+                async let initialMetaTask = fetchProductMeta(pid: resolvedPid)
+                let (offersRes, metaRes) = await (initialOffersTask, initialMetaTask)
+                siblingRows = offersRes
+                prodMeta = metaRes
             }
 
             // Fallback lookup by exact/normalized offer URL when product_id changed after re-clustering or went OOS
-            let normPrefUrl = Offer.normalizedURL(prefUrlTrimmed)
-            let hasPreferredMatch = normPrefUrl != nil && siblingRows.contains {
-                Offer.normalizedURL($0.product_url) == normPrefUrl
+            let hasPreferredMatch = !prefUrlTrimmed.isEmpty && siblingRows.contains {
+                Offer.urlsMatch($0.product_url, prefUrlTrimmed)
             }
             var recoveredTappedRow: SiblingOfferRow? = nil
             if !prefUrlTrimmed.isEmpty && (siblingRows.isEmpty || !hasPreferredMatch) {
@@ -3636,7 +3813,16 @@ class SupabaseManager: ObservableObject {
                         let cands = await fetchOffers(
                             urlString: "\(restBase)/store_offers?product_url=ilike.*\(encSlug)*\(storeFilter)&limit=10&select=\(selectOfferCols)"
                         )
-                        recoveredTappedRow = cands.first(where: { Offer.normalizedURL($0.product_url) == normPrefUrl }) ?? cands.first
+                        let prefNumId = extractTrailingNumericId(prefUrlTrimmed)
+                        let prefStyle = extractStyleCode(prefUrlTrimmed)
+                        recoveredTappedRow = cands.first(where: { Offer.urlsMatch($0.product_url, prefUrlTrimmed) })
+                            ?? cands.first(where: { cand in
+                                let sameStore = (prefStoreLow == nil || prefStoreLow!.isEmpty || cand.store_id.lowercased() == prefStoreLow!)
+                                guard sameStore else { return false }
+                                if let nid = prefNumId, extractTrailingNumericId(cand.product_url) == nid { return true }
+                                if let sc = prefStyle, extractStyleCode(cand.product_url) == sc { return true }
+                                return false
+                            })
                     }
                 }
                 if let rec = recoveredTappedRow {
@@ -3644,9 +3830,13 @@ class SupabaseManager: ObservableObject {
                        !newPid.isEmpty, newPid != resolvedPid {
                         resolvedPid = newPid
                         if let encNewPid = newPid.addingPercentEncoding(withAllowedCharacters: allowed) {
-                            siblingRows = await fetchOffers(
+                            async let newOffersTask = fetchOffers(
                                 urlString: "\(restBase)/store_offers?product_id=eq.\(encNewPid)&in_stock=neq.false&current_price=gt.0&order=current_price.asc&limit=80&select=\(selectOfferCols)"
                             )
+                            async let newMetaTask = fetchProductMeta(pid: newPid)
+                            let (newOffers, newMeta) = await (newOffersTask, newMetaTask)
+                            siblingRows = newOffers
+                            if let newMeta { prodMeta = newMeta }
                         }
                     }
                     if !siblingRows.contains(where: { $0.id == rec.id }) {
@@ -3659,26 +3849,22 @@ class SupabaseManager: ObservableObject {
                 return nil
             }
 
-            var prodMeta: ProductMetaRow? = nil
-            if !resolvedPid.isEmpty,
-               let encMetaPid = resolvedPid.addingPercentEncoding(withAllowedCharacters: allowed),
-               let prodUrl = URL(string: "\(restBase)/products?id=eq.\(encMetaPid)&select=id,canonical_name,brand,category,gender,image_url,gallery_images&limit=1") {
-                var prodReq = URLRequest(url: prodUrl)
-                for (k, v) in headers { prodReq.setValue(v, forHTTPHeaderField: k) }
-                if let (prodData, prodResp) = try? await urlSession.data(for: prodReq),
-                   let prodHttp = prodResp as? HTTPURLResponse, prodHttp.statusCode == 200,
-                   let decoded = try? JSONDecoder().decode([ProductMetaRow].self, from: prodData) {
-                    prodMeta = decoded.first
-                }
-            }
-
             var seenOfferIds = Set<String>()
             var mappedOffers: [Offer] = []
+            var offerSnapshots: [HydratedOfferSnapshot] = []
             mappedOffers.reserveCapacity(siblingRows.count)
+            offerSnapshots.reserveCapacity(siblingRows.count)
             for row in siblingRows {
-                let dedupKey = "\(row.store_id.lowercased())_\(row.product_url)"
+                let dedupKey = "\(row.store_id.lowercased())_\(Offer.normalizedURL(row.product_url) ?? row.product_url)"
                 guard !seenOfferIds.contains(dedupKey) else { continue }
                 seenOfferIds.insert(dedupKey)
+
+                offerSnapshots.append(HydratedOfferSnapshot(
+                    id: row.id,
+                    storeName: row.store_name,
+                    currentPrice: row.current_price,
+                    originalPrice: row.original_price
+                ))
 
                 let effBrand = prodMeta?.brand ?? ProductBrandHelper.extractBrand(from: row.raw_title, fallback: row.store_name)
                 let cleanTitle = DealTitleSanitizer.clean(row.raw_title, brand: effBrand, canonicalName: prodMeta?.canonical_name)
@@ -3702,7 +3888,7 @@ class SupabaseManager: ObservableObject {
                 mappedOffers.append(Offer(
                     store_id: row.store_id,
                     store_name: row.store_name,
-                    product_id: row.product_id ?? trimmed,
+                    product_id: row.product_id ?? resolvedPid,
                     title: cleanTitle,
                     brand: effBrand,
                     price: row.current_price,
@@ -3734,8 +3920,8 @@ class SupabaseManager: ObservableObject {
 
             // Prioritize the tapped/preferred offer's own images first so the product hero never swaps to a mismatched colorway
             let preferredOffer: Offer? = {
-                if let prefUrl = preferredOfferUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !prefUrl.isEmpty,
-                   let matched = mappedOffers.first(where: { $0.url.trimmingCharacters(in: .whitespacesAndNewlines) == prefUrl }) {
+                if !prefUrlTrimmed.isEmpty,
+                   let matched = mappedOffers.first(where: { Offer.urlsMatch($0.url, prefUrlTrimmed) }) {
                     return matched
                 }
                 return mappedOffers.first
@@ -3765,8 +3951,8 @@ class SupabaseManager: ObservableObject {
                 prodMeta?.canonical_name ?? mappedOffers.first!.title,
                 brand: prodMeta?.brand
             )
-            return MatchedProduct(
-                id_val: prodMeta?.id ?? trimmed,
+            let result = MatchedProduct(
+                id_val: prodMeta?.id ?? resolvedPid,
                 canonical_name: canonical,
                 brand: prodMeta?.brand ?? mappedOffers.first?.effectiveBrand,
                 category: prodMeta?.category,
@@ -3778,7 +3964,24 @@ class SupabaseManager: ObservableObject {
                 highest_price: maxPrice,
                 cross_store_savings: crossSavings
             )
-        }.value
+            return (result, offerSnapshots)
+        }
+
+        inFlightHydrationTasks[inFlightKey] = task
+        let value = await task.value
+        inFlightHydrationTasks.removeValue(forKey: inFlightKey)
+
+        if let value {
+            storeHydratedCacheEntry(
+                product: value.product,
+                offerSnapshots: value.offerSnapshots,
+                requestedPid: trimmed,
+                resolvedPid: value.product.id_val ?? trimmed,
+                preferredOfferUrl: prefUrlTrimmed
+            )
+            return value.product
+        }
+        return nil
     }
 
     /// Fetches hybrid semantic + trigram + subtype + user-personalized related products via `get_related_products_v1`
@@ -3792,6 +3995,11 @@ class SupabaseManager: ObservableObject {
         referencePrice: Double?,
         limit: Int = 8
     ) async -> [MatchedProduct] {
+        let relCacheKey = relatedProductsCacheKey(productId: excludingProductId, canonicalName: excludingCanonicalName)
+        if let hit = relatedProductsCache[relCacheKey], hit.expiry > Date() {
+            return Array(hit.products.prefix(limit))
+        }
+
         // 1. Gather user taste & profile signals safely on MainActor
         let signals = await MainActor.run { () -> (brands: [String], stores: [String], sports: [String], sizeCandidates: [String], effectiveGender: String?, excludeIds: [String]) in
             let prefs = UserPreferencesManager.shared.preferences
@@ -4029,6 +4237,14 @@ class SupabaseManager: ObservableObject {
                 }
             }
             if primary.count >= 2 {
+                if relatedProductsCache.count >= 40 {
+                    let now = Date()
+                    relatedProductsCache = relatedProductsCache.filter { $0.value.expiry > now }
+                    if relatedProductsCache.count >= 40, let oldest = relatedProductsCache.min(by: { $0.value.expiry < $1.value.expiry })?.key {
+                        relatedProductsCache.removeValue(forKey: oldest)
+                    }
+                }
+                relatedProductsCache[relCacheKey] = (primary, Date().addingTimeInterval(300))
                 return primary
             }
         }
@@ -4051,7 +4267,7 @@ class SupabaseManager: ObservableObject {
             }
         }
         let capturedCandidates = candidates
-        return await Task.detached(priority: .userInitiated) { () -> [MatchedProduct] in
+        let fallbackResult = await Task.detached(priority: .userInitiated) { () -> [MatchedProduct] in
             let normExclName = excludingCanonicalName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             let filtered = capturedCandidates.filter { item in
                 if let pid = excludingProductId, !pid.isEmpty, item.id_val == pid { return false }
@@ -4067,6 +4283,14 @@ class SupabaseManager: ObservableObject {
             }
             return Array(scored.prefix(limit))
         }.value
+        if !fallbackResult.isEmpty {
+            if relatedProductsCache.count >= 40 {
+                let now = Date()
+                relatedProductsCache = relatedProductsCache.filter { $0.value.expiry > now }
+            }
+            relatedProductsCache[relCacheKey] = (fallbackResult, Date().addingTimeInterval(300))
+        }
+        return fallbackResult
     }
 
     // MARK: - Health Check
@@ -5142,13 +5366,22 @@ class SupabaseManager: ObservableObject {
     func fetchPriceHistoryDirect(
         canonicalName: String,
         productId: String? = nil,
-        days: Int = 90
+        days: Int = 90,
+        preloadedOffers: [HydratedOfferSnapshot]? = nil
     ) async throws -> PriceHistoryResponse {
+        let cacheKey = priceHistoryCacheKey(productId: productId, canonicalName: canonicalName)
+        if let hit = priceHistoryCache[cacheKey], hit.expiry > Date() {
+            return hit.response
+        }
+
+        let effectivePreloaded = (preloadedOffers?.isEmpty == false ? preloadedOffers : nil)
+            ?? cachedHydratedOfferSnapshots(productId: productId)
+
         let headers = makeHeaders(isPublic: true)
         let restBase = self.restURL
         let urlSession = self.session
 
-        return await Task.detached(priority: .userInitiated) { () -> PriceHistoryResponse in
+        let result = await Task.detached(priority: .userInitiated) { () -> PriceHistoryResponse in
             struct ProductRow: Codable {
                 let id: String
                 let canonical_name: String
@@ -5167,23 +5400,21 @@ class SupabaseManager: ObservableObject {
 
             var resolvedProductId = productId?.trimmingCharacters(in: .whitespacesAndNewlines)
             var resolvedCanonical = canonicalName.trimmingCharacters(in: .whitespacesAndNewlines)
+            var offers: [OfferRow] = []
 
-            if let pid = resolvedProductId, !pid.isEmpty,
-               let encPid = pid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let url = URL(string: "\(restBase)/products?id=eq.\(encPid)&select=id,canonical_name&limit=1") {
-                var req = URLRequest(url: url)
-                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-                if let (data, resp) = try? await urlSession.data(for: req),
-                   let http = resp as? HTTPURLResponse, http.statusCode == 200,
-                   let rows = try? JSONDecoder().decode([ProductRow].self, from: data),
-                   let first = rows.first {
-                    resolvedProductId = first.id
-                    resolvedCanonical = first.canonical_name
+            if let preloaded = effectivePreloaded, !preloaded.isEmpty {
+                offers = preloaded.map {
+                    OfferRow(
+                        id: $0.id,
+                        store_name: $0.storeName,
+                        current_price: $0.currentPrice,
+                        original_price: $0.originalPrice
+                    )
                 }
-            } else if !resolvedCanonical.isEmpty {
-                let cleaned = resolvedCanonical.replacingOccurrences(of: "*", with: "")
-                if let enc = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-                   let url = URL(string: "\(restBase)/products?canonical_name=ilike.*\(enc)*&select=id,canonical_name&limit=1") {
+            } else {
+                if let pid = resolvedProductId, !pid.isEmpty,
+                   let encPid = pid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                   let url = URL(string: "\(restBase)/products?id=eq.\(encPid)&select=id,canonical_name&limit=1") {
                     var req = URLRequest(url: url)
                     for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
                     if let (data, resp) = try? await urlSession.data(for: req),
@@ -5193,32 +5424,45 @@ class SupabaseManager: ObservableObject {
                         resolvedProductId = first.id
                         resolvedCanonical = first.canonical_name
                     }
+                } else if !resolvedCanonical.isEmpty {
+                    let cleaned = resolvedCanonical.replacingOccurrences(of: "*", with: "")
+                    if let enc = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                       let url = URL(string: "\(restBase)/products?canonical_name=ilike.*\(enc)*&select=id,canonical_name&limit=1") {
+                        var req = URLRequest(url: url)
+                        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+                        if let (data, resp) = try? await urlSession.data(for: req),
+                           let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                           let rows = try? JSONDecoder().decode([ProductRow].self, from: data),
+                           let first = rows.first {
+                            resolvedProductId = first.id
+                            resolvedCanonical = first.canonical_name
+                        }
+                    }
                 }
-            }
 
-            var offers: [OfferRow] = []
-            if let pid = resolvedProductId, !pid.isEmpty,
-               let encPid = pid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-               let url = URL(string: "\(restBase)/store_offers?product_id=eq.\(encPid)&select=id,store_name,current_price,original_price") {
-                var req = URLRequest(url: url)
-                for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
-                if let (data, resp) = try? await urlSession.data(for: req),
-                   let http = resp as? HTTPURLResponse, http.statusCode == 200,
-                   let rows = try? JSONDecoder().decode([OfferRow].self, from: data) {
-                    offers = rows
-                }
-            }
-
-            if offers.isEmpty && !resolvedCanonical.isEmpty {
-                let cleaned = resolvedCanonical.replacingOccurrences(of: "*", with: "")
-                if let enc = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-                   let url = URL(string: "\(restBase)/store_offers?raw_title=ilike.*\(enc)*&select=id,store_name,current_price,original_price&limit=15") {
+                if let pid = resolvedProductId, !pid.isEmpty,
+                   let encPid = pid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                   let url = URL(string: "\(restBase)/store_offers?product_id=eq.\(encPid)&select=id,store_name,current_price,original_price") {
                     var req = URLRequest(url: url)
                     for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
                     if let (data, resp) = try? await urlSession.data(for: req),
                        let http = resp as? HTTPURLResponse, http.statusCode == 200,
                        let rows = try? JSONDecoder().decode([OfferRow].self, from: data) {
                         offers = rows
+                    }
+                }
+
+                if offers.isEmpty && !resolvedCanonical.isEmpty {
+                    let cleaned = resolvedCanonical.replacingOccurrences(of: "*", with: "")
+                    if let enc = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                       let url = URL(string: "\(restBase)/store_offers?raw_title=ilike.*\(enc)*&select=id,store_name,current_price,original_price&limit=15") {
+                        var req = URLRequest(url: url)
+                        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+                        if let (data, resp) = try? await urlSession.data(for: req),
+                           let http = resp as? HTTPURLResponse, http.statusCode == 200,
+                           let rows = try? JSONDecoder().decode([OfferRow].self, from: data) {
+                            offers = rows
+                        }
                     }
                 }
             }
@@ -5329,6 +5573,16 @@ class SupabaseManager: ObservableObject {
                 last_recorded_date: filteredPoints.last?.date
             )
         }.value
+
+        if priceHistoryCache.count >= 60 {
+            let now = Date()
+            priceHistoryCache = priceHistoryCache.filter { $0.value.expiry > now }
+            if priceHistoryCache.count >= 60, let oldest = priceHistoryCache.min(by: { $0.value.expiry < $1.value.expiry })?.key {
+                priceHistoryCache.removeValue(forKey: oldest)
+            }
+        }
+        priceHistoryCache[cacheKey] = (result, Date().addingTimeInterval(180))
+        return result
     }
 
     // MARK: - Direct Chat Turn Feedback

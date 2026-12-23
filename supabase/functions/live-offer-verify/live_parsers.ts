@@ -417,36 +417,85 @@ export function extractJsonLdPriceAndStock(html: string): {
   let price: number | null = null;
   let inStock: boolean | null = null;
   const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+
+  const hasType = (rec: Record<string, unknown>, target: string): boolean => {
+    const t = rec["@type"];
+    if (typeof t === "string") return t.toLowerCase() === target;
+    if (Array.isArray(t)) return t.some((x) => typeof x === "string" && x.toLowerCase() === target);
+    return false;
+  };
+
+  const isIgnoredContainer = (rec: Record<string, unknown>): boolean =>
+    hasType(rec, "itemlist") || hasType(rec, "breadcrumblist");
+
+  const collectFromOffers = (rawOffers: unknown): {
+    inStockPrices: number[];
+    outOfStockPrices: number[];
+    foundInStock: boolean;
+    foundOutOfStock: boolean;
+  } => {
+    const inStockPrices: number[] = [];
+    const outOfStockPrices: number[] = [];
+    let foundInStock = false;
+    let foundOutOfStock = false;
+    const offers = Array.isArray(rawOffers) ? rawOffers : [rawOffers];
+    for (const off of offers) {
+      if (!off || typeof off !== "object") continue;
+      const oRec = off as Record<string, unknown>;
+      const candPrice = parsePriceValue(oRec.price ?? oRec.lowPrice);
+      const avail = String(oRec.availability ?? "").toLowerCase();
+      const isOos = avail.includes("outofstock") || avail.includes("discontinued") || avail.includes("soldout");
+      const isIn = avail.includes("instock");
+      if (isIn) foundInStock = true;
+      else if (isOos) foundOutOfStock = true;
+      if (candPrice !== null) {
+        if (isOos) outOfStockPrices.push(candPrice);
+        else inStockPrices.push(candPrice);
+      }
+    }
+    return { inStockPrices, outOfStockPrices, foundInStock, foundOutOfStock };
+  };
+
   let m: RegExpExecArray | null;
   while ((m = scriptRegex.exec(html)) !== null) {
     try {
       const parsed = JSON.parse(m[1].trim());
       const queue: unknown[] = Array.isArray(parsed) ? [...parsed] : [parsed];
+      let foundPrimaryProduct = false;
+
       while (queue.length > 0) {
         const node = queue.shift();
         if (!node || typeof node !== "object") continue;
         const rec = node as Record<string, unknown>;
+        if (isIgnoredContainer(rec)) continue;
+
         if (Array.isArray(rec["@graph"])) {
           queue.push(...(rec["@graph"] as unknown[]));
         }
+
         if (rec.offers) {
-          const offers = Array.isArray(rec.offers) ? rec.offers : [rec.offers];
-          for (const off of offers) {
-            if (!off || typeof off !== "object") continue;
-            const oRec = off as Record<string, unknown>;
-            const candPrice = parsePriceValue(oRec.price ?? oRec.lowPrice);
-            if (candPrice !== null && (price === null || candPrice < price)) {
-              price = candPrice;
-            }
-            const avail = String(oRec.availability ?? "").toLowerCase();
-            if (avail.includes("instock")) {
-              inStock = true;
-            } else if (avail.includes("outofstock") && inStock !== true) {
-              inStock = false;
-            }
+          const isProductNode = hasType(rec, "product") || hasType(rec, "productgroup");
+          if (!isProductNode && rec["@type"] !== undefined) {
+            continue;
+          }
+          const collected = collectFromOffers(rec.offers);
+          const bestPrice = collected.inStockPrices.length > 0
+            ? Math.min(...collected.inStockPrices)
+            : (collected.outOfStockPrices.length > 0 ? Math.min(...collected.outOfStockPrices) : null);
+          const nodeStock: boolean | null = collected.foundInStock
+            ? true
+            : (collected.foundOutOfStock ? false : null);
+
+          if (bestPrice !== null || nodeStock !== null) {
+            price = bestPrice;
+            inStock = nodeStock;
+            foundPrimaryProduct = true;
+            break;
           }
         }
       }
+
+      if (foundPrimaryProduct) break;
     } catch {
       // ignore malformed JSON-LD blocks
     }
@@ -610,8 +659,6 @@ export function parseShopifyProductJson(
     ? (pj.variants.filter((v) => v && typeof v === "object") as Record<string, unknown>[])
     : [];
   const avail = variants.filter((v) => v.available === true);
-  const inStock = variants.length > 0 ? avail.length > 0 : null;
-
   let targetVariant: Record<string, unknown> | undefined;
   try {
     const vid = new URL(url).searchParams.get("variant");
@@ -619,6 +666,24 @@ export function parseShopifyProductJson(
   } catch {
     // ignore
   }
+
+  const inStock = (() => {
+    if (targetVariant) {
+      if (targetVariant.available === true) return true;
+      // If the targeted variant is unavailable, check if any other variant in the same color group (if option exists) is available
+      const hasAnyAvail = avail.length > 0;
+      const opt1 = String(targetVariant.option1 ?? "").trim().toLowerCase();
+      const rawOpts = Array.isArray(pj.options) ? pj.options : [];
+      const firstOptName = (typeof rawOpts[0] === "string"
+        ? rawOpts[0]
+        : String((rawOpts[0] as Record<string, unknown>)?.name ?? "")).trim().toLowerCase();
+      if (opt1 && /color|colore|colour|variante/i.test(firstOptName)) {
+        return avail.some((v) => String(v.option1 ?? "").trim().toLowerCase() === opt1);
+      }
+      return variants.length > 0 ? hasAnyAvail : null;
+    }
+    return variants.length > 0 ? avail.length > 0 : null;
+  })();
 
   const pickPool = targetVariant ? [targetVariant] : (avail.length > 0 ? avail : variants);
   let price: number | null = null;

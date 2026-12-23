@@ -497,19 +497,31 @@ struct ShopAgentThinkingCardView: View {
 
     private var dynamicHeadline: String {
         guard let active = activeStep else {
-            return "Sto pensando…"
+            return "Analizzo la richiesta…"
         }
         let id = active.id.lowercased()
         let lowerTitle = active.title.lowercased()
 
-        if id == "init" || id == "context" || id == "parse" || lowerTitle.contains("analizz") || lowerTitle.contains("recupero") || lowerTitle.contains("interpret") {
-            return "Sto pensando…"
+        if id == "restore" {
+            return "Ripristino la conversazione…"
+        }
+        if id == "visual_analyze" {
+            return active.title
+        }
+        if id == "intent" {
+            return active.status == .done ? "Cerco nei negozi partner…" : "Analizzo la richiesta…"
+        }
+        if id == "web" {
+            return active.status == .done ? "Informazioni online pronte…" : active.title
+        }
+        if id == "curate" {
+            return active.title
         }
         if id == "model_resolve" || lowerTitle.contains("identifico il modello") || lowerTitle.contains("modello identificato") {
             return active.status == .done ? "Cerco il modello trovato…" : "Identifico il modello…"
         }
         if id == "catalog" || lowerTitle.contains("cerco") || lowerTitle.contains("catalogo") {
-            return active.status == .done ? "Confronto i prezzi…" : "Cerco prodotti…"
+            return active.status == .done ? "Organizzo i risultati…" : "Cerco nei negozi partner…"
         }
         if id == "synthesis" || lowerTitle.contains("confronto") || lowerTitle.contains("sintesi") {
             return active.status == .done ? "Preparo la risposta…" : "Confronto i prezzi…"
@@ -517,12 +529,48 @@ struct ShopAgentThinkingCardView: View {
         if id == "cache" {
             return "Recupero le offerte…"
         }
+        if id == "init" || id == "context" || id == "parse" || lowerTitle.contains("analizz") || lowerTitle.contains("recupero") || lowerTitle.contains("interpret") {
+            return "Analizzo la richiesta…"
+        }
         return active.title
     }
 
+    private var hasRunningStep: Bool {
+        displaySteps.contains { $0.status == .running }
+    }
+
+    private var slowProgressHint: String {
+        if displaySteps.contains(where: { $0.id.lowercased() == "web" && $0.status == .running }) {
+            return "Ricerca web in corso per trovare le migliori corrispondenze…"
+        }
+        return "Confronto multi-store e verifica offerte in corso…"
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Minimal ChatGPT-style inline thinking row (dot + shimmering status + discreet chevron)
+        VStack(alignment: .leading, spacing: 12) {
+            // Subtle eyebrow identifying the FitMatch Agent
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(.shopPurple)
+                Text("Agente FitMatch")
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundColor(.shopPurple)
+                    .tracking(0.2)
+                Spacer(minLength: 8)
+                TimelineView(.periodic(from: startedAt, by: 1.0)) { context in
+                    let elapsed = max(0, Int(context.date.timeIntervalSince(startedAt)))
+                    if elapsed >= 1 {
+                        Text("\(elapsed)s")
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundColor(.shopTextMuted.opacity(0.85))
+                            .transition(.opacity)
+                    }
+                }
+            }
+
+            // Expandable header row (pulsing dot + active task headline + chevron)
             Button(action: {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
                     isExpanded.toggle()
@@ -544,7 +592,7 @@ struct ShopAgentThinkingCardView: View {
                     HStack(spacing: 5) {
                         Text(dynamicHeadline)
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(Color(red: 72/255, green: 72/255, blue: 86/255))
+                            .foregroundColor(.shopDark)
                             .lineLimit(1)
                             .shimmering(duration: 1.45)
                             .id(dynamicHeadline)
@@ -557,46 +605,57 @@ struct ShopAgentThinkingCardView: View {
                     }
 
                     Spacer(minLength: 8)
-
-                    TimelineView(.periodic(from: startedAt, by: 1.0)) { context in
-                        let elapsed = max(0, Int(context.date.timeIntervalSince(startedAt)))
-                        if elapsed >= 1 {
-                            Text("\(elapsed)s")
-                                .font(.system(size: 12, weight: .medium, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundColor(.shopTextMuted.opacity(0.75))
-                                .transition(.opacity)
-                        }
-                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            // Expandable reasoning trace (shown by default during search loading)
+            // Expandable task trace (shown by default during search loading)
             if isExpanded {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 9) {
                     ForEach(displaySteps) { step in
                         let isRunning = step.status == .running
                         let isDone = step.status == .done
 
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: isDone ? "checkmark" : (isRunning ? "circle.fill" : "minus"))
-                                .font(.system(size: isRunning ? 6.5 : 9.5, weight: .bold))
-                                .foregroundColor(isDone || isRunning ? .shopPurple : .shopTextMuted)
-                                .frame(width: 12, height: 16)
+                        HStack(alignment: .top, spacing: 9) {
+                            Group {
+                                if isRunning {
+                                    ProgressView()
+                                        .scaleEffect(0.62)
+                                        .tint(.shopPurple)
+                                } else if isDone {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundColor(.shopGreen)
+                                } else {
+                                    Image(systemName: "minus")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundColor(.shopTextMuted)
+                                }
+                            }
+                            .frame(width: 16, height: 16)
 
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(step.title)
                                     .font(.system(size: 13, weight: isRunning ? .semibold : .medium))
-                                    .foregroundColor(isRunning ? .shopDark : Color(red: 110/255, green: 110/255, blue: 122/255))
+                                    .foregroundColor(isRunning ? .shopDark : Color(red: 100/255, green: 100/255, blue: 114/255))
 
                                 if let detail = step.detail, !detail.isEmpty {
                                     Text(detail)
                                         .font(.system(size: 12))
-                                        .foregroundColor(Color(red: 145/255, green: 145/255, blue: 158/255))
+                                        .foregroundColor(Color(red: 138/255, green: 138/255, blue: 152/255))
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
+                            }
+
+                            Spacer(minLength: 6)
+
+                            if isDone, let ms = step.elapsedMs, ms >= 100 {
+                                Text(String(format: "%.1fs", Double(ms) / 1000.0))
+                                    .font(.system(size: 11, weight: .medium, design: .rounded))
+                                    .monospacedDigit()
+                                    .foregroundColor(.shopTextMuted.opacity(0.75))
+                                    .padding(.top, 1)
                             }
                         }
                     }
@@ -608,11 +667,31 @@ struct ShopAgentThinkingCardView: View {
                         .frame(width: 1.5),
                     alignment: .leading
                 )
-                .padding(.leading, 8.25)
+                .padding(.leading, 7.25)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
+
+            // Calm contextual reassurance when a search takes >= 4 seconds
+            TimelineView(.periodic(from: startedAt, by: 1.0)) { context in
+                let elapsed = max(0, Int(context.date.timeIntervalSince(startedAt)))
+                if elapsed >= 4 && hasRunningStep {
+                    Text(slowProgressHint)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundColor(.shopTextMuted)
+                        .padding(.top, 2)
+                        .transition(.opacity)
+                }
+            }
         }
-        .padding(.vertical, 4)
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.shopSurface.opacity(0.75))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.shopPurple.opacity(0.14), lineWidth: 1)
+        )
         .animation(.easeOut(duration: 0.22), value: steps)
         .onAppear {
             withAnimation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true)) {
@@ -783,29 +862,43 @@ struct ShopSearchHomeSkeletonView: View {
 }
 
 struct ShopSearchGridSkeletonView: View {
+    var query: String = ""
+    var thinkingSteps: [SearchThinkingStep] = []
+    var thinkingStartedAt: Date = Date()
+
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                ForEach(0..<6, id: \.self) { _ in
-                    HStack(alignment: .top, spacing: 14) {
-                        ShopSkeletonBlock(cornerRadius: 18, width: 124, height: 124)
+                ShopAgentThinkingCardView(
+                    query: query,
+                    isFollowUp: false,
+                    steps: thinkingSteps,
+                    startedAt: thinkingStartedAt
+                )
 
-                        VStack(alignment: .leading, spacing: 8) {
-                            ShopSkeletonTextLine(width: 190, height: 15, cornerRadius: 5)
-                            ShopSkeletonTextLine(width: 135, height: 13, cornerRadius: 5)
-                            ShopSkeletonTextLine(width: 85, height: 12, cornerRadius: 4)
-                            ShopSkeletonTextLine(width: 110, height: 16, cornerRadius: 5)
-                            Spacer(minLength: 4)
-                            HStack(spacing: 8) {
-                                ShopSkeletonCircle(size: 18)
-                                ShopSkeletonTextLine(width: 95, height: 12, cornerRadius: 4)
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(0..<6, id: \.self) { _ in
+                        HStack(alignment: .top, spacing: 14) {
+                            ShopSkeletonBlock(cornerRadius: 18, width: 124, height: 124)
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                ShopSkeletonTextLine(width: 190, height: 15, cornerRadius: 5)
+                                ShopSkeletonTextLine(width: 135, height: 13, cornerRadius: 5)
+                                ShopSkeletonTextLine(width: 85, height: 12, cornerRadius: 4)
+                                ShopSkeletonTextLine(width: 110, height: 16, cornerRadius: 5)
+                                Spacer(minLength: 4)
+                                HStack(spacing: 8) {
+                                    ShopSkeletonCircle(size: 18)
+                                    ShopSkeletonTextLine(width: 95, height: 12, cornerRadius: 4)
+                                }
                             }
+                            .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 4)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 4)
                 }
+                .opacity(0.6)
 
                 Spacer(minLength: 120)
             }

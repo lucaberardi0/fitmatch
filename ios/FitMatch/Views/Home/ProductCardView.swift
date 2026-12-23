@@ -336,7 +336,7 @@ struct ProductCardView: View {
 
     var body: some View {
         ShopProductCardShell(
-            imageUrl: product.image_url,
+            imageUrl: product.cardImageUrl,
             surface: .shopSurface,
             badge: badge,
             subtitle: subtitle,

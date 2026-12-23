@@ -57,6 +57,8 @@ struct SearchView: View {
     @State private var followUpErrorMessage: String? = nil
     @State private var thinkingSteps: [SearchThinkingStep] = []
     @State private var thinkingStartedAt: Date = Date()
+    @State private var agentSheetThinkingSteps: [SearchThinkingStep] = []
+    @State private var agentSheetThinkingStartedAt: Date = Date()
     @State private var partialStreamResults: [MatchedProduct] = []
     @State private var partialStreamChips: [SmartSearchChip] = []
 
@@ -485,6 +487,18 @@ struct SearchView: View {
                             .padding(.top, 10)
                             .padding(.bottom, 6)
                             .background(Color.white.opacity(0.96))
+
+                            if isEnrichingClassicToAgent {
+                                ShopAgentThinkingCardView(
+                                    query: rootQuery.isEmpty ? searchText : rootQuery,
+                                    isFollowUp: false,
+                                    steps: agentSheetThinkingSteps,
+                                    startedAt: agentSheetThinkingStartedAt
+                                )
+                                .padding(.horizontal, ShopLayout.screenPadding)
+                                .padding(.vertical, 6)
+                                .transition(.opacity)
+                            }
 
                             aiDeepDiveContentView
                         }
@@ -999,6 +1013,16 @@ struct SearchView: View {
         hideAllKeyboards()
         isLoading = true
         hasSearched = true
+        thinkingStartedAt = Date()
+        thinkingSteps = [
+            SearchThinkingStep(
+                id: "restore",
+                status: .running,
+                title: "Ripristino la conversazione",
+                detail: session.title,
+                elapsedMs: nil
+            )
+        ]
         currentSessionId = session.id
         rootQuery = session.title
         searchText = session.title
@@ -1369,10 +1393,12 @@ struct SearchView: View {
 
     // MARK: - Dual-Mode Results Container View
     private var resultsContainerView: some View {
-        ZStack(alignment: .bottom) {
+        let showAgentLoadingPage = isLoading && conversationTurns.isEmpty
+        return ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
-                if isDeepDiveMode {
-                    // SCREENSHOT 1, 2, 3: AI Deep Dive Results
+                if isDeepDiveMode || showAgentLoadingPage {
+                    // Always show the Agent task page while an initial search is running,
+                    // then transition smoothly into AI Deep Dive or Classic results.
                     aiDeepDiveHeaderBar
                     aiDeepDiveContentView
                 } else {
@@ -1383,14 +1409,14 @@ struct SearchView: View {
             }
 
             // Bottom Sticky Bar: full follow-up bar in Agent mode, or Shop floating AI teaser bar in Classic mode
-            if isDeepDiveMode {
+            if isDeepDiveMode && !showAgentLoadingPage {
                 SearchBottomFadeScrim(
                     height: (wasSearchKeyboardActive || isAnyKeyboardFocused) && keyboardObserver.effectiveKeyboardOffset > 0 ? 96 : 172
                 )
                 .zIndex(15)
                 stickyFollowUpInputBar
                     .zIndex(25)
-            } else if !isLoading && !filteredAndSortedResults.isEmpty {
+            } else if !isDeepDiveMode && !isLoading && !filteredAndSortedResults.isEmpty {
                 SearchBottomFadeScrim(height: 188, solidStartLocation: 0.16)
                     .zIndex(15)
                 classicFloatingAiTeaserBar
@@ -1537,6 +1563,8 @@ struct SearchView: View {
         let baseQ = (rootQuery.isEmpty ? searchText : rootQuery).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !baseQ.isEmpty else { return }
         isEnrichingClassicToAgent = true
+        agentSheetThinkingSteps = []
+        agentSheetThinkingStartedAt = Date()
         let prefSize = preferredSizeForCurrentSearch(query: baseQ, context: nil)
         let prefGender = prefs.preferences.preferredGender.trimmingCharacters(in: .whitespacesAndNewlines)
         let userSports = prefs.preferences.selectedSports
@@ -1559,7 +1587,15 @@ struct SearchView: View {
                     preferredGender: prefGender.isEmpty ? nil : prefGender,
                     userSports: userSports,
                     userBrands: userBrands,
-                    onStep: { _ in },
+                    onStep: { step in
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            if let idx = self.agentSheetThinkingSteps.firstIndex(where: { $0.id == step.id }) {
+                                self.agentSheetThinkingSteps[idx] = step
+                            } else {
+                                self.agentSheetThinkingSteps.append(step)
+                            }
+                        }
+                    },
                     onPartialResults: nil
                 )
                 await MainActor.run {
@@ -3273,8 +3309,12 @@ struct SearchView: View {
     private var classicContentView: some View {
         Group {
             if isLoading {
-                ShopSearchGridSkeletonView()
-                    .transition(.opacity)
+                ShopSearchGridSkeletonView(
+                    query: rootQuery.isEmpty ? searchText : rootQuery,
+                    thinkingSteps: thinkingSteps,
+                    thinkingStartedAt: thinkingStartedAt
+                )
+                .transition(.opacity)
             } else if let error = errorMessage {
                 VStack {
                     Spacer()
@@ -4253,27 +4293,26 @@ struct SearchView: View {
                             self.conversationTurns.append(newTurn)
                         }
 
+                        if ProcessInfo.processInfo.arguments.contains("-testClassicMode") || keepClassicMode || self.userForcedClassicMode {
+                            self.isDeepDiveMode = false
+                        } else if explicitModeOverride == "deep_dive" {
+                            self.isDeepDiveMode = true
+                        } else if self.showAgentSheetFromClassic {
+                            self.isDeepDiveMode = false
+                        } else if isFollowUp {
+                            self.isDeepDiveMode = true
+                        } else {
+                            let serverMode = (smartRes.search_mode ?? smartRes.intent?.search_mode ?? "").lowercased()
+                            self.isDeepDiveMode = (serverMode != "classic") && (smartRes.is_deep_dive != false || isAdvice || isOff || isUnsafe)
+                        }
+                        self.isSmartSearchActive = true
                         self.pendingFollowUpQuery = nil
                         self.pendingVisualImageURL = nil
                         self.pendingVisualImagePreview = nil
                         self.pendingVisualDescription = nil
                         self.isFollowUpLoading = false
+                        self.isLoading = false
                     }
-
-                    if ProcessInfo.processInfo.arguments.contains("-testClassicMode") || keepClassicMode || self.userForcedClassicMode {
-                        self.isDeepDiveMode = false
-                    } else if explicitModeOverride == "deep_dive" {
-                        self.isDeepDiveMode = true
-                    } else if self.showAgentSheetFromClassic {
-                        self.isDeepDiveMode = false
-                    } else if isFollowUp {
-                        self.isDeepDiveMode = true
-                    } else {
-                        let serverMode = (smartRes.search_mode ?? smartRes.intent?.search_mode ?? "").lowercased()
-                        self.isDeepDiveMode = (serverMode != "classic") && (smartRes.is_deep_dive != false || isAdvice || isOff || isUnsafe)
-                    }
-                    self.isSmartSearchActive = true
-                    self.isLoading = false
                     Task {
                         await self.loadSavedChatSessions()
                     }
@@ -5099,7 +5138,7 @@ struct ShopComparativeCard: View {
     let onTap: () -> Void
 
     var bestOffer: Offer? {
-        card.product.offers.min(by: { $0.price < $1.price })
+        card.product.primaryOffer
     }
 
     var maxOffer: Offer? {
@@ -5296,7 +5335,7 @@ struct ShopFeaturedProductCard: View {
     @State private var currentImageIndex: Int = 0
 
     var bestOffer: Offer? {
-        spotlight.product.offers.min(by: { $0.price < $1.price })
+        spotlight.product.primaryOffer
     }
 
     var maxOffer: Offer? {
@@ -6045,8 +6084,8 @@ struct RecentlyViewedCard: View {
                 .frame(width: 136, height: 140)
 
                 // Top-Left Price Badge Pill (Screenshots: "80,00 €" / "160,00 € 230,00 €")
-                let bestPrice = product.best_price ?? product.bestOffer?.price
-                let origPrice = product.highest_price ?? product.bestOffer?.original_price
+                let bestPrice = product.primaryOffer?.price ?? product.best_price
+                let origPrice = product.primaryOffer?.original_price ?? product.highest_price
                 if let best = bestPrice {
                     HStack(spacing: 4) {
                         Text(formatEuro(best))

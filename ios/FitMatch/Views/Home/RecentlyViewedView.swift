@@ -135,8 +135,8 @@ struct RecentlyViewedView: View {
     private func productCard(item: RecentActivityItem) -> some View {
         let product = item.effectiveProduct
         let isFav = wishlist.isFavorite(product.canonical_name)
-        let bestPrice = product.best_price ?? product.bestOffer?.price
-        let origPrice = product.highest_price ?? product.bestOffer?.original_price
+        let bestPrice = product.primaryOffer?.price ?? product.best_price
+        let origPrice = product.primaryOffer?.original_price
 
         return ZStack {
             // Card background

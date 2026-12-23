@@ -1,5 +1,6 @@
 import { assertEquals } from "jsr:@std/assert@1";
 import {
+  extractJsonLdPriceAndStock,
   isAllowedMerchantUrl,
   isPriceSane,
   normalizeSizes,
@@ -364,4 +365,49 @@ Deno.test("New partner stores: Shopify Gender/option2/Talla, MisterTennis no-JSO
   assertEquals(ol.original_price, 190);
   assertEquals(ol.sizes, ["41"]);
   assertEquals(ol.in_stock, true);
+});
+
+Deno.test("extractJsonLdPriceAndStock ignores ItemList/related products and prefers InStock offers", () => {
+  const htmlWithListFirst = `
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        "itemListElement": [
+          {"@type": "Product", "name": "Calze Running", "offers": {"@type": "Offer", "price": 12.00, "availability": "https://schema.org/InStock"}}
+        ]
+      }
+    </script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Product",
+        "name": "Nike Pegasus 41",
+        "offers": [
+          {"@type": "Offer", "price": 89.00, "availability": "https://schema.org/OutOfStock"},
+          {"@type": "Offer", "price": 129.99, "availability": "https://schema.org/InStock"},
+          {"@type": "Offer", "price": 139.99, "availability": "https://schema.org/InStock"}
+        ]
+      }
+    </script>
+  `;
+  const res = extractJsonLdPriceAndStock(htmlWithListFirst);
+  assertEquals(res.price, 129.99);
+  assertEquals(res.in_stock, true);
+
+  const htmlAllOos = `
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": ["Product"],
+        "offers": [
+          {"@type": "Offer", "price": 79.99, "availability": "https://schema.org/OutOfStock"},
+          {"@type": "Offer", "price": 99.99, "availability": "https://schema.org/OutOfStock"}
+        ]
+      }
+    </script>
+  `;
+  const oosRes = extractJsonLdPriceAndStock(htmlAllOos);
+  assertEquals(oosRes.price, 79.99);
+  assertEquals(oosRes.in_stock, false);
 });

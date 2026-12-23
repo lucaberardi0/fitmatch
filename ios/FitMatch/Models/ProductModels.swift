@@ -527,11 +527,9 @@ struct Offer: Identifiable, Codable, Hashable {
     ]
     private static let usToEu: [String: String] = Dictionary(euToUs.map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
 
-    func hasSize(_ targetSize: String?) -> Bool {
-        guard let target = targetSize, !target.isEmpty else { return true }
-        guard let sizes = available_sizes, !sizes.isEmpty else { return false }
-        let normTarget = target.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
-        let normSizes = normalizedSizes()
+    static func matchesSize(_ targetSize: String, in normSizes: [String], rawSizes: [String]) -> Bool {
+        let normTarget = targetSize.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+        guard !normTarget.isEmpty, !rawSizes.isEmpty else { return false }
 
         if normSizes.contains(normTarget) { return true }
 
@@ -542,7 +540,7 @@ struct Offer: Identifiable, Codable, Hashable {
                     return true
                 }
             }
-            for raw in sizes {
+            for raw in rawSizes {
                 let cleanRaw = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
                 if let dRaw = Double(cleanRaw), abs(dTarget - dRaw) < 0.35 {
                     return true
@@ -554,6 +552,12 @@ struct Offer: Identifiable, Codable, Hashable {
         if let eu = Self.usToEu[normTarget], normSizes.contains(eu) { return true }
 
         return false
+    }
+
+    func hasSize(_ targetSize: String?) -> Bool {
+        guard let target = targetSize, !target.isEmpty else { return true }
+        guard let sizes = available_sizes, !sizes.isEmpty else { return false }
+        return Self.matchesSize(target, in: normalizedSizes(), rawSizes: sizes)
     }
 
     func sizeMatchStatus(_ targetSize: String?) -> SizeMatchStatus {
@@ -740,15 +744,52 @@ struct Offer: Identifiable, Codable, Hashable {
         return imgs
     }
 
+    private static let trackingQueryKeys: Set<String> = [
+        "fbclid", "gclid", "awc", "ref", "aff_id", "source", "campaign", "country"
+    ]
+
     static func normalizedURL(_ raw: String?) -> String? {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return nil
+        }
+        if let comps = URLComponents(string: trimmed), let rawHost = comps.host?.lowercased(), !rawHost.isEmpty {
+            let host = rawHost.hasPrefix("www.") ? String(rawHost.dropFirst(4)) : rawHost
+            var path = comps.path.lowercased()
+            while path.hasSuffix("/") {
+                path.removeLast()
+            }
+            let keptItems: [URLQueryItem] = (comps.queryItems ?? []).filter { item in
+                let key = item.name.lowercased()
+                if key.hasPrefix("utm_") { return false }
+                return !trackingQueryKeys.contains(key)
+            }.sorted {
+                if $0.name.lowercased() != $1.name.lowercased() {
+                    return $0.name.lowercased() < $1.name.lowercased()
+                }
+                return ($0.value ?? "") < ($1.value ?? "")
+            }
+            if keptItems.isEmpty {
+                return "\(host)\(path)"
+            }
+            let query = keptItems.map { item in
+                let name = item.name.lowercased()
+                let value = item.value ?? ""
+                return value.isEmpty ? name : "\(name)=\(value)"
+            }.joined(separator: "&")
+            return "\(host)\(path)?\(query)"
         }
         var value = trimmed
         while value.hasSuffix("/") && value.count > 1 {
             value.removeLast()
         }
         return value
+    }
+
+    static func urlsMatch(_ a: String?, _ b: String?) -> Bool {
+        guard let na = normalizedURL(a), let nb = normalizedURL(b) else {
+            return false
+        }
+        return na == nb
     }
 }
 
@@ -1574,7 +1615,8 @@ struct StoreShowcaseProduct: Identifiable, Codable, Hashable {
             is_free_shipping: effectiveFreeShipping,
             shipping_label: shipping_label,
             free_shipping_threshold: free_shipping_threshold,
-            courier: courier
+            courier: courier,
+            last_checked_at: last_checked_at
         )
         let resolvedProductId = (product_id?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
             ? product_id!
@@ -1593,6 +1635,7 @@ struct StoreShowcaseProduct: Identifiable, Codable, Hashable {
             id_val: resolvedProductId,
             canonical_name: resolvedCanonical,
             brand: effBrand,
+            category: product_category,
             image_url: image_url,
             gallery_images: gallery_images,
             gender: product_gender,
